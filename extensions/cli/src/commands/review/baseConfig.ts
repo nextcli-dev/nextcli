@@ -46,12 +46,113 @@ function isInside(dir: string, target: string): boolean {
   );
 }
 
+/** How many symlinks deep a copy follows links to other places in the repo */
+const MAX_LINK_DEPTH = 8;
+
+interface Snapshot {
+  commit: string;
+  dir: string;
+  cwd: string;
+}
+
+/** Whether a repository path is one of BASE_CONFIG_PATHS or inside one */
+function isConfigPath(repoPath: string): boolean {
+  return BASE_CONFIG_PATHS.some(
+    (p) => repoPath === p || repoPath.startsWith(`${p}/`),
+  );
+}
+
+/**
+ * Writes the base commit's entries under `from` (repository paths) into the
+ * snapshot, each at the repository path `to` gives for it
+ */
+function copyFromBase(
+  snapshot: Snapshot,
+  from: string[],
+  to: (repoPath: string) => string,
+  depth: number,
+): void {
+  const listing = git(
+    ["ls-tree", "-r", "-z", "--full-tree", snapshot.commit, "--", ...from],
+    snapshot.cwd,
+  ).toString("utf-8");
+
+  for (const entry of listing.split("\0")) {
+    if (!entry) continue;
+    // "<mode> <type> <object>\t<path>"; submodules are commits, not blobs
+    const tab = entry.indexOf("\t");
+    const [mode, type, object] = entry.slice(0, tab).split(" ");
+    const repoPath = entry.slice(tab + 1);
+    const shownAt = to(repoPath);
+    const dest = path.join(snapshot.dir, ...shownAt.split("/"));
+    if (type !== "blob" || !isInside(snapshot.dir, dest)) continue;
+
+    const content = git(["cat-file", "blob", object], snapshot.cwd);
+    if (mode === "120000") {
+      copyLink(snapshot, repoPath, shownAt, content.toString("utf-8"), depth);
+      continue;
+    }
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, content);
+  }
+}
+
+/**
+ * A symlink in the base commit: kept as a link when it points to another
+ * config path, its target copied from the base commit when it points
+ * elsewhere in the repository, and an error when it leads out of the
+ * repository, so a review never runs without what it names.
+ */
+function copyLink(
+  snapshot: Snapshot,
+  repoPath: string,
+  shownAt: string,
+  target: string,
+  depth: number,
+): void {
+  const resolved = path.posix.normalize(
+    path.posix.join(path.posix.dirname(repoPath), target),
+  );
+  if (
+    path.posix.isAbsolute(target) ||
+    path.win32.isAbsolute(target) ||
+    resolved === ".." ||
+    resolved.startsWith("../")
+  ) {
+    throw new Error(
+      `${repoPath} in the base commit is a symlink to ${target}, outside the repository, and cn review doesn't follow it`,
+    );
+  }
+  if (depth >= MAX_LINK_DEPTH) {
+    throw new Error(`${repoPath} in the base commit: too many symlinks`);
+  }
+
+  const dest = path.join(snapshot.dir, ...shownAt.split("/"));
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  // A link between config paths stays one, as in the repository
+  if (depth === 0 && isConfigPath(resolved)) {
+    try {
+      fs.symlinkSync(target, dest);
+      return;
+    } catch {
+      // Windows without symlink rights: copy it instead
+    }
+  }
+  copyFromBase(
+    snapshot,
+    [resolved],
+    (p) =>
+      p === resolved ? shownAt : `${shownAt}/${p.slice(resolved.length + 1)}`,
+    depth + 1,
+  );
+}
+
 /**
  * Writes the base commit's copies of BASE_CONFIG_PATHS to a new temporary
- * directory and returns it. A symlink is kept only if it stays inside that
- * directory; submodules are skipped. Throws when git can't read the commit,
- * so a review never falls back to the working tree's copies. The caller
- * removes the directory.
+ * directory and returns it. Symlinks are handled by copyLink; submodules are
+ * skipped. Throws when git can't read the commit or a symlink leads out of
+ * the repository, so a review never falls back to the working tree's copies
+ * or runs without what a link names. The caller removes the directory.
  */
 export function snapshotBaseConfig(
   commit: string,
@@ -59,51 +160,7 @@ export function snapshotBaseConfig(
 ): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cn-review-base-"));
   try {
-    const listing = git(
-      [
-        "ls-tree",
-        "-r",
-        "-z",
-        "--full-tree",
-        commit,
-        "--",
-        ...BASE_CONFIG_PATHS,
-      ],
-      cwd,
-    ).toString("utf-8");
-
-    const symlinks: Array<{ dest: string; target: string }> = [];
-    for (const entry of listing.split("\0")) {
-      if (!entry) continue;
-      // "<mode> <type> <object>\t<path>"
-      const tab = entry.indexOf("\t");
-      const [mode, type, object] = entry.slice(0, tab).split(" ");
-      const dest = path.join(dir, entry.slice(tab + 1));
-      if (type !== "blob" || !isInside(dir, dest)) continue;
-
-      const content = git(["cat-file", "blob", object], cwd);
-      if (mode === "120000") {
-        symlinks.push({ dest, target: content.toString("utf-8") });
-        continue;
-      }
-      fs.mkdirSync(path.dirname(dest), { recursive: true });
-      fs.writeFileSync(dest, content);
-    }
-
-    // After the files, so a link can point at any of them
-    for (const { dest, target } of symlinks) {
-      const resolved = path.resolve(path.dirname(dest), target);
-      if (path.isAbsolute(target) || !isInside(dir, resolved)) continue;
-      fs.mkdirSync(path.dirname(dest), { recursive: true });
-      try {
-        fs.symlinkSync(target, dest);
-      } catch {
-        // Windows without symlink rights: a copy reads the same
-        if (fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
-          fs.copyFileSync(resolved, dest);
-        }
-      }
-    }
+    copyFromBase({ commit, dir, cwd }, BASE_CONFIG_PATHS, (p) => p, 0);
     return dir;
   } catch (error) {
     fs.rmSync(dir, { recursive: true, force: true });

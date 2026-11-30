@@ -70,35 +70,71 @@ describe("snapshotBaseConfig", () => {
   });
 
   // Git for Windows checks symlinks out as files (core.symlinks=false)
-  it.skipIf(process.platform === "win32")(
-    "keeps a symlink that stays inside and drops ones that lead out",
-    () => {
-      // A link inside the snapshot, and two that lead out of it
-      fs.symlinkSync(
-        "../../.continue/rules/shared.md",
-        path.join(repo, ".claude/rules/shared.md"),
-      );
-      fs.symlinkSync("/etc/hosts", path.join(repo, ".claude/rules/abs.md"));
-      fs.symlinkSync(
-        "../../../outside.md",
-        path.join(repo, ".claude/rules/up.md"),
-      );
+  describe.skipIf(process.platform === "win32")("symlinks", () => {
+    const link = (target: string, at: string) => {
+      fs.mkdirSync(path.dirname(path.join(repo, at)), { recursive: true });
+      fs.symlinkSync(target, path.join(repo, at));
+    };
+    const commitLinks = () => {
       git("add", "-A");
       git("commit", "-qm", "links");
-      const dir = snapshot("HEAD");
+      return git("rev-parse", "HEAD");
+    };
+
+    it("keeps a link between config paths", () => {
+      link("../../.continue/rules/shared.md", ".claude/rules/shared.md");
+      const dir = snapshot(commitLinks());
+
+      const copy = path.join(dir, ".claude/rules/shared.md");
+      expect(fs.lstatSync(copy).isSymbolicLink()).toBe(true);
+      expect(fs.readFileSync(copy, "utf-8")).toBe("Shared rule\n");
+    });
+
+    it("copies what a link names elsewhere in the repository", () => {
+      // The only checks are behind the link: dropping it would run none
+      write("review/checks/style.md", "---\nname: Style\n---\nStyle\n");
+      write("docs/rule.md", "Doc rule\n");
+      link("../review/checks", ".continue/checks");
+      link("../../docs/rule.md", ".claude/rules/doc.md");
+      const dir = snapshot(commitLinks());
 
       expect(
-        fs.readFileSync(path.join(dir, ".claude/rules/shared.md"), "utf-8"),
-      ).toBe("Shared rule\n");
-      for (const link of ["abs.md", "up.md"]) {
+        fs.readFileSync(path.join(dir, ".continue/checks/style.md"), "utf-8"),
+      ).toContain("Style");
+      expect(
+        fs.readFileSync(path.join(dir, ".claude/rules/doc.md"), "utf-8"),
+      ).toBe("Doc rule\n");
+      // Only what the links name, not the rest of the repository
+      expect(fs.existsSync(path.join(dir, "docs"))).toBe(false);
+    });
+
+    it.each([
+      ["/etc/hosts", ".claude/rules/abs.md"],
+      ["../../../outside.md", ".claude/rules/up.md"],
+      ["../../outside", ".claude/checks"],
+    ])(
+      "refuses a link to %s, which leads out of the repository",
+      (target, at) => {
+        if (at === ".claude/checks") {
+          fs.rmSync(path.join(repo, at), { recursive: true });
+        }
+        link(target, at);
+        const commit = commitLinks();
+        const leftBefore = fs
+          .readdirSync(os.tmpdir())
+          .filter((f) => f.startsWith("cn-review-base-")).length;
+
+        expect(() => snapshotBaseConfig(commit, repo)).toThrow(
+          `${at} in the base commit is a symlink to ${target}, outside the repository`,
+        );
         expect(
-          fs.lstatSync(path.join(dir, ".claude/rules", link), {
-            throwIfNoEntry: false,
-          }),
-        ).toBeUndefined();
-      }
-    },
-  );
+          fs
+            .readdirSync(os.tmpdir())
+            .filter((f) => f.startsWith("cn-review-base-")).length,
+        ).toBe(leftBefore);
+      },
+    );
+  });
 
   it("reads from the repository root when run from a subfolder", () => {
     const dir = snapshotBaseConfig(base, path.join(repo, "src"));
