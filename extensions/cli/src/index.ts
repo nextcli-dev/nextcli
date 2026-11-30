@@ -491,8 +491,12 @@ program
   .option("--review-agents <agents...>", "Specific review agents to run")
   .option("--verbose", "Enable verbose logging")
   .action(async (options) => {
-    // --config, --org and --rule belong to the root command
-    await review(mergeParentOptions(program, options));
+    // --config, --org and --rule belong to the root command. So does
+    // --format: commander gives it to the root wherever it is written.
+    await review({
+      ...mergeParentOptions(program, options),
+      format: options.format ?? program.opts().format,
+    });
   });
 
 // Handle unknown commands

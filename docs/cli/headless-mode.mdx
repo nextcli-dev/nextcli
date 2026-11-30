@@ -106,6 +106,8 @@ Without `--review-agents`, `cn review` runs the checks in `.continue/agents`, `.
 - If a check's frontmatter lists `paths`, the check runs only when a changed file matches one of them, as in [nextcli-checks](https://github.com/nextcli-dev/nextcli-checks).
 - The check's `name` is the name `cn review` shows.
 
+Outside a terminal, the report lists each check with ✓ or ✗ and ends with how many passed or failed. `--format json` prints one JSON object with `reviews` and a `summary`, even when no check ran, and `--patch` prints only the patches. `cn review` exits 1 when a check failed or errored.
+
 ### More about permissions
 
 - [Tool permissions](/cli/tool-permissions): the order in which rules apply.

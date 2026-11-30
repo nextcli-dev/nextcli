@@ -21,6 +21,9 @@ import type { ReviewState } from "./review/ReviewProgress.js";
 import type { WorkerConfig, WorkerResult } from "./review/reviewWorker.js";
 import { createWorktree, cleanupWorktree } from "./review/worktree.js";
 
+/** What --format takes; text is the default */
+const REPORT_FORMATS = ["text", "json"];
+
 export interface ReviewOptions extends ExtendedCommandOptions {
   base?: string;
   format?: string;
@@ -173,13 +176,16 @@ export async function runReviewInWorker(
 /**
  * Apply patches to the real working tree (--fix mode).
  */
-function applyPatches(results: ReviewResult[]): void {
+function applyPatches(
+  results: ReviewResult[],
+  log: (message: string) => void,
+): void {
   const patchResults = results.filter(
     (r) => r.status === "fail" && r.patch.trim(),
   );
 
   if (patchResults.length === 0) {
-    console.log(chalk.dim("No patches to apply."));
+    log(chalk.dim("No patches to apply."));
     return;
   }
 
@@ -199,10 +205,10 @@ function applyPatches(results: ReviewResult[]): void {
         stdio: ["pipe", "pipe", "pipe"],
       });
       applied++;
-      console.log(chalk.green(`  ✓ Applied patch from ${result.name}`));
+      log(chalk.green(`  ✓ Applied patch from ${result.name}`));
     } catch {
       failed++;
-      console.log(
+      log(
         chalk.red(
           `  ✗ Could not apply patch from ${result.name} (conflict with working tree)`,
         ),
@@ -210,7 +216,7 @@ function applyPatches(results: ReviewResult[]): void {
     }
   }
 
-  console.log(
+  log(
     `\nApplied ${applied}/${patchResults.length} patches.` +
       (failed > 0 ? ` ${failed} had conflicts (see above).` : ""),
   );
@@ -259,17 +265,19 @@ function outputResultsAndExit(
   results: ReviewResult[],
   diffContext: DiffContext,
   options: ReviewOptions,
-  checksFromHub: boolean,
 ): void {
   const format = options.format === "json" ? "json" : "text";
   const report = renderReport(results, {
     baseBranch: diffContext.baseBranch,
     changedFileCount: diffContext.changedFiles.length,
     format,
-    checksFromHub,
   });
 
   if (options.patch) {
+    // stdout holds only the patches; say on stderr why a check has none
+    for (const result of results.filter((r) => r.status === "error")) {
+      console.error(`✗ ${result.name}: ${result.error || "Unknown error"}`);
+    }
     const allPatches = results
       .filter((r) => r.patch.trim())
       .map((r) => r.patch)
@@ -283,8 +291,10 @@ function outputResultsAndExit(
   console.log("\n" + report);
 
   if (options.fix) {
-    console.log(chalk.dim("\nApplying fixes..."));
-    applyPatches(results);
+    // With --format json, stdout holds only the report
+    const log = format === "json" ? console.error : console.log;
+    log(chalk.dim("\nApplying fixes..."));
+    applyPatches(results, log);
   }
 
   const hasFailed = results.some(
@@ -294,10 +304,45 @@ function outputResultsAndExit(
 }
 
 /**
+ * Ends a review that ran no check: the message as text, or an empty report
+ * with --format json, so a script always gets JSON.
+ */
+function exitWithoutChecks(
+  diffContext: DiffContext,
+  options: ReviewOptions,
+  message: string,
+  hint = "",
+): never {
+  if (options.format === "json") {
+    console.log(
+      renderReport([], {
+        baseBranch: diffContext.baseBranch,
+        changedFileCount: diffContext.changedFiles.length,
+        format: "json",
+        message: message.trim(),
+      }),
+    );
+  } else {
+    console.log(chalk.yellow(message) + hint);
+  }
+  process.exit(0);
+}
+
+/**
  * Main review command handler.
  */
 export async function review(options: ReviewOptions = {}): Promise<void> {
   configureConsoleForHeadless(false);
+
+  if (
+    options.format !== undefined &&
+    !REPORT_FORMATS.includes(options.format)
+  ) {
+    console.error(
+      `Error: --format must be ${REPORT_FORMATS.join(" or ")} (got "${options.format}").`,
+    );
+    process.exit(1);
+  }
 
   // Mount the live UI immediately with a loading state
   const uiProps: LiveUIProps = {
@@ -314,12 +359,11 @@ export async function review(options: ReviewOptions = {}): Promise<void> {
 
   if (!diffContext.diff.trim() && diffContext.changedFiles.length === 0) {
     unmountUI();
-    console.log(
-      chalk.yellow(
-        "No changes detected. Make some changes or specify a different base branch with --base.",
-      ),
+    exitWithoutChecks(
+      diffContext,
+      options,
+      "No changes detected. Make some changes or specify a different base branch with --base.",
     );
-    process.exit(0);
   }
 
   // Update UI with diff info (still loading reviews)
@@ -332,32 +376,29 @@ export async function review(options: ReviewOptions = {}): Promise<void> {
 
   if (found.length === 0) {
     unmountUI();
-    console.log(
-      chalk.yellow("\nNo reviews found. To add reviews:\n") +
-        chalk.dim(
-          "  1. Create .claude/checks/my-review.md (or .continue/checks/my-review.md) with agent instructions\n",
-        ) +
+    exitWithoutChecks(
+      diffContext,
+      options,
+      "\nNo reviews found. To add reviews:\n",
+      chalk.dim(
+        "  1. Create .claude/checks/my-review.md (or .continue/checks/my-review.md) with agent instructions\n",
+      ) +
         chalk.dim(
           "  2. Or specify an agent: cn review --review-agents org/agent-name\n",
-        ) +
-        chalk.dim("  3. Or configure reviews on https://nextcli.dev\n"),
+        ),
     );
-    process.exit(0);
   }
 
   // A check with paths runs only when a changed file matches them
   const reviews = applicableReviews(found, diffContext.changedFiles);
   if (reviews.length === 0) {
     unmountUI();
-    console.log(
-      chalk.yellow(
-        "\nNo review applies: no changed file matches the paths of any check.",
-      ),
+    exitWithoutChecks(
+      diffContext,
+      options,
+      "\nNo review applies: no changed file matches the paths of any check.",
     );
-    process.exit(0);
   }
-
-  const checksFromHub = reviews.some((c) => c.sourceType === "hub");
 
   // Build mutable state for the live UI and stop loading
   const reviewStates: ReviewState[] = reviews.map((c) => ({
@@ -459,5 +500,5 @@ export async function review(options: ReviewOptions = {}): Promise<void> {
   }
 
   unmountUI();
-  outputResultsAndExit(results, diffContext, options, checksFromHub);
+  outputResultsAndExit(results, diffContext, options);
 }

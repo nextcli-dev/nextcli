@@ -21,7 +21,8 @@ export interface RenderOptions {
   baseBranch: string;
   changedFileCount: number;
   format: "text" | "json";
-  checksFromHub: boolean;
+  /** Why nothing ran, for a report without results */
+  message?: string;
 }
 
 /**
@@ -39,7 +40,7 @@ export function renderReport(
 
 function renderJsonReport(
   results: ReviewResult[],
-  _options: RenderOptions,
+  options: RenderOptions,
 ): string {
   const passed = results.filter((r) => r.status === "pass").length;
   const failed = results.filter((r) => r.status === "fail").length;
@@ -62,6 +63,7 @@ function renderJsonReport(
         failed,
         errored,
       },
+      ...(options.message ? { message: options.message } : {}),
     },
     null,
     2,
@@ -70,7 +72,7 @@ function renderJsonReport(
 
 function renderTextReport(
   results: ReviewResult[],
-  options: RenderOptions,
+  _options: RenderOptions,
 ): string {
   const isTTY = process.stdout.isTTY;
   const lines: string[] = [];
@@ -79,7 +81,20 @@ function renderTextReport(
     (r) => r.status === "fail" || r.status === "error",
   );
 
-  // Only output details for failures/errors — passes are already in the table
+  // On a terminal the live table already shows each check. Elsewhere (CI, a
+  // pipe) this is the only place a passing check is named.
+  if (!isTTY) {
+    for (const result of results) {
+      const mark = result.status === "pass" ? "✓" : "✗";
+      const error = result.status === "error" ? ", error" : "";
+      lines.push(
+        `${mark} ${result.name} (${result.duration.toFixed(1)}s${error})`,
+      );
+    }
+    lines.push("");
+  }
+
+  // Details only for failures and errors
   for (const result of failedResults) {
     const durationStr = `(${result.duration.toFixed(1)}s)`;
 
@@ -116,24 +131,9 @@ function renderTextReport(
     lines.push("---");
     const summary = `**${failedResults.length} of ${results.length} reviews failed.**`;
     lines.push(isTTY ? chalk.red(summary) : summary);
-    lines.push("");
-  }
-
-  // Migration nudge
-  if (options.checksFromHub) {
-    lines.push(
-      isTTY
-        ? chalk.dim("These reviews also run on your PRs via Continue CI.")
-        : "These reviews also run on your PRs via Continue CI.",
-    );
   } else {
-    lines.push(
-      isTTY
-        ? chalk.dim(
-            "Tip: Run these automatically on every PR → https://nextcli.dev",
-          )
-        : "Tip: Run these automatically on every PR → https://nextcli.dev",
-    );
+    const summary = `**${results.length} of ${results.length} reviews passed.**`;
+    lines.push(isTTY ? chalk.green(summary) : summary);
   }
 
   return lines.join("\n");
