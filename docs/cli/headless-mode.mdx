@@ -99,14 +99,22 @@ A headless run loads the folder's `.env` and `.continue/.env` only if you truste
 
 ### `cn review`
 
-`cn review` runs its workers headless. They get the same closed defaults plus `Edit`, `MultiEdit` and `Write`, so a worker can fix the files in its worktree.
+`cn review` runs each check in its own headless worker. Workers get the same closed defaults plus `Edit`, `MultiEdit` and `Write`, so a worker can fix the files in its worktree. A write outside the worktree, through a symlink that leads out of it, or to its `.git` is refused.
+
+These `cn` options apply to `cn review`:
+
+- `--config`, `--org` and `--rule`, as for `cn`.
+- `--exclude` and `--ask` restrict a worker's tools. With nobody to answer, `ask` means refused.
+- `--max-turns`, `--max-session-tokens`, `--max-cost`, `--max-time` and `--effort` apply to each check. A check that stops at a limit is marked in the report, and `cn review` exits 3 if no check failed.
+
+`cn review` refuses options that add tools or access (`--allow`, `--auto`, `--pass-env`, `--allow-private-fetch`) and any other `cn` option it doesn't use, instead of ignoring them.
 
 Without `--review-agents`, `cn review` runs the checks in `.continue/agents`, `.continue/checks` and `.claude/checks`:
 
 - If a check's frontmatter lists `paths`, the check runs only when a changed file matches one of them, as in [nextcli-checks](https://github.com/nextcli-dev/nextcli-checks).
 - The check's `name` is the name `cn review` shows.
 
-Outside a terminal, the report lists each check with ✓ or ✗ and ends with how many passed or failed. `--format json` prints one JSON object with `reviews` and a `summary`, even when no check ran, and `--patch` prints only the patches. `cn review` exits 1 when a check failed or errored.
+Outside a terminal, the report lists each check with ✓ or ✗ and ends with how many passed or failed. `--format json` prints one JSON object with `reviews` and a `summary`, even when no check ran, and `--patch` prints only the patches. `cn review` exits 1 when a check failed or errored, and 3 when a check stopped at a `--max-*` limit and none failed.
 
 ### More about permissions
 

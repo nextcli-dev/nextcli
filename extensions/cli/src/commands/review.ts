@@ -3,14 +3,17 @@ import fs from "fs";
 import path from "path";
 
 import chalk from "chalk";
+import type { Command } from "commander";
 import React from "react";
 
 import { isFilePath } from "../configLoader.js";
 import { isRulePath } from "../hubLoader.js";
 import { configureConsoleForHeadless } from "../init.js";
+import { configureAgentLoopLimits } from "../stream/agentLoopLimits.js";
 import { logger } from "../util/logger.js";
 
 import { ExtendedCommandOptions } from "./BaseCommandOptions.js";
+import { EXIT_CODE_LIMIT_REACHED } from "./headlessRunSummary.js";
 import type { DiffContext } from "./review/diffContext.js";
 import { computeDiffContext } from "./review/diffContext.js";
 import type { ReviewResult } from "./review/renderReport.js";
@@ -23,6 +26,78 @@ import { createWorktree, cleanupWorktree } from "./review/worktree.js";
 
 /** What --format takes; text is the default */
 const REPORT_FORMATS = ["text", "json"];
+
+/**
+ * The root options cn review takes. The workers get the ones that restrict
+ * them (--exclude, --ask, the --max-* limits) and never one that adds tools
+ * or access: they read untrusted code with the closed headless defaults plus
+ * the write tools. The --max-* limits apply to each check.
+ */
+const REVIEW_ROOT_OPTIONS = new Set([
+  "config",
+  "org",
+  "rule",
+  "exclude",
+  "ask",
+  "maxTurns",
+  "maxSessionTokens",
+  "maxCost",
+  "maxTime",
+  "effort",
+  // commander gives --format to the root wherever it is written
+  "format",
+  // Read by the preAction hook in index.ts
+  "verbose",
+  "logLevel",
+  "trustWorkspace",
+  // Reviews never take snapshots
+  "snapshots",
+]);
+
+/** The root options above, as `cn review --help` lists them */
+export const REVIEW_HELP_TEXT = `
+These cn options also apply:
+  --config, --org, --rule           as for cn
+  --exclude <tool>, --ask <tool>    restrict a worker's tools (ask is refused)
+  --max-turns, --max-session-tokens, --max-cost, --max-time, --effort
+                                    apply to each check, which runs in its own worker
+Options that add tools or access (--allow, --auto, --pass-env,
+--allow-private-fetch) are refused: workers keep the closed headless defaults.
+`;
+
+/**
+ * The options for cn review: the subcommand's own, and the root options it
+ * takes. A root option it doesn't take is an error, never silently dropped.
+ */
+export function reviewOptions(
+  program: Command,
+  options: ReviewOptions,
+): ReviewOptions {
+  const root = program.opts();
+  const refused = Object.keys(root).filter(
+    (name) =>
+      program.getOptionValueSource(name) === "cli" &&
+      !REVIEW_ROOT_OPTIONS.has(name),
+  );
+  if (refused.length > 0) {
+    const flags = refused.map(
+      (name) =>
+        program.options.find((o) => o.attributeName() === name)?.long ?? name,
+    );
+    throw new Error(
+      `cn review doesn't take ${flags.join(", ")}. See cn review --help for the options it takes.`,
+    );
+  }
+
+  const merged: ReviewOptions = { ...options };
+  for (const name of REVIEW_ROOT_OPTIONS) {
+    const key = name as keyof ReviewOptions;
+    if (merged[key] === undefined && root[name] !== undefined) {
+      (merged as Record<string, unknown>)[name] = root[name];
+    }
+  }
+  return merged;
+}
 
 export interface ReviewOptions extends ExtendedCommandOptions {
   base?: string;
@@ -69,6 +144,10 @@ export function resolveCliPathOptions(
 /**
  * Run a single review in a forked worker process.
  */
+/** Kept beyond --max-time for the final answer, as in nextcli-checks */
+const MAX_TIME_MARGIN_SECONDS = 60;
+const DEFAULT_TIMEOUT_SECONDS = 5 * 60;
+
 export async function runReviewInWorker(
   agentSource: string,
   worktreePath: string,
@@ -92,21 +171,23 @@ export async function runReviewInWorker(
 
     let settled = false;
 
-    const timeout = setTimeout(
-      () => {
-        if (!settled) {
-          settled = true;
-          child.kill("SIGTERM");
-          resolve({
-            patch: "",
-            agentOutput: "",
-            duration: 0,
-            error: "Review timed out after 5 minutes",
-          });
-        }
-      },
-      5 * 60 * 1000,
-    ); // 5 minute timeout
+    // With --max-time the worker gives a final answer before its deadline;
+    // this only stops a worker that didn't
+    const timeoutSeconds = options.maxTime
+      ? Number(options.maxTime) + MAX_TIME_MARGIN_SECONDS
+      : DEFAULT_TIMEOUT_SECONDS;
+    const timeout = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        child.kill("SIGTERM");
+        resolve({
+          patch: "",
+          agentOutput: "",
+          duration: 0,
+          error: `Review timed out after ${timeoutSeconds} seconds`,
+        });
+      }
+    }, timeoutSeconds * 1000);
 
     child.on("message", (msg: { type: string; result?: WorkerResult }) => {
       if (msg.type === "ready") {
@@ -118,6 +199,13 @@ export async function runReviewInWorker(
           options: {
             ...resolveCliPathOptions(options),
             org: options.org,
+            exclude: options.exclude,
+            ask: options.ask,
+            maxTurns: options.maxTurns,
+            maxSessionTokens: options.maxSessionTokens,
+            maxCost: options.maxCost,
+            maxTime: options.maxTime,
+            effort: options.effort,
           },
         };
         child.send({ type: "run-review", config });
@@ -283,9 +371,7 @@ function outputResultsAndExit(
       .map((r) => r.patch)
       .join("\n");
     process.stdout.write(allPatches);
-    process.exit(
-      results.some((r) => r.status === "fail" || r.status === "error") ? 1 : 0,
-    );
+    process.exit(reviewExitCode(results));
   }
 
   console.log("\n" + report);
@@ -297,10 +383,22 @@ function outputResultsAndExit(
     applyPatches(results, log);
   }
 
-  const hasFailed = results.some(
-    (r) => r.status === "fail" || r.status === "error",
-  );
-  process.exit(hasFailed ? 1 : 0);
+  process.exit(reviewExitCode(results));
+}
+
+/**
+ * 1 when a check failed, or errored for a reason other than a --max-* limit;
+ * otherwise 3, as for cn -p, when a check stopped at a limit; otherwise 0
+ */
+export function reviewExitCode(results: ReviewResult[]): number {
+  if (
+    results.some(
+      (r) => r.status === "fail" || (r.status === "error" && !r.limitReached),
+    )
+  ) {
+    return 1;
+  }
+  return results.some((r) => r.limitReached) ? EXIT_CODE_LIMIT_REACHED : 0;
 }
 
 /**
@@ -340,6 +438,17 @@ export async function review(options: ReviewOptions = {}): Promise<void> {
   ) {
     console.error(
       `Error: --format must be ${REPORT_FORMATS.join(" or ")} (got "${options.format}").`,
+    );
+    process.exit(1);
+  }
+
+  // A bad --max-* value fails here, before any worktree is made. The
+  // workers set the same limits for themselves.
+  try {
+    configureAgentLoopLimits(options);
+  } catch (error) {
+    console.error(
+      `Error: ${error instanceof Error ? error.message : String(error)}`,
     );
     process.exit(1);
   }
@@ -455,6 +564,9 @@ export async function review(options: ReviewOptions = {}): Promise<void> {
         output: workerResult.agentOutput,
         duration,
         error: workerResult.error,
+        ...(workerResult.limitReached && {
+          limitReached: workerResult.limitReached,
+        }),
       };
     } catch (e: any) {
       const duration = (Date.now() - startTime) / 1000;

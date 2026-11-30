@@ -1,5 +1,7 @@
 import chalk from "chalk";
 
+import type { AgentLoopLimitKind } from "../../stream/agentLoopLimits.js";
+
 export interface ReviewResult {
   /** Agent slug or local path */
   agent: string;
@@ -15,7 +17,16 @@ export interface ReviewResult {
   duration: number;
   /** Error message if status is "error" */
   error?: string;
+  /** The --max-* limit that ended the check early, if one did */
+  limitReached?: AgentLoopLimitKind;
 }
+
+const LIMIT_FLAGS: Record<AgentLoopLimitKind, string> = {
+  turns: "--max-turns",
+  tokens: "--max-session-tokens",
+  cost: "--max-cost",
+  time: "--max-time",
+};
 
 export interface RenderOptions {
   baseBranch: string;
@@ -56,6 +67,7 @@ function renderJsonReport(
         output: r.output,
         duration: r.duration,
         ...(r.error ? { error: r.error } : {}),
+        ...(r.limitReached ? { limitReached: r.limitReached } : {}),
       })),
       summary: {
         total: results.length,
@@ -87,8 +99,11 @@ function renderTextReport(
     for (const result of results) {
       const mark = result.status === "pass" ? "✓" : "✗";
       const error = result.status === "error" ? ", error" : "";
+      const limit = result.limitReached
+        ? `, stopped at ${LIMIT_FLAGS[result.limitReached]}`
+        : "";
       lines.push(
-        `${mark} ${result.name} (${result.duration.toFixed(1)}s${error})`,
+        `${mark} ${result.name} (${result.duration.toFixed(1)}s${error}${limit})`,
       );
     }
     lines.push("");
@@ -134,6 +149,17 @@ function renderTextReport(
   } else {
     const summary = `**${results.length} of ${results.length} reviews passed.**`;
     lines.push(isTTY ? chalk.green(summary) : summary);
+  }
+
+  // Off a terminal the per-check lines above already say so
+  if (isTTY) {
+    for (const result of results.filter((r) => r.limitReached)) {
+      lines.push(
+        chalk.yellow(
+          `${result.name} stopped at ${LIMIT_FLAGS[result.limitReached!]}, so its review may be incomplete.`,
+        ),
+      );
+    }
   }
 
   return lines.join("\n");

@@ -9,7 +9,7 @@ import { chat } from "./commands/chat.js";
 import { checks } from "./commands/checks.js";
 import { cleanupCommand } from "./commands/cleanup.js";
 import { listSessionsCommand } from "./commands/ls.js";
-import { review } from "./commands/review.js";
+import { review, REVIEW_HELP_TEXT, reviewOptions } from "./commands/review.js";
 import { serve } from "./commands/serve.js";
 import {
   handleValidationErrors,
@@ -484,19 +484,27 @@ program
   .command("review")
   .description("Run AI-powered reviews on your changes")
   .option("--base <ref>", "Base git ref to diff against (default: auto-detect)")
-  .option("--format <format>", "Output format")
+  .option("--format <format>", "Output format: text (default) or json")
   .option("--fix", "Automatically apply suggested fixes")
   .option("--patch", "Show patches")
   .option("--fail-fast", "Stop on first failure")
   .option("--review-agents <agents...>", "Specific review agents to run")
   .option("--verbose", "Enable verbose logging")
+  .addHelpText("after", REVIEW_HELP_TEXT)
   .action(async (options) => {
-    // --config, --org and --rule belong to the root command. So does
-    // --format: commander gives it to the root wherever it is written.
-    await review({
-      ...mergeParentOptions(program, options),
-      format: options.format ?? program.opts().format,
-    });
+    // --config, --max-cost and the other shared options belong to the root
+    // command, and so does --format: commander gives it to the root wherever
+    // it is written
+    let merged;
+    try {
+      merged = reviewOptions(program, options);
+    } catch (error) {
+      console.error(
+        `Error: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      process.exit(1);
+    }
+    await review(merged);
   });
 
 // Handle unknown commands

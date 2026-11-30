@@ -1,6 +1,7 @@
 import { parseAgentFileTools } from "@nextcli/config-yaml";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { workerPermissionOverrides } from "../commands/review/reviewWorker.js";
 import {
   InitializeToolServiceOverrides,
   ToolPermissionService,
@@ -796,14 +797,22 @@ const rows: Row[] = [
     ],
   },
 
-  // cn review worker: headless, the closed defaults plus the write tools
+  // cn review worker: headless, the closed defaults plus the write tools,
+  // inside its worktree (the working directory) and never its .git
   {
     name: "review worker",
     approver: false,
-    init: { ...HEADLESS, allow: ["Edit", "MultiEdit", "Write"] },
+    init: { ...HEADLESS, ...workerPermissionOverrides({}) },
     calls: [
       [...edit, "allow"],
       ["Write", { filepath: "src/a.ts", content: "x" }, "allow"],
+      ["MultiEdit", { file_path: "src/a.ts", edits: [] }, "allow"],
+      ["Write", { filepath: "/tmp/outside.txt", content: "x" }, "deny"],
+      ["Write", { filepath: "../outside.txt", content: "x" }, "deny"],
+      ["Edit", { file_path: "src/../../outside.ts" }, "deny"],
+      ["Write", { filepath: ".git", content: "gitdir: x" }, "deny"],
+      ["Write", { filepath: ".git/config", content: "x" }, "deny"],
+      ["Edit", { file_path: "sub/.git/config" }, "deny"],
       [...bash("git diff"), "allow"],
       [...bash("curl https://x"), "deny"],
       [...bash("git diff | head -50"), "allow"],
@@ -815,6 +824,23 @@ const rows: Row[] = [
       [...mcp, "deny"],
       [...searchHere, "deny"],
     ],
+    offered: { Edit: true, MultiEdit: true, Write: true },
+  },
+
+  // The operator's --exclude reaches the review worker and beats its allow
+  {
+    name: "review worker --exclude Write",
+    approver: false,
+    init: {
+      ...HEADLESS,
+      ...workerPermissionOverrides({ exclude: ["Write"], ask: ["Bash"] }),
+    },
+    calls: [
+      ["Write", { filepath: "src/a.ts", content: "x" }, "deny"],
+      [...edit, "allow"],
+      [...bash("git diff"), "deny"],
+    ],
+    offered: { Write: false, Edit: true },
   },
 
   // cn serve: approvals through POST /permission, so the TUI defaults

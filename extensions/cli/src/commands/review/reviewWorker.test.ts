@@ -2,9 +2,15 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { loadLocalAgentInstructions } from "./reviewWorker.js";
+import { checkToolPermission } from "../../permissions/permissionChecker.js";
+import { ToolPermissionService } from "../../services/ToolPermissionService.js";
+
+import {
+  loadLocalAgentInstructions,
+  workerPermissionOverrides,
+} from "./reviewWorker.js";
 
 describe("loadLocalAgentInstructions", () => {
   let dir: string | undefined;
@@ -36,5 +42,95 @@ describe("loadLocalAgentInstructions", () => {
     expect(loadLocalAgentInstructions(check("Review the changed lines."))).toBe(
       "Review the changed lines.",
     );
+  });
+});
+
+describe("workerPermissionOverrides", () => {
+  const originalCwd = process.cwd();
+  let worktree: string;
+  let outside: string;
+
+  beforeEach(() => {
+    // realpath: on macOS the temp dir is behind a symlink (/var → /private/var)
+    worktree = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "cn-review-wt-")),
+    );
+    outside = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "cn-review-out-")),
+    );
+    fs.mkdirSync(path.join(worktree, "src"));
+    fs.writeFileSync(path.join(worktree, "src", "a.ts"), "a\n");
+    // A pull request can add a symlink that leads out of the worktree
+    fs.symlinkSync(outside, path.join(worktree, "link"));
+    process.chdir(worktree);
+  });
+
+  afterEach(() => {
+    process.chdir(originalCwd);
+    fs.rmSync(worktree, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  });
+
+  function permission(
+    name: string,
+    args: Record<string, unknown>,
+    options: { exclude?: string[] } = {},
+  ) {
+    const service = new ToolPermissionService();
+    service.initializeSync({
+      ...workerPermissionOverrides(options),
+      isHeadless: true,
+    });
+    return checkToolPermission(
+      { name, arguments: args },
+      service.getPermissions(),
+    ).permission;
+  }
+
+  it("lets the worker write the files in its worktree", () => {
+    expect(permission("Edit", { file_path: "src/a.ts" })).toBe("allow");
+    expect(
+      permission("Write", {
+        filepath: path.join(worktree, "src", "new.ts"),
+        content: "x",
+      }),
+    ).toBe("allow");
+  });
+
+  it("refuses a write through a symlink that leads out of the worktree", () => {
+    expect(
+      permission("Write", { filepath: "link/.bashrc", content: "x" }),
+    ).not.toBe("allow");
+    expect(
+      permission("Write", {
+        filepath: path.join(outside, ".bashrc"),
+        content: "x",
+      }),
+    ).not.toBe("allow");
+  });
+
+  it("refuses a write to the worktree's .git", () => {
+    expect(
+      permission("Write", { filepath: ".git", content: "gitdir: evil" }),
+    ).not.toBe("allow");
+    expect(
+      permission("Write", {
+        filepath: path.join(worktree, ".git", "config"),
+        content: "x",
+      }),
+    ).not.toBe("allow");
+  });
+
+  it("puts the operator's --exclude ahead of its own allow", () => {
+    expect(
+      permission(
+        "Write",
+        { filepath: "src/a.ts", content: "x" },
+        { exclude: ["Write"] },
+      ),
+    ).not.toBe("allow");
+    expect(
+      permission("Edit", { file_path: "src/a.ts" }, { exclude: ["Write"] }),
+    ).toBe("allow");
   });
 });

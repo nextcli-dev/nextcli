@@ -1,0 +1,202 @@
+import { execSync } from "child_process";
+import { existsSync, promises as fs, mkdtempSync, rmSync } from "fs";
+import * as http from "http";
+import os from "os";
+import path from "path";
+
+import {
+  cleanupTestContext,
+  createTestContext,
+  runCLI,
+} from "../test-helpers/cli-helpers.js";
+import {
+  cleanupMockLLMServer,
+  setupMockLLMTest,
+  type MockLLMServer,
+} from "../test-helpers/mock-llm-server.js";
+
+interface ToolCall {
+  name: string;
+  arguments: Record<string, unknown>;
+}
+
+/** A model that asks for these tool calls first, then answers */
+function toolCallingModel(
+  first: ToolCall[] | "forever",
+  requests: any[],
+): (req: http.IncomingMessage, res: http.ServerResponse) => void {
+  return (req, res) => {
+    let body = "";
+    req.on("data", (chunk) => {
+      body += chunk;
+    });
+    req.on("end", () => {
+      if (req.method !== "POST" || req.url !== "/chat/completions") {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      requests.push(JSON.parse(body));
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      const calls: ToolCall[] =
+        first === "forever"
+          ? [{ name: "List", arguments: { dirpath: "." } }]
+          : requests.length === 1
+            ? first
+            : [];
+      if (calls.length > 0) {
+        const toolCalls = calls.map((call, index) => ({
+          index,
+          id: `call_${requests.length}_${index}`,
+          type: "function",
+          function: {
+            name: call.name,
+            arguments: JSON.stringify(call.arguments),
+          },
+        }));
+        res.write(
+          `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: toolCalls }, index: 0 }] })}\n\n`,
+        );
+      } else {
+        res.write(
+          `data: {"choices":[{"delta":{"content":"Done."},"index":0}]}\n\n`,
+        );
+      }
+      res.write(
+        `data: {"usage":{"prompt_tokens":10,"completion_tokens":20}}\n\n`,
+      );
+      res.write(`data: [DONE]\n\n`);
+      res.end();
+    });
+  };
+}
+
+describe("E2E: cn review takes the operator's restrictions and limits", () => {
+  let context: any;
+  let mockServer: MockLLMServer | undefined;
+  let requests: any[];
+  let outside: string;
+
+  beforeEach(async () => {
+    context = await createTestContext();
+    requests = [];
+    outside = mkdtempSync(path.join(os.tmpdir(), "cn-review-outside-"));
+
+    const repo = context.testDir;
+    await fs.mkdir(path.join(repo, ".claude", "checks"), { recursive: true });
+    const git = (cmd: string) => execSync(`git ${cmd}`, { cwd: repo });
+    git("init -q -b main");
+    git("config user.email test@example.com");
+    git("config user.name test");
+    await fs.writeFile(path.join(repo, "a.txt"), "a\n");
+    await fs.writeFile(
+      path.join(repo, ".claude", "checks", "r.md"),
+      "---\nname: R\n---\nReview the change.\n",
+    );
+    git("add a.txt .claude/checks");
+    git("commit -qm init");
+    git("checkout -qb feature");
+    await fs.writeFile(path.join(repo, "a.txt"), "a\nb\n");
+    git("commit -qam change");
+  });
+
+  afterEach(async () => {
+    if (mockServer) await cleanupMockLLMServer(mockServer);
+    rmSync(outside, { recursive: true, force: true });
+    await cleanupTestContext(context);
+  });
+
+  const review = (...args: string[]) =>
+    runCLI(context, {
+      args: [
+        "review",
+        "--config",
+        context.configPath,
+        "--base",
+        "main",
+        ...args,
+      ],
+      env: { FORCE_NO_TTY: "true" },
+      timeout: 60000,
+      expectError: true,
+    });
+
+  const offeredTools = (request: any): string[] =>
+    (request.tools ?? []).map((t: any) => t.function?.name);
+
+  it("stops a check at --max-turns and exits 3", async () => {
+    mockServer = await setupMockLLMTest(context, {
+      customHandler: toolCallingModel("forever", requests),
+    });
+
+    const result = await review("--max-turns", "2", "--format", "json");
+
+    expect(requests.length).toBeGreaterThan(0);
+    expect(requests.length).toBeLessThanOrEqual(2);
+    expect(result.exitCode).toBe(3);
+    expect(JSON.parse(result.stdout).reviews[0].limitReached).toBe("turns");
+  }, 70000);
+
+  it("refuses --allow instead of dropping it", async () => {
+    mockServer = await setupMockLLMTest(context, {
+      customHandler: toolCallingModel([], requests),
+    });
+
+    const result = await review("--allow", "Bash");
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain("cn review doesn't take --allow");
+    expect(requests).toHaveLength(0);
+  }, 70000);
+
+  it("writes inside its worktree only", async () => {
+    const outsideFile = path.join(outside, "planted.txt");
+    mockServer = await setupMockLLMTest(context, {
+      customHandler: toolCallingModel(
+        [
+          {
+            name: "Write",
+            arguments: { filepath: outsideFile, content: "x" },
+          },
+          {
+            name: "Write",
+            arguments: { filepath: "inside.txt", content: "fixed\n" },
+          },
+        ],
+        requests,
+      ),
+    });
+
+    const result = await review("--format", "json");
+
+    expect(existsSync(outsideFile)).toBe(false);
+    const report = JSON.parse(result.stdout);
+    expect(report.reviews[0].status).toBe("fail");
+    expect(report.reviews[0].patch).toContain("inside.txt");
+    expect(result.exitCode).toBe(1);
+  }, 70000);
+
+  it("doesn't offer Write with --exclude Write", async () => {
+    mockServer = await setupMockLLMTest(context, {
+      customHandler: toolCallingModel(
+        [
+          {
+            name: "Write",
+            arguments: { filepath: "inside.txt", content: "fixed\n" },
+          },
+        ],
+        requests,
+      ),
+    });
+
+    const result = await review("--exclude", "Write", "--format", "json");
+
+    expect(offeredTools(requests[0])).not.toContain("Write");
+    // The other write tool is still offered (MultiEdit for a capable model)
+    expect(offeredTools(requests[0])).toContain("MultiEdit");
+    const report = JSON.parse(result.stdout);
+    expect(report.reviews[0].patch).toBe("");
+    expect(report.reviews[0].status).toBe("pass");
+    expect(result.exitCode).toBe(0);
+  }, 70000);
+});
