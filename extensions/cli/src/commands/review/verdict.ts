@@ -46,9 +46,10 @@ Rules for the answer:
 
 /** The last valid verdict object in the answer, or undefined */
 export function parseVerdict(answer: string): Verdict | undefined {
-  const text = stripFences(answer);
+  // Each object in the answer, so bare JSON, a ```json fence and JSON after
+  // prose all read the same
   let found: Verdict | undefined;
-  for (const candidate of [...balancedObjects(text), parseJson(text)]) {
+  for (const candidate of balancedObjects(answer)) {
     found = normalizeVerdict(candidate) ?? found;
   }
   return found;
@@ -60,18 +61,6 @@ function parseJson(text: string): unknown {
   } catch {
     return undefined;
   }
-}
-
-/** An answer wrapped in one ```json fence */
-function stripFences(text: string): string {
-  const trimmed = text.trim();
-  if (!trimmed.startsWith("```")) {
-    return trimmed;
-  }
-  return trimmed
-    .replace(/^```[a-zA-Z]*\s*\n?/, "")
-    .replace(/\n?```\s*$/, "")
-    .trim();
 }
 
 /** Each top-level `{...}` in the text that parses as JSON, in order */

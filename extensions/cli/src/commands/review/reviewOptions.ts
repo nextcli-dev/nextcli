@@ -34,7 +34,23 @@ const REVIEW_ROOT_OPTIONS = new Set([
   "snapshots",
 ]);
 
-/** The root options above, as `cn review --help` lists them */
+/** The root options review() reads or passes to its workers */
+const REVIEW_OPTIONS = [
+  "config",
+  "org",
+  "rule",
+  "readonly",
+  "exclude",
+  "ask",
+  "maxTurns",
+  "maxSessionTokens",
+  "maxCost",
+  "maxTime",
+  "effort",
+  "format",
+] as const satisfies ReadonlyArray<keyof ReviewOptions>;
+
+/** The root options cn review takes, as `cn review --help` lists them */
 export const REVIEW_HELP_TEXT = `
 These cn options also apply:
   --config, --org, --rule           as for cn
@@ -72,10 +88,9 @@ export function reviewOptions(
   }
 
   const merged: ReviewOptions = { ...options };
-  for (const name of REVIEW_ROOT_OPTIONS) {
-    const key = name as keyof ReviewOptions;
-    if (merged[key] === undefined && root[name] !== undefined) {
-      (merged as Record<string, unknown>)[name] = root[name];
+  for (const name of REVIEW_OPTIONS) {
+    if (merged[name] === undefined && root[name] !== undefined) {
+      Object.assign(merged, { [name]: root[name] });
     }
   }
   return merged;
