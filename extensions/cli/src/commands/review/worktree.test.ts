@@ -43,9 +43,10 @@ describe("createWorktree", () => {
 
     expect(created[0]).not.toBe(created[1]);
     for (const worktree of created) {
-      expect(fs.readFileSync(path.join(worktree, "a.txt"), "utf-8")).toBe(
-        "a\n",
-      );
+      // Git for Windows may check it out with CRLF
+      expect(
+        fs.readFileSync(path.join(worktree, "a.txt"), "utf-8").trimEnd(),
+      ).toBe("a");
     }
   });
 });
