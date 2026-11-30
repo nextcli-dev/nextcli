@@ -121,15 +121,17 @@ export async function loadMarkdownSkills(): Promise<LoadSkillsResult> {
           const validatedFrontmatter =
             skillFrontmatterSchema.parse(frontmatter);
 
+          // Paths as the tools resolve them, from the working directory: a
+          // cn review worker's skills are elsewhere (projectConfigDir)
           const filesInSkillsDirectory = getFilePathsInSkillDirectory(
-            cwd,
+            process.cwd(),
             skillFilePath,
           );
 
           loaded[index] = {
             ...validatedFrontmatter,
             content: markdown,
-            path: getRelativePath(cwd, skillFilePath),
+            path: getRelativePath(process.cwd(), skillFilePath),
             files: filesInSkillsDirectory,
           };
         } catch (error) {

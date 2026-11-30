@@ -77,6 +77,34 @@ This is the skill body.
     );
   });
 
+  it("lists a skill read from another folder by paths the tools can open", async () => {
+    // A cn review worker reads skills from the base commit's copy, while its
+    // tools resolve paths against the worktree it runs in
+    const { setProjectConfigDir } = await import("../projectConfigDir.js");
+    const configDir = fs.mkdtempSync(path.join(tmpDir, "..", "skills-base-"));
+    const skillDir = path.join(configDir, ".claude", "skills", "fix");
+    fs.mkdirSync(skillDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(skillDir, "SKILL.md"),
+      "---\nname: fix\ndescription: Fix it\n---\nBody\n",
+    );
+    fs.writeFileSync(path.join(skillDir, "guide.md"), "guide");
+    setProjectConfigDir(configDir);
+    try {
+      const { skills } = await loadMarkdownSkills();
+
+      expect(skills).toHaveLength(1);
+      expect(skills[0].path).toBe(path.join(skillDir, "SKILL.md"));
+      expect(skills[0].files).toEqual([path.join(skillDir, "guide.md")]);
+      expect(fs.readFileSync(path.resolve(skills[0].files[0]), "utf-8")).toBe(
+        "guide",
+      );
+    } finally {
+      setProjectConfigDir(undefined);
+      fs.rmSync(configDir, { recursive: true, force: true });
+    }
+  });
+
   it("returns error for invalid frontmatter", async () => {
     const skillDir = path.join(tmpDir, ".continue", "skills", "bad-skill");
     fs.mkdirSync(skillDir, { recursive: true });
