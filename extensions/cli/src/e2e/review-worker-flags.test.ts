@@ -24,6 +24,7 @@ interface ToolCall {
 function toolCallingModel(
   first: ToolCall[] | "forever",
   requests: any[],
+  answer = "Done.",
 ): (req: http.IncomingMessage, res: http.ServerResponse) => void {
   return (req, res) => {
     let body = "";
@@ -59,7 +60,7 @@ function toolCallingModel(
         );
       } else {
         res.write(
-          `data: {"choices":[{"delta":{"content":"Done."},"index":0}]}\n\n`,
+          `data: ${JSON.stringify({ choices: [{ delta: { content: answer }, index: 0 }] })}\n\n`,
         );
       }
       res.write(
@@ -199,4 +200,96 @@ describe("E2E: cn review takes the operator's restrictions and limits", () => {
     expect(report.reviews[0].status).toBe("pass");
     expect(result.exitCode).toBe(0);
   }, 70000);
+
+  describe("--readonly", () => {
+    const failAnswer = JSON.stringify({
+      verdict: "FAIL",
+      summary: "b is wrong.",
+      complete: true,
+      findings: [{ file: "a.txt", line: 2, title: "Bad b", details: "Use c." }],
+    });
+
+    it("fails a check on a FAIL verdict and offers no write tool", async () => {
+      mockServer = await setupMockLLMTest(context, {
+        customHandler: toolCallingModel(
+          [{ name: "Read", arguments: { filepath: "a.txt" } }],
+          requests,
+          failAnswer,
+        ),
+      });
+
+      const result = await review("--readonly", "--format", "json");
+
+      const offered = offeredTools(requests[0]);
+      for (const tool of ["Edit", "MultiEdit", "Write"]) {
+        expect(offered).not.toContain(tool);
+      }
+      expect(offered).toContain("Read");
+      const report = JSON.parse(result.stdout);
+      expect(report.reviews[0].status).toBe("fail");
+      expect(report.reviews[0].patch).toBe("");
+      expect(report.reviews[0].verdict.findings[0].title).toBe("Bad b");
+      expect(result.exitCode).toBe(1);
+    }, 70000);
+
+    it("doesn't write when the model asks to anyway", async () => {
+      mockServer = await setupMockLLMTest(context, {
+        customHandler: toolCallingModel(
+          [
+            {
+              name: "Write",
+              arguments: { filepath: "inside.txt", content: "fixed\n" },
+            },
+          ],
+          requests,
+          failAnswer,
+        ),
+      });
+
+      const result = await review("--readonly", "--format", "json");
+
+      expect(JSON.parse(result.stdout).reviews[0].patch).toBe("");
+    }, 70000);
+
+    it("passes a check on a PASS verdict and shows it in the text report", async () => {
+      mockServer = await setupMockLLMTest(context, {
+        customHandler: toolCallingModel(
+          [],
+          requests,
+          '{"verdict": "PASS", "summary": "Fine.", "findings": []}',
+        ),
+      });
+
+      const result = await review("--readonly");
+
+      expect(result.stdout).toContain("✓ R");
+      expect(result.stdout).toContain("1 of 1 reviews passed.");
+      expect(result.exitCode).toBe(0);
+    }, 70000);
+
+    it("errors on an answer without a verdict", async () => {
+      mockServer = await setupMockLLMTest(context, {
+        customHandler: toolCallingModel([], requests, "Looks fine to me."),
+      });
+
+      const result = await review("--readonly", "--format", "json");
+
+      const report = JSON.parse(result.stdout);
+      expect(report.reviews[0].status).toBe("error");
+      expect(report.reviews[0].error).toContain("without a verdict");
+      expect(result.exitCode).toBe(1);
+    }, 70000);
+
+    it("refuses --fix", async () => {
+      mockServer = await setupMockLLMTest(context, {
+        customHandler: toolCallingModel([], requests),
+      });
+
+      const result = await review("--readonly", "--fix");
+
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain("--fix and --patch don't apply");
+      expect(requests).toHaveLength(0);
+    }, 70000);
+  });
 });

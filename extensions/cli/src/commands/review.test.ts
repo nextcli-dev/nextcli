@@ -168,12 +168,15 @@ describe("reviewOptions", () => {
     });
   });
 
+  it("takes --readonly for a review that only reads", () => {
+    expect(parse(["--readonly"])().readonly).toBe(true);
+  });
+
   it.each([
     [["--allow", "Bash"], "--allow"],
     [["--auto"], "--auto"],
     [["--pass-env", "GH_TOKEN"], "--pass-env"],
     [["--allow-private-fetch"], "--allow-private-fetch"],
-    [["--readonly"], "--readonly"],
     [["--prompt", "x"], "--prompt"],
   ])("refuses %j instead of dropping it", (argv, flag) => {
     expect(parse(argv)).toThrow(`cn review doesn't take ${flag}`);

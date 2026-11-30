@@ -2,6 +2,8 @@ import chalk from "chalk";
 
 import type { AgentLoopLimitKind } from "../../stream/agentLoopLimits.js";
 
+import type { Verdict } from "./verdict.js";
+
 export interface ReviewResult {
   /** Agent slug or local path */
   agent: string;
@@ -19,6 +21,8 @@ export interface ReviewResult {
   error?: string;
   /** The --max-* limit that ended the check early, if one did */
   limitReached?: AgentLoopLimitKind;
+  /** A read-only check's answer (cn review --readonly) */
+  verdict?: Verdict;
 }
 
 const LIMIT_FLAGS: Record<AgentLoopLimitKind, string> = {
@@ -68,6 +72,7 @@ function renderJsonReport(
         duration: r.duration,
         ...(r.error ? { error: r.error } : {}),
         ...(r.limitReached ? { limitReached: r.limitReached } : {}),
+        ...(r.verdict ? { verdict: r.verdict } : {}),
       })),
       summary: {
         total: results.length,
@@ -102,8 +107,10 @@ function renderTextReport(
       const limit = result.limitReached
         ? `, stopped at ${LIMIT_FLAGS[result.limitReached]}`
         : "";
+      const incomplete =
+        result.verdict && !result.verdict.complete ? ", incomplete" : "";
       lines.push(
-        `${mark} ${result.name} (${result.duration.toFixed(1)}s${error}${limit})`,
+        `${mark} ${result.name} (${result.duration.toFixed(1)}s${error}${limit}${incomplete})`,
       );
     }
     lines.push("");
@@ -126,7 +133,9 @@ function renderTextReport(
       lines.push(header);
       lines.push("");
 
-      if (result.output.trim()) {
+      if (result.verdict) {
+        lines.push(...renderVerdict(result.verdict));
+      } else if (result.output.trim()) {
         lines.push(result.output.trim());
         lines.push("");
       }
@@ -163,4 +172,25 @@ function renderTextReport(
   }
 
   return lines.join("\n");
+}
+
+/** A read-only check's findings, as markdown */
+function renderVerdict(verdict: Verdict): string[] {
+  const lines = [verdict.summary, ""];
+  if (!verdict.complete) {
+    lines.push("The check stopped before it looked at every changed file.", "");
+  }
+  for (const finding of verdict.findings) {
+    const where = finding.line
+      ? `${finding.file}:${finding.line}`
+      : finding.file;
+    lines.push(`- \`${where}\` **${finding.title}**`);
+    if (finding.details) {
+      lines.push(
+        ...finding.details.split("\n").map((line) => (line ? `  ${line}` : "")),
+      );
+    }
+  }
+  lines.push("");
+  return lines;
 }

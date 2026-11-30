@@ -29,14 +29,15 @@ const REPORT_FORMATS = ["text", "json"];
 
 /**
  * The root options cn review takes. The workers get the ones that restrict
- * them (--exclude, --ask, the --max-* limits) and never one that adds tools
- * or access: they read untrusted code with the closed headless defaults plus
- * the write tools. The --max-* limits apply to each check.
+ * them (--readonly, --exclude, --ask, the --max-* limits) and never one that
+ * adds tools or access: they read untrusted code with the closed headless
+ * defaults plus the write tools. The --max-* limits apply to each check.
  */
 const REVIEW_ROOT_OPTIONS = new Set([
   "config",
   "org",
   "rule",
+  "readonly",
   "exclude",
   "ask",
   "maxTurns",
@@ -58,6 +59,8 @@ const REVIEW_ROOT_OPTIONS = new Set([
 export const REVIEW_HELP_TEXT = `
 These cn options also apply:
   --config, --org, --rule           as for cn
+  --readonly                        review without editing: each check answers
+                                    PASS or FAIL with findings, and fails on FAIL
   --exclude <tool>, --ask <tool>    restrict a worker's tools (ask is refused)
   --max-turns, --max-session-tokens, --max-cost, --max-time, --effort
                                     apply to each check, which runs in its own worker
@@ -199,6 +202,7 @@ export async function runReviewInWorker(
           options: {
             ...resolveCliPathOptions(options),
             org: options.org,
+            readonly: options.readonly,
             exclude: options.exclude,
             ask: options.ask,
             maxTurns: options.maxTurns,
@@ -442,6 +446,13 @@ export async function review(options: ReviewOptions = {}): Promise<void> {
     process.exit(1);
   }
 
+  if (options.readonly && (options.fix || options.patch)) {
+    console.error(
+      "Error: a --readonly review suggests no patches, so --fix and --patch don't apply.",
+    );
+    process.exit(1);
+  }
+
   // A bad --max-* value fails here, before any worktree is made. The
   // workers set the same limits for themselves.
   try {
@@ -543,11 +554,16 @@ export async function review(options: ReviewOptions = {}): Promise<void> {
         options,
       );
 
+      // A read-only check fails on its verdict, a fixing one on its patch
       const status = workerResult.error
         ? ("error" as const)
-        : workerResult.patch.trim()
-          ? ("fail" as const)
-          : ("pass" as const);
+        : workerResult.verdict
+          ? workerResult.verdict.verdict === "FAIL"
+            ? ("fail" as const)
+            : ("pass" as const)
+          : workerResult.patch.trim()
+            ? ("fail" as const)
+            : ("pass" as const);
 
       const duration = (Date.now() - startTime) / 1000;
 
@@ -567,6 +583,7 @@ export async function review(options: ReviewOptions = {}): Promise<void> {
         ...(workerResult.limitReached && {
           limitReached: workerResult.limitReached,
         }),
+        ...(workerResult.verdict && { verdict: workerResult.verdict }),
       };
     } catch (e: any) {
       const duration = (Date.now() - startTime) / 1000;

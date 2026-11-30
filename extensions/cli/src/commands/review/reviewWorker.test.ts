@@ -74,7 +74,7 @@ describe("workerPermissionOverrides", () => {
   function permission(
     name: string,
     args: Record<string, unknown>,
-    options: { exclude?: string[] } = {},
+    options: { exclude?: string[]; readonly?: boolean } = {},
   ) {
     const service = new ToolPermissionService();
     service.initializeSync({
@@ -132,5 +132,19 @@ describe("workerPermissionOverrides", () => {
     expect(
       permission("Edit", { file_path: "src/a.ts" }, { exclude: ["Write"] }),
     ).toBe("allow");
+  });
+
+  it("with --readonly writes nothing, even in its worktree", () => {
+    const readonly = { readonly: true };
+    for (const [name, args] of [
+      ["Edit", { file_path: "src/a.ts" }],
+      ["MultiEdit", { file_path: "src/a.ts", edits: [] }],
+      ["Write", { filepath: "src/new.ts", content: "x" }],
+    ] as const) {
+      expect(permission(name, args, readonly)).not.toBe("allow");
+    }
+    expect(permission("Read", { filepath: "src/a.ts" }, readonly)).toBe(
+      "allow",
+    );
   });
 });

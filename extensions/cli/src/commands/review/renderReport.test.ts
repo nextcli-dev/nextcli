@@ -80,6 +80,54 @@ describe("renderReport (text)", () => {
   });
 });
 
+describe("renderReport (read-only verdicts)", () => {
+  it("lists a failed check's findings", () => {
+    const report = renderReport(
+      [
+        result({
+          status: "fail",
+          output: '{"verdict": "FAIL"}',
+          verdict: {
+            verdict: "FAIL",
+            summary: "A secret is committed.",
+            complete: false,
+            findings: [
+              {
+                file: "src/config.ts",
+                line: 12,
+                title: "Hardcoded API key",
+                details: "Move it to the environment.",
+              },
+            ],
+          },
+        }),
+      ],
+      options,
+    );
+
+    expect(report).toContain("A secret is committed.");
+    expect(report).toContain("- `src/config.ts:12` **Hardcoded API key**");
+    expect(report).toContain("  Move it to the environment.");
+    expect(report).toContain("stopped before it looked at every changed file");
+    // The findings replace the raw answer
+    expect(report).not.toContain('{"verdict"');
+  });
+
+  it("puts the verdict in the JSON report", () => {
+    const verdict = {
+      verdict: "PASS" as const,
+      summary: "Fine.",
+      complete: true,
+      findings: [],
+    };
+    const report = JSON.parse(
+      renderReport([result({ verdict })], { ...options, format: "json" }),
+    );
+
+    expect(report.reviews[0].verdict).toEqual(verdict);
+  });
+});
+
 describe("renderReport (json)", () => {
   it("is the results and a summary", () => {
     const report = JSON.parse(
