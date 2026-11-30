@@ -248,6 +248,21 @@ program.hook("preAction", async (_program, actionCommand) => {
   logEnvironmentReport(report);
 });
 
+// Commander runs a command when the first operand names one, even after
+// `--`, so `cn -p review` would start a review and `cn -p trust` would trust
+// the folder: a script that passes its text as the prompt could run either.
+// -p never runs a command. This runs before preAction, so nothing loads.
+// safeStderr: with -p, init.ts has already silenced process.stderr.
+program.hook("preSubcommand", (thisCommand, subcommand) => {
+  if (thisCommand.opts().print) {
+    const name = subcommand.name();
+    safeStderr(
+      `Error: "${name}" is a cn command, so -p can't send it as a prompt. Pipe it instead: echo "${name}" | cn -p\n`,
+    );
+    process.exit(1);
+  }
+});
+
 // Root command - chat functionality (default)
 // Add common options to the root command
 addCommonOptions(program)

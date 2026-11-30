@@ -9,6 +9,8 @@ Run `cn -p "your prompt"` to execute a single task without an interactive sessio
 cn -p "Generate a conventional commit message for the staged changes"
 ```
 
+`-p` never runs a `cn` command. A prompt that is exactly a command name, such as `review` or `trust`, is refused with an error; pipe it instead (`echo review | cn -p`).
+
 ## Piping
 
 Pipe data into `cn` to include it as context:
