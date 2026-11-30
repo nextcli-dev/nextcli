@@ -94,6 +94,36 @@ describe("E2E: cn review reads its instructions from the base commit", () => {
     expect(instructions).not.toContain("MARKER-SKILL");
   }, 70000);
 
+  it("reads them from the tip of --base, not where the branch forked", async () => {
+    const repo = context.testDir;
+    const git = (cmd: string) => execSync(`git ${cmd}`, { cwd: repo });
+    // main moves on after the branch forked: new instructions, a new check,
+    // and the old check removed
+    git("checkout -q main");
+    await fs.writeFile(path.join(repo, "AGENTS.md"), "TIP-INSTRUCTIONS\n");
+    await fs.rm(path.join(repo, ".claude/checks/r.md"));
+    await fs.writeFile(
+      path.join(repo, ".claude/checks/later.md"),
+      "---\nname: Later\n---\nReview it later.\n",
+    );
+    git("add -A");
+    git("commit -qm later");
+    git("checkout -q feature");
+
+    const result = await review();
+
+    expect(result.exitCode).toBe(0);
+    const report = JSON.parse(result.stdout);
+    expect(report.reviews.map((r: any) => r.name)).toEqual(["Later"]);
+    const system = JSON.stringify(
+      mockServer.requests[0].body.messages.filter(
+        (m: any) => m.role === "system",
+      ),
+    );
+    expect(system).toContain("TIP-INSTRUCTIONS");
+    expect(system).not.toContain("BASE-INSTRUCTIONS");
+  }, 70000);
+
   it("runs a check you name with --review-agents from your files", async () => {
     const result = await review("--review-agents", ".claude/checks/new.md");
 

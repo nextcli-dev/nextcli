@@ -110,7 +110,7 @@ These `cn` options apply to `cn review`:
 
 `cn review` refuses options that add tools or access (`--allow`, `--auto`, `--pass-env`, `--allow-private-fetch`) and any other `cn` option it doesn't use, instead of ignoring them.
 
-`cn review` takes the checks and the project's instructions from the base commit, not from your working tree: `AGENTS.md` (or `AGENT.md`, `CLAUDE.md`, `CODEX.md`), the rules in `.continue/rules` and `.claude/rules`, and the skills in `.continue/skills` and `.claude/skills`. The change under review can't rewrite the instructions of the agent reviewing it. The diff still shows those files, and the worker can read them. To run a check you are still editing, name it with `--review-agents path/to/check.md`, which reads that file as it is.
+`cn review` takes the checks and the project's instructions from the base commit (the commit `--base` names, not the point where your branch forked), not from your working tree: `AGENTS.md` (or `AGENT.md`, `CLAUDE.md`, `CODEX.md`), the rules in `.continue/rules` and `.claude/rules`, and the skills in `.continue/skills` and `.claude/skills`. The change under review can't rewrite the instructions of the agent reviewing it. The diff still shows those files, and the worker can read them. To run a check you are still editing, name it with `--review-agents path/to/check.md`, which reads that file as it is.
 
 Without `--review-agents`, `cn review` runs the base commit's checks in `.continue/agents`, `.continue/checks` and `.claude/checks`:
 

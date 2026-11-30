@@ -359,8 +359,9 @@ function exitWithoutChecks(
 
 /**
  * The checks and the project's instructions, rules and skills come from the
- * base commit: the change under review must not write its reviewer's
- * instructions. The copy is removed when cn exits, whichever way it exits.
+ * base commit, the tip of --base: the change under review must not write its
+ * reviewer's instructions. The copy is removed when cn exits, whichever way
+ * it exits.
  */
 function snapshotBaseConfigOrExit(
   diffContext: DiffContext,
@@ -368,7 +369,10 @@ function snapshotBaseConfigOrExit(
 ): string {
   let dir: string;
   try {
-    dir = snapshotBaseConfig(diffContext.mergeBase);
+    if (!diffContext.baseCommit) {
+      throw new Error("git can't resolve it to a commit");
+    }
+    dir = snapshotBaseConfig(diffContext.baseCommit);
   } catch (error) {
     unmountUI();
     console.error(
