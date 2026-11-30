@@ -13,8 +13,11 @@ const execAsync = promisify(exec);
  * The worktree gets committed + staged + unstaged + untracked changes.
  */
 export async function createWorktree(index: number): Promise<string> {
-  const tmpDir = os.tmpdir();
-  const worktreePath = path.join(tmpDir, `cn-review-${Date.now()}-${index}`);
+  // A directory of its own: two reviews started in the same millisecond, in
+  // this repository or another, must not share a path
+  const worktreePath = fs.mkdtempSync(
+    path.join(os.tmpdir(), `cn-review-${index}-`),
+  );
 
   // Create the worktree at HEAD (detached)
   await execAsync(`git worktree add "${worktreePath}" HEAD --detach`);
