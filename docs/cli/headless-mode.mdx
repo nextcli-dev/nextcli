@@ -79,7 +79,7 @@ cn -p "Set up the project" --allow "*"
 
 ### When a tool is refused
 
-The model gets the result `Blocked by security policy: this tool call isn't allowed in an unattended run`. The run ends there, and `cn` prints the answer so far. If your script needs that tool, add the `--allow` for it.
+The model gets the result `Blocked by security policy: this tool call isn't allowed in an unattended run`. The run ends there, and `cn` prints the answer so far. A run that must end with an answer (`--format json`, or a `cn review --readonly` check) goes on instead, so the model can answer without the tool; `--max-turns` still bounds it. If your script needs that tool, add the `--allow` for it.
 
 ### Review untrusted input with `--readonly`
 

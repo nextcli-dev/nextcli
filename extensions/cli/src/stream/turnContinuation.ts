@@ -8,12 +8,20 @@ import { addUserMessage } from "./streamChatResponse.helpers.js";
 export const EMPTY_ANSWER_PROMPT =
   "Your last reply was empty. Write your final answer now.";
 
-// Set by `cn -p --format json`: stdout must carry an answer, and nobody is
-// there to ask for one.
+// Set by `cn -p --format json` and a `cn review --readonly` worker: the run
+// must end with an answer, and nobody is there to ask for one.
 let answerRequired = false;
 
 export function requireFinalAnswer(required: boolean): void {
   answerRequired = required;
+}
+
+/**
+ * Whether a headless run ends at a refused tool call: not when it must still
+ * answer, since the refusal is in the history and the model can go on
+ */
+export function endsAtRefusal(refused: boolean): boolean {
+  return refused && !answerRequired;
 }
 
 export interface CallEnd {

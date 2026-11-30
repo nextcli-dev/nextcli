@@ -248,7 +248,11 @@ describe("E2E: cn review takes the operator's restrictions and limits", () => {
 
       const result = await review("--readonly", "--format", "json");
 
-      expect(JSON.parse(result.stdout).reviews[0].patch).toBe("");
+      // The refused call doesn't cost the verdict that follows it
+      const review0 = JSON.parse(result.stdout).reviews[0];
+      expect(review0.patch).toBe("");
+      expect(review0.status).toBe("fail");
+      expect(review0.verdict.findings[0].title).toBe("Bad b");
     }, 70000);
 
     it("passes a check on a PASS verdict and shows it in the text report", async () => {
