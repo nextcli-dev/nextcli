@@ -6,7 +6,8 @@ import { describe, expect, it, vi } from "vitest";
 import { addCommonOptions } from "../shared-options.js";
 
 import type { ReviewResult } from "./review/renderReport.js";
-import { reviewExitCode, reviewOptions, runReviewInWorker } from "./review.js";
+import { reviewOptions } from "./review/reviewOptions.js";
+import { reviewExitCode, runReviewInWorker } from "./review.js";
 
 const fork = vi.hoisted(() => vi.fn());
 

@@ -68,10 +68,13 @@ function readFrontmatter(filePath: string): {
 /**
  * Determine which reviews to run, using two sources in order:
  * 1. CLI --agent flags (highest priority)
- * 2. Local .continue/agents/*.md, .continue/checks/*.md and .claude/checks/*.md (fallback)
+ * 2. Local .continue/agents/*.md, .continue/checks/*.md and .claude/checks/*.md
+ *    under `root` (fallback). cn review passes the base commit's copies, so a
+ *    change can't edit or add the checks that review it.
  */
 export async function resolveReviews(
   agentFlags?: string[],
+  root: string = process.cwd(),
 ): Promise<ResolvedReview[]> {
   // Source 1: CLI --agent flags
   if (agentFlags && agentFlags.length > 0) {
@@ -89,7 +92,7 @@ export async function resolveReviews(
   }
 
   // Source 2: Local .continue/agents/*.md, .continue/checks/*.md and .claude/checks/*.md
-  const localReviews = resolveFromLocal();
+  const localReviews = resolveFromLocal(root);
   if (localReviews.length > 0) {
     return localReviews;
   }
@@ -110,12 +113,11 @@ async function resolveFromHub(): Promise<ResolvedReview[]> {
  * first directory in that order wins. .claude/agents is not read: Claude Code
  * keeps subagents there, not reviews.
  */
-function resolveFromLocal(): ResolvedReview[] {
-  const cwd = process.cwd();
+function resolveFromLocal(root: string): ResolvedReview[] {
   const dirs = [
-    path.join(cwd, ".continue", "agents"),
-    path.join(cwd, ".continue", "checks"),
-    path.join(cwd, ".claude", "checks"),
+    path.join(root, ".continue", "agents"),
+    path.join(root, ".continue", "checks"),
+    path.join(root, ".claude", "checks"),
   ];
 
   const seen = new Set<string>();

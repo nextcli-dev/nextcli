@@ -6,6 +6,8 @@ const MAX_DIFF_SIZE = 50 * 1024; // 50KB
 
 export interface DiffContext {
   baseBranch: string;
+  /** The commit the diff is against: the merge base, or the base ref itself */
+  mergeBase: string;
   diff: string;
   changedFiles: string[];
   stat: string;
@@ -108,6 +110,7 @@ export function computeDiffContext(baseBranch?: string): DiffContext {
 
   return {
     baseBranch: base,
+    mergeBase,
     diff,
     changedFiles,
     stat,

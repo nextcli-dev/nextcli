@@ -1,4 +1,5 @@
 import { initializeWithOnboarding } from "../onboarding.js";
+import { setProjectConfigDir } from "../projectConfigDir.js";
 import { setRunSafetyOptions } from "../tools/runSafetyOptions.js";
 import {
   setBetaSubagentToolEnabled,
@@ -78,6 +79,7 @@ export async function initializeServices(initOptions: ServiceInitOptions = {}) {
     passEnv: commandOptions.passEnv,
     allowPrivateFetch: commandOptions.allowPrivateFetch,
   });
+  setProjectConfigDir(initOptions.projectConfigDir);
   // Handle onboarding for TUI mode (headless: false) unless explicitly skipped
   if (!initOptions.headless && !initOptions.skipOnboarding) {
     await initializeWithOnboarding(null, commandOptions.config);

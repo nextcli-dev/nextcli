@@ -3,104 +3,26 @@ import fs from "fs";
 import path from "path";
 
 import chalk from "chalk";
-import type { Command } from "commander";
 import React from "react";
 
 import { isFilePath } from "../configLoader.js";
 import { isRulePath } from "../hubLoader.js";
 import { configureConsoleForHeadless } from "../init.js";
-import { configureAgentLoopLimits } from "../stream/agentLoopLimits.js";
 import { logger } from "../util/logger.js";
 
 import { ExtendedCommandOptions } from "./BaseCommandOptions.js";
 import { EXIT_CODE_LIMIT_REACHED } from "./headlessRunSummary.js";
+import { snapshotBaseConfig } from "./review/baseConfig.js";
 import type { DiffContext } from "./review/diffContext.js";
 import { computeDiffContext } from "./review/diffContext.js";
 import type { ReviewResult } from "./review/renderReport.js";
 import { renderReport } from "./review/renderReport.js";
 import { applicableReviews, resolveReviews } from "./review/resolveReviews.js";
+import { validateReviewOptions } from "./review/reviewOptions.js";
 import { ReviewProgress } from "./review/ReviewProgress.js";
 import type { ReviewState } from "./review/ReviewProgress.js";
 import type { WorkerConfig, WorkerResult } from "./review/reviewWorker.js";
 import { createWorktree, cleanupWorktree } from "./review/worktree.js";
-
-/** What --format takes; text is the default */
-const REPORT_FORMATS = ["text", "json"];
-
-/**
- * The root options cn review takes. The workers get the ones that restrict
- * them (--readonly, --exclude, --ask, the --max-* limits) and never one that
- * adds tools or access: they read untrusted code with the closed headless
- * defaults plus the write tools. The --max-* limits apply to each check.
- */
-const REVIEW_ROOT_OPTIONS = new Set([
-  "config",
-  "org",
-  "rule",
-  "readonly",
-  "exclude",
-  "ask",
-  "maxTurns",
-  "maxSessionTokens",
-  "maxCost",
-  "maxTime",
-  "effort",
-  // commander gives --format to the root wherever it is written
-  "format",
-  // Read by the preAction hook in index.ts
-  "verbose",
-  "logLevel",
-  "trustWorkspace",
-  // Reviews never take snapshots
-  "snapshots",
-]);
-
-/** The root options above, as `cn review --help` lists them */
-export const REVIEW_HELP_TEXT = `
-These cn options also apply:
-  --config, --org, --rule           as for cn
-  --readonly                        review without editing: each check answers
-                                    PASS or FAIL with findings, and fails on FAIL
-  --exclude <tool>, --ask <tool>    restrict a worker's tools (ask is refused)
-  --max-turns, --max-session-tokens, --max-cost, --max-time, --effort
-                                    apply to each check, which runs in its own worker
-Options that add tools or access (--allow, --auto, --pass-env,
---allow-private-fetch) are refused: workers keep the closed headless defaults.
-`;
-
-/**
- * The options for cn review: the subcommand's own, and the root options it
- * takes. A root option it doesn't take is an error, never silently dropped.
- */
-export function reviewOptions(
-  program: Command,
-  options: ReviewOptions,
-): ReviewOptions {
-  const root = program.opts();
-  const refused = Object.keys(root).filter(
-    (name) =>
-      program.getOptionValueSource(name) === "cli" &&
-      !REVIEW_ROOT_OPTIONS.has(name),
-  );
-  if (refused.length > 0) {
-    const flags = refused.map(
-      (name) =>
-        program.options.find((o) => o.attributeName() === name)?.long ?? name,
-    );
-    throw new Error(
-      `cn review doesn't take ${flags.join(", ")}. See cn review --help for the options it takes.`,
-    );
-  }
-
-  const merged: ReviewOptions = { ...options };
-  for (const name of REVIEW_ROOT_OPTIONS) {
-    const key = name as keyof ReviewOptions;
-    if (merged[key] === undefined && root[name] !== undefined) {
-      (merged as Record<string, unknown>)[name] = root[name];
-    }
-  }
-  return merged;
-}
 
 export interface ReviewOptions extends ExtendedCommandOptions {
   base?: string;
@@ -156,6 +78,7 @@ export async function runReviewInWorker(
   worktreePath: string,
   diffContext: DiffContext,
   options: ReviewOptions,
+  projectConfigDir?: string,
 ): Promise<WorkerResult> {
   return new Promise<WorkerResult>((resolve, _reject) => {
     // Fork the current CLI entry point with the internal worker flag
@@ -199,6 +122,7 @@ export async function runReviewInWorker(
           agentSource,
           worktreePath,
           diffContext,
+          projectConfigDir,
           options: {
             ...resolveCliPathOptions(options),
             org: options.org,
@@ -431,38 +355,37 @@ function exitWithoutChecks(
 }
 
 /**
+ * The checks and the project's instructions, rules and skills come from the
+ * base commit: the change under review must not write its reviewer's
+ * instructions. The copy is removed when cn exits, whichever way it exits.
+ */
+function snapshotBaseConfigOrExit(
+  diffContext: DiffContext,
+  unmountUI: () => void,
+): string {
+  let dir: string;
+  try {
+    dir = snapshotBaseConfig(diffContext.mergeBase);
+  } catch (error) {
+    unmountUI();
+    console.error(
+      `Error: couldn't read the checks and instructions from the base commit (${diffContext.baseBranch}): ${error instanceof Error ? error.message.trim() : String(error)}`,
+    );
+    process.exit(1);
+  }
+  process.on("exit", () => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  return dir;
+}
+
+/**
  * Main review command handler.
  */
 export async function review(options: ReviewOptions = {}): Promise<void> {
   configureConsoleForHeadless(false);
 
-  if (
-    options.format !== undefined &&
-    !REPORT_FORMATS.includes(options.format)
-  ) {
-    console.error(
-      `Error: --format must be ${REPORT_FORMATS.join(" or ")} (got "${options.format}").`,
-    );
-    process.exit(1);
-  }
-
-  if (options.readonly && (options.fix || options.patch)) {
-    console.error(
-      "Error: a --readonly review suggests no patches, so --fix and --patch don't apply.",
-    );
-    process.exit(1);
-  }
-
-  // A bad --max-* value fails here, before any worktree is made. The
-  // workers set the same limits for themselves.
-  try {
-    configureAgentLoopLimits(options);
-  } catch (error) {
-    console.error(
-      `Error: ${error instanceof Error ? error.message : String(error)}`,
-    );
-    process.exit(1);
-  }
+  validateReviewOptions(options);
 
   // Mount the live UI immediately with a loading state
   const uiProps: LiveUIProps = {
@@ -491,8 +414,10 @@ export async function review(options: ReviewOptions = {}): Promise<void> {
   uiProps.changedFileCount = diffContext.changedFiles.length;
   rerender();
 
-  // Step 2: Resolve reviews
-  const found = await resolveReviews(options.reviewAgents);
+  const baseConfigDir = snapshotBaseConfigOrExit(diffContext, unmountUI);
+
+  // Step 2: Resolve reviews (--review-agents reads the files you name)
+  const found = await resolveReviews(options.reviewAgents, baseConfigDir);
 
   if (found.length === 0) {
     unmountUI();
@@ -532,6 +457,12 @@ export async function review(options: ReviewOptions = {}): Promise<void> {
   // Step 3: Create worktrees and run reviews
   const results: ReviewResult[] = [];
 
+  // A check from the base commit, by its path in the repository
+  const displaySource = (source: string) =>
+    path.isAbsolute(source) && source.startsWith(baseConfigDir + path.sep)
+      ? path.relative(baseConfigDir, source).split(path.sep).join("/")
+      : source;
+
   const runSingleReview = async (
     resolvedReview: (typeof reviews)[number],
     i: number,
@@ -552,6 +483,7 @@ export async function review(options: ReviewOptions = {}): Promise<void> {
         worktreePath,
         diffContext,
         options,
+        baseConfigDir,
       );
 
       // A read-only check fails on its verdict, a fixing one on its patch
@@ -573,7 +505,7 @@ export async function review(options: ReviewOptions = {}): Promise<void> {
       rerender();
 
       return {
-        agent: resolvedReview.source,
+        agent: displaySource(resolvedReview.source),
         name: resolvedReview.name,
         status,
         patch: workerResult.patch,
@@ -594,7 +526,7 @@ export async function review(options: ReviewOptions = {}): Promise<void> {
       rerender();
 
       return {
-        agent: resolvedReview.source,
+        agent: displaySource(resolvedReview.source),
         name: resolvedReview.name,
         status: "error" as const,
         patch: "",

@@ -179,6 +179,11 @@ export interface ServiceInitOptions {
    */
   approvalsAvailable?: boolean;
   skipOnboarding?: boolean; // Skip onboarding check even in TUI mode
+  /**
+   * Where to read the project's instructions, rules and skills instead of
+   * the working directory (src/projectConfigDir.ts)
+   */
+  projectConfigDir?: string;
   toolPermissionOverrides?: {
     allow?: string[];
     ask?: string[];

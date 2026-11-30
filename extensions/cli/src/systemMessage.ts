@@ -8,6 +8,7 @@ import { env } from "./env.js";
 import { isRulePath, processRule } from "./hubLoader.js";
 import { PermissionMode } from "./permissions/types.js";
 import { findProjectAgentFile } from "./projectAgentFile.js";
+import { projectConfigDir } from "./projectConfigDir.js";
 import { serviceContainer } from "./services/ServiceContainer.js";
 import { ConfigServiceState, SERVICE_NAMES } from "./services/types.js";
 
@@ -112,7 +113,7 @@ function getRuleNameFromPath(filePath: string): string {
  * Scan the .continue/rules/ and .claude/rules/ directories for markdown rule files and return the rules with metadata that should be always-applied
  */
 export function loadMarkdownRulesWithMetadata(): RuleObject[] {
-  const cwd = process.cwd();
+  const cwd = projectConfigDir();
   const rulesDirs = [
     path.join(cwd, ".continue", "rules"),
     path.join(cwd, ".claude", "rules"),
@@ -192,7 +193,7 @@ export async function constructSystemMessageParts(
 
   // No fallback to a lower-priority name: `/init` writes this file, so
   // loading another one would hide it.
-  const agentFilePath = findProjectAgentFile(process.cwd());
+  const agentFilePath = findProjectAgentFile(projectConfigDir());
   if (agentFilePath) {
     try {
       agentContent = fs.readFileSync(agentFilePath, "utf-8");

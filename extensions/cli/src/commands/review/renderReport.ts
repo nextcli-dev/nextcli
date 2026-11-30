@@ -50,7 +50,7 @@ export function renderReport(
   if (options.format === "json") {
     return renderJsonReport(results, options);
   }
-  return renderTextReport(results, options);
+  return renderTextReport(results);
 }
 
 function renderJsonReport(
@@ -87,10 +87,7 @@ function renderJsonReport(
   );
 }
 
-function renderTextReport(
-  results: ReviewResult[],
-  _options: RenderOptions,
-): string {
+function renderTextReport(results: ReviewResult[]): string {
   const isTTY = process.stdout.isTTY;
   const lines: string[] = [];
 

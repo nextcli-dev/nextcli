@@ -9,7 +9,11 @@ import { chat } from "./commands/chat.js";
 import { checks } from "./commands/checks.js";
 import { cleanupCommand } from "./commands/cleanup.js";
 import { listSessionsCommand } from "./commands/ls.js";
-import { review, REVIEW_HELP_TEXT, reviewOptions } from "./commands/review.js";
+import {
+  REVIEW_HELP_TEXT,
+  reviewOptions,
+} from "./commands/review/reviewOptions.js";
+import { review } from "./commands/review.js";
 import { serve } from "./commands/serve.js";
 import {
   handleValidationErrors,

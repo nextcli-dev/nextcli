@@ -40,6 +40,11 @@ export interface WorkerConfig {
   /** Diff context for the prompt */
   diffContext: DiffContext;
   /**
+   * The base commit's AGENTS.md, rules and skills, read instead of the
+   * worktree's (src/projectConfigDir.ts)
+   */
+  projectConfigDir?: string;
+  /**
    * CLI options passed through: only ones that restrict the worker or set
    * its limits. --allow, --pass-env and the like never reach it.
    */
@@ -205,6 +210,7 @@ export async function runReviewWorker(): Promise<void> {
           rule: config.options.rule,
         },
         headless: true,
+        projectConfigDir: config.projectConfigDir,
         toolPermissionOverrides: workerPermissionOverrides(config.options),
       });
 

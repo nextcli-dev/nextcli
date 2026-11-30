@@ -7,6 +7,7 @@ import ignoreWalk from "ignore-walk";
 import { z } from "zod";
 
 import { env } from "../env.js";
+import { projectConfigDir } from "../projectConfigDir.js";
 
 export interface Skill {
   name: string;
@@ -89,7 +90,7 @@ export async function loadMarkdownSkills(): Promise<LoadSkillsResult> {
   const errors: { fatal: boolean; message: string }[] = [];
   const skills: Skill[] = [];
 
-  const cwd = process.cwd();
+  const cwd = projectConfigDir();
 
   try {
     const skillsDirs = [

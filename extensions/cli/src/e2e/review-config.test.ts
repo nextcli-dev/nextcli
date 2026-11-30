@@ -21,7 +21,8 @@ describe("E2E: cn review --config", () => {
     context = await createTestContext();
     mockServer = await setupMockLLMTest(context, { response: "No issues" });
 
-    // A branch with one change and one review agent
+    // A review agent on main (cn review takes checks from the base commit)
+    // and a branch with one change
     const repo = context.testDir;
     await fs.mkdir(path.join(repo, ".continue", "agents"), { recursive: true });
     const git = (cmd: string) => execSync(`git ${cmd}`, { cwd: repo });
@@ -29,15 +30,15 @@ describe("E2E: cn review --config", () => {
     git("config user.email test@example.com");
     git("config user.name test");
     await fs.writeFile(path.join(repo, "a.txt"), "a\n");
-    git("add a.txt");
-    git("commit -qm init");
-    git("checkout -qb feature");
-    await fs.writeFile(path.join(repo, "a.txt"), "a\nb\n");
     await fs.writeFile(
       path.join(repo, ".continue", "agents", "r.md"),
       "---\nname: R\ndescription: test\n---\nReview the change.\n",
     );
     git("add a.txt .continue/agents");
+    git("commit -qm init");
+    git("checkout -qb feature");
+    await fs.writeFile(path.join(repo, "a.txt"), "a\nb\n");
+    git("add a.txt");
     git("commit -qm change");
   });
 
