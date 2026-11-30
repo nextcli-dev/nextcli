@@ -316,7 +316,8 @@ function outputResultsAndExit(
 
 /**
  * 1 when a check failed, or errored for a reason other than a --max-* limit;
- * otherwise 3, as for cn -p, when a check stopped at a limit; otherwise 0
+ * otherwise 3, as for cn -p, when a check didn't finish (a limit, or a
+ * verdict that says it didn't look at everything); otherwise 0
  */
 export function reviewExitCode(results: ReviewResult[]): number {
   if (
@@ -326,7 +327,9 @@ export function reviewExitCode(results: ReviewResult[]): number {
   ) {
     return 1;
   }
-  return results.some((r) => r.limitReached) ? EXIT_CODE_LIMIT_REACHED : 0;
+  return results.some((r) => r.status === "incomplete" || r.limitReached)
+    ? EXIT_CODE_LIMIT_REACHED
+    : 0;
 }
 
 /**
@@ -486,15 +489,19 @@ export async function review(options: ReviewOptions = {}): Promise<void> {
         baseConfigDir,
       );
 
-      // A read-only check fails on its verdict, a fixing one on its patch
+      // A read-only check fails on its verdict, a fixing one on its patch.
+      // One that found nothing but stopped early didn't pass.
+      const failed = workerResult.verdict
+        ? workerResult.verdict.verdict === "FAIL"
+        : !!workerResult.patch.trim();
+      const unfinished =
+        !!workerResult.limitReached || workerResult.verdict?.complete === false;
       const status = workerResult.error
         ? ("error" as const)
-        : workerResult.verdict
-          ? workerResult.verdict.verdict === "FAIL"
-            ? ("fail" as const)
-            : ("pass" as const)
-          : workerResult.patch.trim()
-            ? ("fail" as const)
+        : failed
+          ? ("fail" as const)
+          : unfinished
+            ? ("incomplete" as const)
             : ("pass" as const);
 
       const duration = (Date.now() - startTime) / 1000;

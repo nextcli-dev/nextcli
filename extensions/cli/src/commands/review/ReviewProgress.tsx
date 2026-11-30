@@ -5,7 +5,7 @@ import { LoadingAnimation } from "../../ui/LoadingAnimation.js";
 
 export interface ReviewState {
   name: string;
-  status: "pending" | "running" | "pass" | "fail" | "error";
+  status: "pending" | "running" | "pass" | "fail" | "error" | "incomplete";
   startTime?: number;
   duration?: number;
 }
@@ -30,6 +30,8 @@ function StatusIndicator({ status }: { status: ReviewState["status"] }) {
       );
     case "pass":
       return <Text color="green">{"✓ Pass"}</Text>;
+    case "incomplete":
+      return <Text color="yellow">{"◐ Incomplete"}</Text>;
     case "fail":
       return <Text color="red">{"✗ Fail"}</Text>;
     case "error":

@@ -271,9 +271,12 @@ export async function runReviewWorker(): Promise<void> {
       const patch = captureWorktreeDiff(config.worktreePath);
 
       const limitReached = getLimitReached();
-      const verdict = config.options.readonly
+      const parsed = config.options.readonly
         ? parseVerdict(agentOutput)
         : undefined;
+      // A check a limit stopped didn't look at everything, whatever it says
+      const verdict =
+        parsed && limitReached ? { ...parsed, complete: false } : parsed;
       const result: WorkerResult = {
         patch,
         agentOutput,

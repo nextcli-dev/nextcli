@@ -9,8 +9,13 @@ export interface ReviewResult {
   agent: string;
   /** Display name */
   name: string;
-  /** "pass" if no changes suggested, "fail" if changes suggested, "error" if agent errored */
-  status: "pass" | "fail" | "error";
+  /**
+   * "fail" when the check suggested changes or answered FAIL, "error" when
+   * its agent errored, "incomplete" when it found nothing but stopped at a
+   * --max-* limit or said it didn't look at every changed file, "pass"
+   * otherwise
+   */
+  status: "pass" | "fail" | "error" | "incomplete";
   /** Unified diff patch of agent's suggested changes */
   patch: string;
   /** Agent's text output (explanation/rationale) */
@@ -24,6 +29,13 @@ export interface ReviewResult {
   /** A read-only check's answer (cn review --readonly) */
   verdict?: Verdict;
 }
+
+const STATUS_MARKS: Record<ReviewResult["status"], string> = {
+  pass: "✓",
+  incomplete: "◐",
+  fail: "✗",
+  error: "✗",
+};
 
 const LIMIT_FLAGS: Record<AgentLoopLimitKind, string> = {
   turns: "--max-turns",
@@ -60,6 +72,7 @@ function renderJsonReport(
   const passed = results.filter((r) => r.status === "pass").length;
   const failed = results.filter((r) => r.status === "fail").length;
   const errored = results.filter((r) => r.status === "error").length;
+  const incomplete = results.filter((r) => r.status === "incomplete").length;
 
   return JSON.stringify(
     {
@@ -79,6 +92,7 @@ function renderJsonReport(
         passed,
         failed,
         errored,
+        incomplete,
       },
       ...(options.message ? { message: options.message } : {}),
     },
@@ -99,7 +113,7 @@ function renderTextReport(results: ReviewResult[]): string {
   // pipe) this is the only place a passing check is named.
   if (!isTTY) {
     for (const result of results) {
-      const mark = result.status === "pass" ? "✓" : "✗";
+      const mark = STATUS_MARKS[result.status];
       const error = result.status === "error" ? ", error" : "";
       const limit = result.limitReached
         ? `, stopped at ${LIMIT_FLAGS[result.limitReached]}`
@@ -148,23 +162,27 @@ function renderTextReport(results: ReviewResult[]): string {
     lines.push("");
   }
 
+  const incomplete = results.filter((r) => r.status === "incomplete");
+  const passed = results.filter((r) => r.status === "pass").length;
   if (failedResults.length > 0) {
     lines.push("---");
     const summary = `**${failedResults.length} of ${results.length} reviews failed.**`;
     lines.push(isTTY ? chalk.red(summary) : summary);
+  } else if (incomplete.length > 0) {
+    const summary = `**${passed} of ${results.length} reviews passed; ${incomplete.length} didn't finish.**`;
+    lines.push(isTTY ? chalk.yellow(summary) : summary);
   } else {
-    const summary = `**${results.length} of ${results.length} reviews passed.**`;
+    const summary = `**${passed} of ${results.length} reviews passed.**`;
     lines.push(isTTY ? chalk.green(summary) : summary);
   }
 
-  // Off a terminal the per-check lines above already say so
+  // Off a terminal the per-check lines above already say why
   if (isTTY) {
-    for (const result of results.filter((r) => r.limitReached)) {
-      lines.push(
-        chalk.yellow(
-          `${result.name} stopped at ${LIMIT_FLAGS[result.limitReached!]}, so its review may be incomplete.`,
-        ),
-      );
+    for (const result of incomplete) {
+      const why = result.limitReached
+        ? `stopped at ${LIMIT_FLAGS[result.limitReached]}`
+        : "stopped before it looked at every changed file";
+      lines.push(chalk.yellow(`${result.name} didn't finish: it ${why}.`));
     }
   }
 

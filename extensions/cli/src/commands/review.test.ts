@@ -216,6 +216,12 @@ describe("reviewExitCode", () => {
     ).toBe(3);
   });
 
+  it("is 3 for a check that says it didn't look at everything", () => {
+    expect(reviewExitCode([result({}), result({ status: "incomplete" })])).toBe(
+      3,
+    );
+  });
+
   it("is 1 when a check failed or errored, even if another hit a limit", () => {
     expect(
       reviewExitCode([

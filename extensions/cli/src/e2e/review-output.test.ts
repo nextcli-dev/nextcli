@@ -69,6 +69,7 @@ describe("E2E: cn review output", () => {
         passed: 1,
         failed: 0,
         errored: 0,
+        incomplete: 0,
       });
       expect(report.reviews[0].name).toBe("Review R");
     },

@@ -106,7 +106,7 @@ These `cn` options apply to `cn review`:
 - `--config`, `--org` and `--rule`, as for `cn`.
 - `--readonly` reviews without editing. Each check answers with a JSON verdict (`PASS` or `FAIL`, a summary and findings, the same format as nextcli-checks) and fails on `FAIL`. A check that answers without a verdict is an error. `--fix` and `--patch` don't apply.
 - `--exclude` and `--ask` restrict a worker's tools. With nobody to answer, `ask` means refused.
-- `--max-turns`, `--max-session-tokens`, `--max-cost`, `--max-time` and `--effort` apply to each check. A check that stops at a limit is marked in the report, and `cn review` exits 3 if no check failed.
+- `--max-turns`, `--max-session-tokens`, `--max-cost`, `--max-time` and `--effort` apply to each check. A check that stops at a limit without finding a problem is reported as incomplete, not passed.
 
 `cn review` refuses options that add tools or access (`--allow`, `--auto`, `--pass-env`, `--allow-private-fetch`) and any other `cn` option it doesn't use, instead of ignoring them.
 
@@ -117,7 +117,7 @@ Without `--review-agents`, `cn review` runs the base commit's checks in `.contin
 - If a check's frontmatter lists `paths`, the check runs only when a changed file matches one of them, as in [nextcli-checks](https://github.com/nextcli-dev/nextcli-checks).
 - The check's `name` is the name `cn review` shows.
 
-Outside a terminal, the report lists each check with ✓ or ✗ and ends with how many passed or failed. `--format json` prints one JSON object with `reviews` and a `summary`, even when no check ran, and `--patch` prints only the patches. `cn review` exits 1 when a check failed or errored, and 3 when a check stopped at a `--max-*` limit and none failed.
+Outside a terminal, the report lists each check with ✓ (passed), ✗ (failed or errored) or ◐ (incomplete) and ends with how many passed. A check is incomplete when it found no problem but stopped at a `--max-*` limit, or, with `--readonly`, answered `"complete": false`. `--format json` prints one JSON object with `reviews` and a `summary` (`passed`, `failed`, `errored`, `incomplete`), even when no check ran, and `--patch` prints only the patches. `cn review` exits 1 when a check failed or errored, 3 when none did but a check is incomplete, and 0 when every check passed.
 
 ### More about permissions
 

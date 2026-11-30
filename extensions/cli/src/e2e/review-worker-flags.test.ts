@@ -267,6 +267,48 @@ describe("E2E: cn review takes the operator's restrictions and limits", () => {
       expect(result.exitCode).toBe(0);
     }, 70000);
 
+    it("doesn't pass a check whose verdict says it didn't finish", async () => {
+      mockServer = await setupMockLLMTest(context, {
+        customHandler: toolCallingModel(
+          [],
+          requests,
+          '{"verdict": "PASS", "summary": "Checked half.", "complete": false, "findings": []}',
+        ),
+      });
+
+      const result = await review("--readonly", "--format", "json");
+
+      const report = JSON.parse(result.stdout);
+      expect(report.reviews[0].status).toBe("incomplete");
+      expect(report.summary.passed).toBe(0);
+      expect(report.summary.incomplete).toBe(1);
+      expect(result.exitCode).toBe(3);
+    }, 70000);
+
+    it("marks a PASS that a limit cut short as incomplete", async () => {
+      mockServer = await setupMockLLMTest(context, {
+        customHandler: toolCallingModel(
+          [],
+          requests,
+          '{"verdict": "PASS", "summary": "Fine.", "complete": true, "findings": []}',
+        ),
+      });
+
+      // The only call is already the last one
+      const result = await review(
+        "--readonly",
+        "--max-turns",
+        "1",
+        "--format",
+        "json",
+      );
+
+      const review0 = JSON.parse(result.stdout).reviews[0];
+      expect(review0.status).toBe("incomplete");
+      expect(review0.verdict.complete).toBe(false);
+      expect(result.exitCode).toBe(3);
+    }, 70000);
+
     it("errors on an answer without a verdict", async () => {
       mockServer = await setupMockLLMTest(context, {
         customHandler: toolCallingModel([], requests, "Looks fine to me."),

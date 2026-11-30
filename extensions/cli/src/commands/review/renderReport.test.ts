@@ -70,6 +70,50 @@ describe("renderReport (text)", () => {
     });
   });
 
+  describe("a check that didn't finish", () => {
+    const unfinished = [
+      result({}),
+      result({ name: "Style", status: "incomplete", limitReached: "cost" }),
+      result({
+        name: "Docs",
+        status: "incomplete",
+        verdict: {
+          verdict: "PASS",
+          summary: "Checked half.",
+          complete: false,
+          findings: [],
+        },
+      }),
+    ];
+
+    it("isn't counted as passed", () => {
+      process.stdout.isTTY = undefined as unknown as true;
+
+      const report = renderReport(unfinished, options);
+
+      expect(report).toContain("◐ Style (1.3s, stopped at --max-cost)");
+      expect(report).toContain("◐ Docs (1.3s, incomplete)");
+      expect(report).toContain("1 of 3 reviews passed; 2 didn't finish.");
+      expect(
+        JSON.parse(renderReport(unfinished, { ...options, format: "json" }))
+          .summary,
+      ).toEqual({ total: 3, passed: 1, failed: 0, errored: 0, incomplete: 2 });
+    });
+
+    it("says why on a terminal, where there are no per-check lines", () => {
+      process.stdout.isTTY = true;
+
+      const report = renderReport(unfinished, options);
+
+      expect(report).toContain(
+        "Style didn't finish: it stopped at --max-cost.",
+      );
+      expect(report).toContain(
+        "Docs didn't finish: it stopped before it looked at every changed file.",
+      );
+    });
+  });
+
   it("on a terminal leaves the per-check lines to the live table", () => {
     process.stdout.isTTY = true;
 
@@ -140,6 +184,7 @@ describe("renderReport (json)", () => {
       passed: 1,
       failed: 0,
       errored: 0,
+      incomplete: 0,
     });
     expect(report).not.toHaveProperty("message");
   });
