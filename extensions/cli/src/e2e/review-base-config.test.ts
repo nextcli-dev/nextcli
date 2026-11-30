@@ -124,6 +124,41 @@ describe("E2E: cn review reads its instructions from the base commit", () => {
     expect(system).not.toContain("BASE-INSTRUCTIONS");
   }, 70000);
 
+  it("reads a --rule file from the base commit", async () => {
+    const repo = context.testDir;
+    const git = (cmd: string) => execSync(`git ${cmd}`, { cwd: repo });
+    await fs.mkdir(path.join(repo, "docs"), { recursive: true });
+    git("checkout -q main");
+    await fs.writeFile(path.join(repo, "docs/rule.md"), "BASE-FLAG-RULE\n");
+    git("add -A");
+    git("commit -qm rule");
+    git("checkout -q feature");
+    // Leaving main removed docs/, which held only main's file
+    await fs.mkdir(path.join(repo, "docs"), { recursive: true });
+    await fs.writeFile(path.join(repo, "docs/rule.md"), "MARKER-FLAG-RULE\n");
+    await fs.writeFile(path.join(repo, "docs/new.md"), "BRANCH-ONLY-RULE\n");
+    git("add -A");
+    git("commit -qm rules");
+
+    const result = await review(
+      "--rule",
+      "docs/rule.md",
+      "--rule",
+      "docs/new.md",
+    );
+
+    expect(result.exitCode).toBe(0);
+    const system = JSON.stringify(
+      mockServer.requests[0].body.messages.filter(
+        (m: any) => m.role === "system",
+      ),
+    );
+    expect(system).toContain("BASE-FLAG-RULE");
+    expect(system).not.toContain("MARKER-FLAG-RULE");
+    // A rule file the base commit doesn't have is read as it is
+    expect(system).toContain("BRANCH-ONLY-RULE");
+  }, 70000);
+
   it("runs a check you name with --review-agents from your files", async () => {
     const result = await review("--review-agents", ".claude/checks/new.md");
 

@@ -12,7 +12,7 @@ import { logger } from "../util/logger.js";
 
 import { ExtendedCommandOptions } from "./BaseCommandOptions.js";
 import { EXIT_CODE_LIMIT_REACHED } from "./headlessRunSummary.js";
-import { snapshotBaseConfig } from "./review/baseConfig.js";
+import { ruleFromBase, snapshotBaseConfig } from "./review/baseConfig.js";
 import type { DiffContext } from "./review/diffContext.js";
 import { computeDiffContext } from "./review/diffContext.js";
 import type { ReviewResult } from "./review/renderReport.js";
@@ -360,19 +360,24 @@ function exitWithoutChecks(
 /**
  * The checks and the project's instructions, rules and skills come from the
  * base commit, the tip of --base: the change under review must not write its
- * reviewer's instructions. The copy is removed when cn exits, whichever way
- * it exits.
+ * reviewer's instructions. So does a file a relative --rule path names. The
+ * copy is removed when cn exits, whichever way it exits.
  */
 function snapshotBaseConfigOrExit(
   diffContext: DiffContext,
   unmountUI: () => void,
-): string {
-  let dir: string;
+  rules: string[] | undefined,
+): { dir: string; rule?: string[] } {
   try {
-    if (!diffContext.baseCommit) {
+    const commit = diffContext.baseCommit;
+    if (!commit) {
       throw new Error("git can't resolve it to a commit");
     }
-    dir = snapshotBaseConfig(diffContext.baseCommit);
+    const dir = snapshotBaseConfig(commit);
+    process.on("exit", () => {
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+    return { dir, rule: rules?.map((r) => ruleFromBase(r, commit, dir)) };
   } catch (error) {
     unmountUI();
     console.error(
@@ -380,10 +385,6 @@ function snapshotBaseConfigOrExit(
     );
     process.exit(1);
   }
-  process.on("exit", () => {
-    fs.rmSync(dir, { recursive: true, force: true });
-  });
-  return dir;
 }
 
 /**
@@ -421,7 +422,12 @@ export async function review(options: ReviewOptions = {}): Promise<void> {
   uiProps.changedFileCount = diffContext.changedFiles.length;
   rerender();
 
-  const baseConfigDir = snapshotBaseConfigOrExit(diffContext, unmountUI);
+  const { dir: baseConfigDir, rule } = snapshotBaseConfigOrExit(
+    diffContext,
+    unmountUI,
+    options.rule,
+  );
+  options = { ...options, rule };
 
   // Step 2: Resolve reviews (--review-agents reads the files you name)
   const found = await resolveReviews(options.reviewAgents, baseConfigDir);

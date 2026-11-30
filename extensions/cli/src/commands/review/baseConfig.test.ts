@@ -5,7 +5,7 @@ import * as path from "path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { snapshotBaseConfig } from "./baseConfig.js";
+import { ruleFromBase, snapshotBaseConfig } from "./baseConfig.js";
 
 describe("snapshotBaseConfig", () => {
   let repo: string;
@@ -130,4 +130,83 @@ describe("snapshotBaseConfig", () => {
         .length,
     ).toBe(before);
   });
+});
+
+describe("ruleFromBase", () => {
+  let repo: string;
+  let dir: string;
+  let base: string;
+
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: repo, encoding: "utf-8" }).trim();
+  const write = (file: string, content: string) => {
+    fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+    fs.writeFileSync(path.join(repo, file), content);
+  };
+
+  beforeEach(() => {
+    repo = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "cn-rule-base-")),
+    );
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "cn-rule-snapshot-"));
+    git("init", "-q", "-b", "main");
+    git("config", "user.email", "test@example.com");
+    git("config", "user.name", "test");
+    write("docs/rule.md", "BASE rule\n");
+    git("add", "-A");
+    git("commit", "-qm", "base");
+    base = git("rev-parse", "HEAD");
+    // The change under review rewrites it and adds one of its own
+    write("docs/rule.md", "BRANCH rule\n");
+    write("docs/new.md", "NEW rule\n");
+  });
+
+  afterEach(() => {
+    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("reads a relative path from the base commit", () => {
+    for (const rule of ["docs/rule.md", "./docs/rule.md"]) {
+      const copy = ruleFromBase(rule, base, dir, repo);
+
+      expect(path.isAbsolute(copy)).toBe(true);
+      expect(fs.readFileSync(copy, "utf-8")).toBe("BASE rule\n");
+    }
+  });
+
+  it("resolves the path from a subfolder", () => {
+    const copy = ruleFromBase("rule.md", base, dir, path.join(repo, "docs"));
+
+    expect(fs.readFileSync(copy, "utf-8")).toBe("BASE rule\n");
+  });
+
+  it("leaves everything else as it is", () => {
+    expect(ruleFromBase("docs/new.md", base, dir, repo)).toBe("docs/new.md");
+    expect(ruleFromBase("Prefer early returns", base, dir, repo)).toBe(
+      "Prefer early returns",
+    );
+    const absolute = path.join(repo, "docs", "rule.md");
+    expect(ruleFromBase(absolute, base, dir, repo)).toBe(absolute);
+    expect(ruleFromBase("~/rules/mine.md", base, dir, repo)).toBe(
+      "~/rules/mine.md",
+    );
+    expect(ruleFromBase("../outside.md", base, dir, repo)).toBe(
+      "../outside.md",
+    );
+    expect(ruleFromBase("docs", base, dir, repo)).toBe("docs");
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "refuses a rule that is a symlink at the base commit",
+    () => {
+      fs.symlinkSync("rule.md", path.join(repo, "docs", "link.md"));
+      git("add", "-A");
+      git("commit", "-qm", "link");
+
+      expect(() =>
+        ruleFromBase("docs/link.md", git("rev-parse", "HEAD"), dir, repo),
+      ).toThrow("is a symlink in the base commit");
+    },
+  );
 });

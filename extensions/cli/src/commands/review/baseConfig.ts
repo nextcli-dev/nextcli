@@ -3,6 +3,8 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 
+import { isRulePath } from "../../hubLoader.js";
+
 /**
  * What cn review reads from the base commit instead of the working tree: the
  * project's instructions, rules and skills, which become the reviewer's
@@ -107,4 +109,54 @@ export function snapshotBaseConfig(
     fs.rmSync(dir, { recursive: true, force: true });
     throw error;
   }
+}
+
+/**
+ * A --rule value as cn review reads it: a relative path to a file the base
+ * commit has is that commit's copy, written under `dir` and returned as an
+ * absolute path, so the change under review can't rewrite it. Anything else
+ * (inline text, an absolute, `~` or `file://` path, a path outside the
+ * repository, a path the base commit has no file at) is returned unchanged.
+ * Throws when git fails, and for a rule that is a symlink at the base commit.
+ */
+export function ruleFromBase(
+  rule: string,
+  commit: string,
+  dir: string,
+  cwd: string = process.cwd(),
+): string {
+  const trimmed = rule.trim();
+  if (
+    !isRulePath(rule) ||
+    path.isAbsolute(trimmed) ||
+    trimmed.startsWith("~") ||
+    trimmed.startsWith("file://")
+  ) {
+    return rule;
+  }
+  const root = fs.realpathSync(
+    git(["rev-parse", "--show-toplevel"], cwd).toString("utf-8").trim(),
+  );
+  const file = path.resolve(fs.realpathSync(cwd), trimmed);
+  const repoPath = path.relative(root, file).split(path.sep).join("/");
+  if (!repoPath || !isInside(root, file)) {
+    return rule;
+  }
+  // "<mode> <type> <object>\t<path>", or nothing when the base has no such path
+  const entry = git(["ls-tree", "-z", commit, "--", repoPath], root)
+    .toString("utf-8")
+    .split("\0")[0];
+  const [mode, type, object] = entry.slice(0, entry.indexOf("\t")).split(" ");
+  if (mode === "120000") {
+    throw new Error(
+      `--rule ${trimmed} is a symlink in the base commit; name the file it points to`,
+    );
+  }
+  if (type !== "blob") {
+    return rule;
+  }
+  const dest = path.join(dir, "rule-flags", ...repoPath.split("/"));
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.writeFileSync(dest, git(["cat-file", "blob", object], root));
+  return dest;
 }

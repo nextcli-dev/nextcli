@@ -103,7 +103,7 @@ A headless run loads the folder's `.env` and `.continue/.env` only if you truste
 
 These `cn` options apply to `cn review`:
 
-- `--config`, `--org` and `--rule`, as for `cn`.
+- `--config`, `--org` and `--rule`, as for `cn`, except that a relative `--rule` path to a file the base commit has reads the base commit's copy.
 - `--readonly` reviews without editing. Each check answers with a JSON verdict (`PASS` or `FAIL`, a summary and findings, the same format as nextcli-checks) and fails on `FAIL`. A check that answers without a verdict is an error. `--fix` and `--patch` don't apply.
 - `--exclude` and `--ask` restrict a worker's tools. With nobody to answer, `ask` means refused.
 - `--max-turns`, `--max-session-tokens`, `--max-cost`, `--max-time` and `--effort` apply to each check. A check that stops at a limit without finding a problem is reported as incomplete, not passed.
