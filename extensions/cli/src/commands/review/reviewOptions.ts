@@ -7,10 +7,11 @@ import type { ReviewOptions } from "../review.js";
 const REPORT_FORMATS = ["text", "json"];
 
 /**
- * The root options cn review takes. The workers get the ones that restrict
- * them (--readonly, --exclude, --ask, the --max-* limits) and never one that
- * adds tools or access: they read untrusted code with the closed headless
- * defaults plus the write tools. The --max-* limits apply to each check.
+ * The root options cn review takes. The workers get the ones that scope the
+ * run (--config, --org, --rule), restrict them (--readonly, --exclude, --ask)
+ * or set their limits (--max-*, --effort), and never one that adds tools or
+ * access: they read untrusted code with the closed headless defaults plus the
+ * write tools. The --max-* limits apply to each check.
  */
 const REVIEW_ROOT_OPTIONS = new Set([
   "config",

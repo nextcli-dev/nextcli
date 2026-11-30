@@ -66,13 +66,13 @@ export function resolveCliPathOptions(
   return { config, rule };
 }
 
-/**
- * Run a single review in a forked worker process.
- */
 /** Kept beyond --max-time for the final answer, as in nextcli-checks */
 const MAX_TIME_MARGIN_SECONDS = 60;
 const DEFAULT_TIMEOUT_SECONDS = 5 * 60;
 
+/**
+ * Run a single review in a forked worker process.
+ */
 export async function runReviewInWorker(
   agentSource: string,
   worktreePath: string,

@@ -45,8 +45,10 @@ export interface WorkerConfig {
    */
   projectConfigDir?: string;
   /**
-   * CLI options passed through: only ones that restrict the worker or set
-   * its limits. --allow, --pass-env and the like never reach it.
+   * CLI options passed through: the ones that scope the run (--config,
+   * --org, --rule), restrict the worker (--readonly, --exclude, --ask) and
+   * set its limits (--max-*, --effort). --allow, --pass-env and the like
+   * never reach it.
    */
   options: {
     config?: string;
