@@ -191,10 +191,12 @@ export function ruleFromBase(
   ) {
     return rule;
   }
-  const root = fs.realpathSync(
+  // .native: on Windows, git gives the long path while the working directory
+  // can be a short 8.3 name (RUNNER~1), which fs.realpathSync keeps
+  const root = fs.realpathSync.native(
     git(["rev-parse", "--show-toplevel"], cwd).toString("utf-8").trim(),
   );
-  const file = path.resolve(fs.realpathSync(cwd), trimmed);
+  const file = path.resolve(fs.realpathSync.native(cwd), trimmed);
   const repoPath = path.relative(root, file).split(path.sep).join("/");
   if (!repoPath || !isInside(root, file)) {
     return rule;
