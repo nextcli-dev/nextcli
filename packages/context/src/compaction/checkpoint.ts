@@ -84,8 +84,6 @@ export interface PreparedCheckpoint {
   /** The key of the items it summarizes, all of them */
   summarizedKey: string;
   prefixKey: string;
-  /** The input tokens when it was prepared */
-  tokens: number;
   summary?: string;
 }
 
@@ -93,13 +91,11 @@ export function prepareCheckpoint(
   items: JournalSourceItem[],
   cutIndex: number,
   prefixKey: string,
-  tokens: number,
 ): PreparedCheckpoint {
   return {
     cutIndex,
     summarizedKey: historyKey(items, cutIndex),
     prefixKey,
-    tokens,
   };
 }
 

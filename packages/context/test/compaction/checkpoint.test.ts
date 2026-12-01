@@ -113,7 +113,7 @@ describe("prepared checkpoints", () => {
   const items = [user("task"), reply("a"), user("more"), reply("b")];
 
   it("stay valid while the tail grows or its items change", () => {
-    const prepared = prepareCheckpoint(items, 2, "p1", 1_000);
+    const prepared = prepareCheckpoint(items, 2, "p1");
     expect(isPreparedValid(prepared, [...items, user("next")], "p1")).toBe(
       true,
     );
@@ -123,7 +123,7 @@ describe("prepared checkpoints", () => {
   });
 
   it("go stale on a rewind, an edit before the cut, a new session or a prefix change", () => {
-    const prepared = prepareCheckpoint(items, 2, "p1", 1_000);
+    const prepared = prepareCheckpoint(items, 2, "p1");
     expect(isPreparedValid(prepared, items.slice(0, 1), "p1")).toBe(false);
     expect(
       isPreparedValid(
@@ -139,7 +139,7 @@ describe("prepared checkpoints", () => {
   });
 
   it("go stale when an item inside the summarized range changes", () => {
-    const prepared = prepareCheckpoint(items, 3, "p1", 1_000);
+    const prepared = prepareCheckpoint(items, 3, "p1");
     expect(isPreparedValid(prepared, items, "p1")).toBe(true);
     // Only the middle item differs: the first and the last summarized match
     expect(
@@ -163,7 +163,7 @@ describe("prepared checkpoints", () => {
   });
 
   it("commit as the checkpoint followed by the verbatim tail", () => {
-    const prepared = prepareCheckpoint(items, 2, "p1", 1_000);
+    const prepared = prepareCheckpoint(items, 2, "p1");
     const grown = [...items, user("next")];
     const cp = checkpoint("summary");
     expect(applyCheckpoint(grown, prepared, cp)).toEqual([
