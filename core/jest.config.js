@@ -27,6 +27,10 @@ const config = {
     ],
   },
   moduleNameMapper: {
+    // @nextcli/llm-info reads the tests' pinned catalog, so the weekly
+    // models.dev sync changes no test result. Before the .js rule below.
+    "^(?:\\.|@nextcli/llm-info/dist)/generated/catalog\\.js$":
+      "<rootDir>/../packages/llm-info/test/catalog.ts",
     "^(\\.{1,2}/.*)\\.js$": "$1",
     "^uuid$": "uuid", // https://stackoverflow.com/a/73626360
     // jsdom 29 has ESM-only dependencies that Jest can't require():

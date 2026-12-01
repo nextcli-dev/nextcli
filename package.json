@@ -8,6 +8,7 @@
     "format": "prettier --write \"**/*.{js,jsx,ts,tsx,json,css,md}\" --ignore-path .gitignore --ignore-path .prettierignore",
     "format:check": "prettier --check \"**/*.{js,jsx,ts,tsx,json,css,md}\" --ignore-path .gitignore --ignore-path .prettierignore",
     "sync-models": "node scripts/sync-models.mjs",
+    "pin-test-catalog": "node scripts/sync-models.mjs --pin-tests",
     "prepare": "husky"
   },
   "lint-staged": {

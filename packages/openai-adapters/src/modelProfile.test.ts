@@ -211,7 +211,9 @@ describe("NextCLI's model supplement", () => {
   });
 
   // models.dev wins once it lists a model, so the supplement's entry is dead
-  // weight: delete it from packages/llm-info/src/supplement.ts
+  // weight: delete it from packages/llm-info/src/supplement.ts. Tests read
+  // the pinned catalog, so this fails after npm run pin-test-catalog; the
+  // weekly sync pull request lists the same entries.
   it("only lists models the models.dev snapshot doesn't", () => {
     for (const [provider, models] of Object.entries(SUPPLEMENT)) {
       for (const id of Object.keys(models)) {

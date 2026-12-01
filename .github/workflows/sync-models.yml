@@ -10,10 +10,13 @@ name: Sync models
 #     what the sync changes in requests and prices:
 #       packages/openai-adapters/src/test/__snapshots__/catalogGolden.test.ts.snap
 #       core/llm/utils/__snapshots__/calculateRequestCost.golden.vitest.ts.snap
-#   - Other tests pin catalog values (prices in calculateRequestCost.vitest.ts,
-#     efforts in modelControls.test.ts, and more). The workflow runs the
-#     openai-adapters and core suites and lists the tests the new catalog
-#     fails in the body, to be updated on the branch.
+#   - Every other test reads a pinned copy of the catalog
+#     (packages/llm-info/test/catalog.ts, npm run pin-test-catalog) that the
+#     sync never writes, so a sync fails no test and needs no fix on the
+#     branch. The workflow still runs the openai-adapters and core suites and
+#     lists any failure in the body.
+#   - The body lists the entries of packages/llm-info/src/supplement.ts that
+#     models.dev lists now, to delete or move to catalogOverrides.ts.
 # MAINTAINING.md ("Model catalog") has the reviewer checklist.
 #
 # The workflow only adds commits to the branch. It never force-pushes and
@@ -127,10 +130,16 @@ jobs:
           (cd packages/openai-adapters && npx vitest run -u src/test/catalogGolden.test.ts)
           (cd core && npx vitest run -u llm/utils/calculateRequestCost.golden.vitest.ts)
 
-      # A failing test doesn't stop the pull request: the body lists it, to be
-      # updated on the branch. CI on the pull request runs the CLI and the
-      # other suites as well.
-      - name: Run the tests that read the catalog
+      # On the branch, so an entry already deleted there isn't listed.
+      # Node strips supplement.ts's types on import.
+      - name: List the supplement entries models.dev lists now
+        if: steps.branch.outputs.changed == 'true'
+        run: node scripts/sync-models.mjs --supplement-overlap | tee "$RUNNER_TEMP/overlap.txt"
+
+      # Tests read the pinned catalog, so none should fail. A failure doesn't
+      # stop the pull request: the body lists it. CI on the pull request runs
+      # the CLI and the other suites as well.
+      - name: Run the tests
         if: steps.branch.outputs.changed == 'true'
         env:
           IGNORE_API_KEY_TESTS: "true"
@@ -216,15 +225,23 @@ jobs:
             cut_note "$RUNNER_TEMP/changes.txt" 400
             echo '```'
             echo
+            if [ -s "$RUNNER_TEMP/overlap.txt" ]; then
+              echo "models.dev lists these [supplement.ts](https://github.com/${REPO}/blob/main/packages/llm-info/src/supplement.ts) entries now, so its values replace theirs. Compare them: delete each entry, and move a value that was checked live and that models.dev lacks to \`catalogOverrides.ts\`."
+              echo
+              echo '```text'
+              cat "$RUNNER_TEMP/overlap.txt"
+              echo '```'
+              echo
+            fi
             if [ -s "$RUNNER_TEMP/failing.txt" ]; then
-              echo "These tests fail with the new catalog: they pin the old values. Update them on this branch (\`${BRANCH}\`). The next sync adds its commit on top."
+              echo "These tests fail on this branch. Tests read a pinned catalog (\`packages/llm-info/test/catalog.ts\`), not the new one, so the sync can't be the cause, unless a test reads \`src/generated/catalog.ts\` directly: point it at the pinned copy. Fix them on this branch (\`${BRANCH}\`); the next sync adds its commit on top."
               echo
               echo '```text'
               head -n 100 "$RUNNER_TEMP/failing.txt"
               cut_note "$RUNNER_TEMP/failing.txt" 100
               echo '```'
             else
-              echo "The openai-adapters and core tests pass with the new catalog."
+              echo "The openai-adapters and core tests pass."
             fi
             echo
             echo "CI also runs the CLI tests, the live provider API tests and the VS Code end-to-end tests."

@@ -34,6 +34,15 @@ export default defineConfig({
     globals: true,
     environment: "jsdom",
     setupFiles: "./src/util/test/setupTests.ts",
+    // @nextcli/llm-info reads the tests' pinned catalog
+    // (packages/llm-info/test/catalog.ts), so the weekly models.dev sync
+    // changes no test result
+    alias: [
+      {
+        find: /^(?:\.|@nextcli\/llm-info\/dist)\/generated\/catalog\.js$/,
+        replacement: resolve(__dirname, "../packages/llm-info/test/catalog.ts"),
+      },
+    ],
     onConsoleLog(log, type) {
       if (type === "stderr") {
         if (
