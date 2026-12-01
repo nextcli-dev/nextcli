@@ -255,7 +255,7 @@ export const readHistoryTool: Tool = {
         const state = { live: "", folded: " (compacted)", cut: " (undone)" }[
           item.state
         ];
-        return `#${item.ord}${state} ${item.text}`;
+        return `#${item.ord}${state}${comesBefore(item.before)} ${item.text}`;
       }),
       ...(note ? [note] : []),
     ].join("\n\n");
@@ -265,11 +265,23 @@ export const readHistoryTool: Tool = {
 const NOT_INDEXED =
   "This session isn't fully indexed yet (busy, or it changed); read again for the rest.";
 
+/**
+ * Positions are the order items were written in: a checkpoint, written
+ * after the messages it kept verbatim, says where it sits among them
+ */
+function comesBefore(before: { from: number; to: number } | undefined) {
+  if (!before) {
+    return "";
+  }
+  const to = before.to > before.from ? `-#${before.to}` : "";
+  return ` (comes before #${before.from}${to} in the conversation)`;
+}
+
 /** One line per user message or compaction summary */
 function outlineText({ items, pending, next }: HistoryOutline): string {
   const lines = items.map((item) => {
     const state = item.state === "folded" ? " (compacted)" : "";
-    return `#${item.ord}${state} ${item.kind}: ${item.text}`;
+    return `#${item.ord}${state}${comesBefore(item.before)} ${item.kind}: ${item.text}`;
   });
   if (pending) {
     lines.push(NOT_INDEXED);

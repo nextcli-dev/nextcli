@@ -150,12 +150,22 @@ describe.each(modes)("HistoryStore (fts: %s)", (fts) => {
       [4, "live"],
     ]);
     expect(items[4].text).toContain("Summary: loader fixed");
+    // Written after the tail it kept, the checkpoint says it comes first
+    expect(items.map((i) => i.before)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { from: 2, to: 3 },
+    ]);
 
     const outline = await store.outline("s1");
-    expect(outline.items.map((i) => [i.ord, i.kind, i.state])).toEqual([
-      [0, "user", "folded"],
-      [2, "user", "live"],
-      [4, "summary", "live"],
+    expect(
+      outline.items.map((i) => [i.ord, i.kind, i.state, i.before]),
+    ).toEqual([
+      [0, "user", "folded", undefined],
+      [2, "user", "live", undefined],
+      [4, "summary", "live", { from: 2, to: 3 }],
     ]);
   });
 
@@ -843,6 +853,8 @@ describe.each(modes)("HistoryStore (fts: %s)", (fts) => {
       [4, "summary", "live", "Summary: fixed the loader"],
       [5, "user", "live", "Continue"],
     ]);
+    // A summary that kept nothing is written before what follows it
+    expect(outline.items.some((i) => i.before)).toBe(false);
     expect(outline.pending).toBe(false);
     expect(outline.next).toBeUndefined();
   });
@@ -865,6 +877,7 @@ describe.each(modes)("HistoryStore (fts: %s)", (fts) => {
       [1, "summary", "Summary: the importer was split"],
     ]);
     expect(removed.items.map((i) => [i.ord, i.kind])).toEqual([[0, "user"]]);
+    expect(summarized.items.some((i) => i.before)).toBe(false);
   });
 
   it("lists a summarized user message once, as its summary", async () => {

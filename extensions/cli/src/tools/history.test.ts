@@ -192,6 +192,33 @@ describe("SearchHistory and ReadHistory", () => {
     );
   });
 
+  it("place a checkpoint before the messages it kept, though written after them", async () => {
+    startNewSession();
+    const turns = [
+      user("REQUIREMENT: keep the v1 API"),
+      reply("Fixed the skew"),
+      user("now the tests"),
+      reply("tests pass"),
+    ];
+    updateSessionHistory(turns);
+    const checkpoint = {
+      ...user("[Checkpoint] 2 earlier messages were folded."),
+      conversationSummary: "The skew is fixed",
+    };
+    updateSessionHistory([checkpoint, ...turns.slice(2)]);
+
+    const read = await call(readHistoryTool, { from: 2, to: 4 });
+    const outline = await call(readHistoryTool, { outline: true });
+
+    expect(read).toContain(
+      "#4 (comes before #2-#3 in the conversation) user: [Checkpoint]",
+    );
+    expect(read).toContain("#2 user: now the tests");
+    expect(outline).toContain(
+      "#4 (comes before #2-#3 in the conversation) summary:",
+    );
+  });
+
   it("page a long outline, and name another session in its preview", async () => {
     startNewSession();
     updateSessionHistory(

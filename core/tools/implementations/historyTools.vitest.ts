@@ -283,6 +283,35 @@ describe("search_history and read_history", () => {
     );
   });
 
+  it("read_history places a cn checkpoint before the messages it kept", async () => {
+    const id = uuidv4();
+    const turns = [
+      item("user", "Fix the loader"),
+      item("assistant", "Fixed"),
+      item("user", "now the tests"),
+      item("assistant", "tests pass"),
+    ];
+    save(id, turns);
+    // cn's checkpoint replaces the first two turns and keeps the last two
+    save(id, [
+      {
+        ...item("user", "[Checkpoint] 2 earlier messages were folded."),
+        conversationSummary: "The loader is fixed",
+      } as ChatHistoryItem,
+      ...turns.slice(2),
+    ]);
+
+    const text = await read({ from: 2, to: 4 }, extrasFor(id));
+    const outline = await read({ outline: true }, extrasFor(id));
+
+    expect(text).toContain(
+      "#4 (comes before #2-#3 in the conversation) user: [Checkpoint]",
+    );
+    expect(outline).toContain(
+      "#0 (compacted) user: Fix the loader\n#2 user: now the tests\n#4 (comes before #2-#3 in the conversation) summary:",
+    );
+  });
+
   it("read_history checks the session id of an outline too", async () => {
     expect(
       await read({ outline: true, session: "../x" }, extrasFor(uuidv4())),

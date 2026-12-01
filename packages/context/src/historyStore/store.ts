@@ -55,11 +55,23 @@ export interface HistorySearchResult {
   pending: number;
 }
 
+/** Positions `from` to `to`, both included */
+export interface HistoryRange {
+  from: number;
+  to: number;
+}
+
 export interface HistoryReadItem {
   ord: number;
   state: HistoryState;
   ts: number;
   text: string;
+  /**
+   * Positions are the order items were written in. A checkpoint is written
+   * after the messages it keeps verbatim, yet comes before them in the
+   * conversation: those messages' positions.
+   */
+  before?: HistoryRange;
 }
 
 export interface HistoryReadResult {
@@ -81,6 +93,8 @@ export interface HistoryOutlineItem {
   ts: number;
   /** The start of its redacted text, on one line */
   text: string;
+  /** As on a read item: the positions it comes before, though written later */
+  before?: HistoryRange;
 }
 
 export interface HistoryOutline {
@@ -908,6 +922,54 @@ export class HistoryStore {
   }
 
   /**
+   * The live items that come before live items written earlier than them,
+   * by id, with those items' positions: a checkpoint and the tail it kept
+   * verbatim. Every other item comes after the ones written before it.
+   */
+  private async writtenEarlier(
+    sessionId: string,
+  ): Promise<Map<number, HistoryRange>> {
+    const ranges = new Map<number, HistoryRange>();
+    const journal = await this.db.get<{ live: string }>(
+      "SELECT live FROM journals WHERE session_id = ?",
+      sessionId,
+    );
+    const live: number[] = journal ? JSON.parse(journal.live) : [];
+    if (live.length < 2) {
+      return ranges;
+    }
+    const ords = new Map(
+      (
+        await this.db.all<{ id: number; ord: number }[]>(
+          "SELECT id, ord FROM messages WHERE session_id = ? AND state = 'live'",
+          sessionId,
+        )
+      ).map((row) => [row.id, row.ord]),
+    );
+    // From the end, keeping the lowest position seen: an item with nothing
+    // written earlier after it costs one comparison
+    let lowest = Infinity;
+    for (let i = live.length - 1; i >= 0; i--) {
+      const ord = ords.get(live[i]);
+      if (ord === undefined) {
+        continue;
+      }
+      if (lowest < ord) {
+        const after = live
+          .slice(i + 1)
+          .map((id) => ords.get(id))
+          .filter((o): o is number => o !== undefined && o < ord);
+        ranges.set(live[i], {
+          from: Math.min(...after),
+          to: Math.max(...after),
+        });
+      }
+      lowest = Math.min(lowest, ord);
+    }
+    return ranges;
+  }
+
+  /**
    * Items `from` to `to` of a transcript, redacted, with any summary set on
    * them. Undone (cut) items are left out; compacted ones are marked. At
    * most READ_MAX_ITEMS and about READ_MAX_CHARS, with `next` set when that
@@ -942,6 +1004,7 @@ export class HistoryStore {
       rows.length > READ_MAX_ITEMS
         ? rows.pop()!.ord
         : (undefined as number | undefined);
+    const before = await this.writtenEarlier(sessionId);
     const file = path.join(this.options.sessionsDir, `${sessionId}.jsonl`);
     const items: HistoryReadItem[] = [];
     let chars = 0;
@@ -989,7 +1052,14 @@ export class HistoryStore {
         text = `${text.slice(0, READ_MAX_CHARS)}\n… ${more} more characters not shown`;
       }
       chars += text.length;
-      items.push({ ord: row.ord, state: row.state, ts: row.ts, text });
+      const range = before.get(row.id);
+      items.push({
+        ord: row.ord,
+        state: row.state,
+        ts: row.ts,
+        text,
+        ...(range ? { before: range } : {}),
+      });
     }
     return { items, pending, ...(next === undefined ? {} : { next }) };
   }
@@ -1004,6 +1074,7 @@ export class HistoryStore {
     const pending = (await this.sync([sessionId])) > 0;
     const rows = await this.db.all<
       {
+        id: number;
         ord: number;
         role: string;
         state: HistoryState;
@@ -1013,7 +1084,7 @@ export class HistoryStore {
         extra: string | null;
       }[]
     >(
-      `SELECT m.ord, m.role, m.state, m.ts, m.summary,
+      `SELECT m.id, m.ord, m.role, m.state, m.ts, m.summary,
         (SELECT substr(text, 1, 400) FROM ${this.text}
           WHERE rowid = m.id * ${MAX_CHUNKS}) AS head,
         (SELECT substr(text, 1, 400) FROM ${this.text}
@@ -1029,9 +1100,16 @@ export class HistoryStore {
       OUTLINE_MAX_ITEMS + 1,
     );
     const next = rows.length > OUTLINE_MAX_ITEMS ? rows.pop()!.ord : undefined;
+    const before = await this.writtenEarlier(sessionId);
     const items: HistoryOutlineItem[] = [];
     for (const row of rows) {
-      const item = { ord: row.ord, state: row.state, ts: row.ts };
+      const range = before.get(row.id);
+      const item = {
+        ord: row.ord,
+        state: row.state,
+        ts: row.ts,
+        ...(range ? { before: range } : {}),
+      };
       // One line per position. A user message VS Code summarized shows its
       // summary: that is where the compaction happened, and the message is
       // read with read(). VS Code's summary is in the summary chunks of the
