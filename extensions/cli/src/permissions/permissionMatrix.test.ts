@@ -1,6 +1,7 @@
 import { parseAgentFileTools } from "@nextcli/config-yaml";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { workerPermissionOverrides } from "../commands/review/reviewWorker.js";
 import {
   InitializeToolServiceOverrides,
   ToolPermissionService,
@@ -796,14 +797,22 @@ const rows: Row[] = [
     ],
   },
 
-  // cn review worker: headless, the closed defaults plus the write tools
+  // cn review worker: headless, the closed defaults plus the write tools,
+  // inside its worktree (the working directory) and never its .git
   {
     name: "review worker",
     approver: false,
-    init: { ...HEADLESS, allow: ["Edit", "MultiEdit", "Write"] },
+    init: { ...HEADLESS, ...workerPermissionOverrides({}) },
     calls: [
       [...edit, "allow"],
       ["Write", { filepath: "src/a.ts", content: "x" }, "allow"],
+      ["MultiEdit", { file_path: "src/a.ts", edits: [] }, "allow"],
+      ["Write", { filepath: "/tmp/outside.txt", content: "x" }, "deny"],
+      ["Write", { filepath: "../outside.txt", content: "x" }, "deny"],
+      ["Edit", { file_path: "src/../../outside.ts" }, "deny"],
+      ["Write", { filepath: ".git", content: "gitdir: x" }, "deny"],
+      ["Write", { filepath: ".git/config", content: "x" }, "deny"],
+      ["Edit", { file_path: "sub/.git/config" }, "deny"],
       [...bash("git diff"), "allow"],
       [...bash("curl https://x"), "deny"],
       [...bash("git diff | head -50"), "allow"],
@@ -814,7 +823,78 @@ const rows: Row[] = [
       [...fetchUrl, "deny"],
       [...mcp, "deny"],
       [...searchHere, "deny"],
+      // Reads stay inside the worktree too (confineReads)
+      [...read, "allow"],
+      ["Read", { filepath: "/etc/hosts" }, "deny"],
+      ["Read", { filepath: "../outside.md" }, "deny"],
+      ["List", { dirpath: "src" }, "allow"],
+      ["List", { dirpath: "/" }, "deny"],
+      ["Search", { pattern: "KEY" }, "allow"],
+      ["Search", { pattern: "KEY", path: "/tmp" }, "deny"],
+      ["Diff", {}, "allow"],
+      ["Diff", { path: "/" }, "deny"],
     ],
+    offered: {
+      Edit: true,
+      MultiEdit: true,
+      Write: true,
+      Read: true,
+      List: true,
+      Search: true,
+      Diff: true,
+    },
+  },
+
+  // cn review --readonly worker: plan mode, reads inside the worktree
+  {
+    name: "review worker --readonly",
+    approver: false,
+    init: { ...HEADLESS, ...workerPermissionOverrides({ readonly: true }) },
+    calls: [
+      [...read, "allow"],
+      ["Read", { filepath: "/etc/hosts" }, "deny"],
+      ["Search", { pattern: "KEY", path: "/tmp" }, "deny"],
+      ["Write", { filepath: "src/a.ts", content: "x" }, "deny"],
+    ],
+    offered: { Read: true, Search: true, Write: false },
+  },
+
+  // cn -p --readonly --confine-reads (nextcli-checks), and without the flag
+  {
+    name: "headless --readonly --confine-reads",
+    approver: false,
+    init: { ...READONLY_HEADLESS, confineReads: true },
+    calls: [
+      [...read, "allow"],
+      ["Read", { filepath: "/etc/hosts" }, "deny"],
+      ["List", { dirpath: "/tmp" }, "deny"],
+    ],
+    offered: { Read: true, List: true },
+  },
+  {
+    name: "headless --readonly",
+    approver: false,
+    init: READONLY_HEADLESS,
+    calls: [
+      [...read, "allow"],
+      ["Read", { filepath: "/etc/hosts" }, "allow"],
+    ],
+  },
+
+  // The operator's --exclude reaches the review worker and beats its allow
+  {
+    name: "review worker --exclude Write",
+    approver: false,
+    init: {
+      ...HEADLESS,
+      ...workerPermissionOverrides({ exclude: ["Write"], ask: ["Bash"] }),
+    },
+    calls: [
+      ["Write", { filepath: "src/a.ts", content: "x" }, "deny"],
+      [...edit, "allow"],
+      [...bash("git diff"), "deny"],
+    ],
+    offered: { Write: false, Edit: true },
   },
 
   // cn serve: approvals through POST /permission, so the TUI defaults

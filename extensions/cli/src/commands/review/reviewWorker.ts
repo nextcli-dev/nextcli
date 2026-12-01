@@ -10,6 +10,7 @@ import * as fs from "fs";
 
 import { parseMarkdownRule } from "@nextcli/config-yaml";
 
+import type { PermissionOverrides } from "../../flags/flagProcessor.js";
 import {
   initializeServices,
   getService,
@@ -17,9 +18,18 @@ import {
   SERVICE_NAMES,
 } from "../../services/index.js";
 import type { ModelServiceState } from "../../services/types.js";
+import { AgentLoopLimitError } from "../../stream/agentLoopLimitError.js";
+import {
+  configureAgentLoopLimits,
+  getLimitReached,
+  type AgentLoopLimitKind,
+} from "../../stream/agentLoopLimits.js";
 import { streamChatResponse } from "../../stream/streamChatResponse.js";
+import { requireFinalAnswer } from "../../stream/turnContinuation.js";
+import { setSessionEffort } from "../../util/modelSettings.js";
 
 import type { DiffContext } from "./diffContext.js";
+import { parseVerdict, VERDICT_FORMAT, type Verdict } from "./verdict.js";
 import { captureWorktreeDiff } from "./worktree.js";
 
 export interface WorkerConfig {
@@ -29,11 +39,30 @@ export interface WorkerConfig {
   worktreePath: string;
   /** Diff context for the prompt */
   diffContext: DiffContext;
-  /** CLI options passed through */
+  /**
+   * The base commit's AGENTS.md, rules and skills, read instead of the
+   * worktree's (src/projectConfigDir.ts)
+   */
+  projectConfigDir?: string;
+  /**
+   * CLI options passed through: the ones that scope the run (--config,
+   * --org, --rule), restrict the worker (--readonly, --exclude, --ask) and
+   * set its limits (--max-*, --effort). --allow, --pass-env and the like
+   * never reach it.
+   */
   options: {
     config?: string;
     org?: string;
     rule?: string[];
+    /** A read-only review: plan mode, and the check answers with a verdict */
+    readonly?: boolean;
+    exclude?: string[];
+    ask?: string[];
+    maxTurns?: string;
+    maxSessionTokens?: string;
+    maxCost?: string;
+    maxTime?: string;
+    effort?: string;
   };
 }
 
@@ -42,12 +71,56 @@ export interface WorkerResult {
   agentOutput: string;
   duration: number;
   error?: string;
+  /** The --max-* limit that ended the run early, if one did */
+  limitReached?: AgentLoopLimitKind;
+  /** A read-only check's answer */
+  verdict?: Verdict;
+}
+
+const WRITE_TOOLS = ["Edit", "MultiEdit", "Write"];
+/** The worktree's .git file points git at its repository; never write it */
+const GIT_DIR_PATTERNS = [".git", ".git/**", "**/.git", "**/.git/**"];
+
+/**
+ * The worker's tool rules: the operator's --exclude and --ask, then the
+ * write tools for paths inside the worktree (the working directory) only.
+ * A path rule is checked at call time against the path as written and its
+ * real path, so an absolute path, `..` or a symlink that leads out of the
+ * worktree falls through to the closed headless default and is refused.
+ * Excludes come first, so `--exclude Write` wins over the allow. Read, List,
+ * Diff and Search open only paths inside the worktree and the base config
+ * snapshot (confineReads), so a check can't quote a file from elsewhere on
+ * the machine, such as a key, into its review.
+ */
+export function workerPermissionOverrides(
+  options: Pick<WorkerConfig["options"], "readonly" | "exclude" | "ask">,
+): PermissionOverrides {
+  if (options.readonly) {
+    // Plan mode: Edit, MultiEdit and Write never run, whatever the rules say
+    return {
+      mode: "plan",
+      exclude: options.exclude,
+      ask: options.ask,
+      confineReads: true,
+    };
+  }
+  return {
+    exclude: [
+      ...(options.exclude ?? []),
+      ...WRITE_TOOLS.flatMap((tool) =>
+        GIT_DIR_PATTERNS.map((pattern) => `${tool}(${pattern})`),
+      ),
+    ],
+    ask: options.ask,
+    allow: WRITE_TOOLS.map((tool) => `${tool}(**)`),
+    confineReads: true,
+  };
 }
 
 /**
  * Build the review prompt that gets prepended to the agent's own instructions.
  */
-function buildReviewPrompt(diffContext: DiffContext): string {
+function buildReviewPrompt(diffContext: DiffContext, readonly = false): string {
   const fileList = diffContext.changedFiles.map((f) => `- ${f}`).join("\n");
 
   let prompt = `You are a code review agent. Your job is to review ONLY the changed lines in the diff below and check them against your review rules.
@@ -70,6 +143,18 @@ ${diffContext.diff || "(no diff available)"}
 
   if (diffContext.truncated) {
     prompt += `\nNote: The diff was truncated due to size. You may use Read tool to view the full content of the changed files listed above — but do NOT explore beyond them.\n`;
+  }
+
+  if (readonly) {
+    prompt += `
+## Rules
+- You are in a temporary worktree. Dependencies (node_modules, etc.) are not installed.
+- This is a read-only review: do not edit any file.
+- ONLY flag issues that exist in the changed lines of the diff, and only violations of your specific review rules.
+
+${VERDICT_FORMAT}
+`;
+    return prompt;
   }
 
   prompt += `
@@ -118,10 +203,17 @@ export async function runReviewWorker(): Promise<void> {
       // Change working directory to the worktree
       process.chdir(config.worktreePath);
 
+      // Each check has its own --max-* limits, as a cn -p run would
+      configureAgentLoopLimits(config.options);
+      setSessionEffort(config.options.effort?.toLowerCase());
+      // A read-only check must end with its verdict, as cn -p --format json
+      // must end with an answer
+      requireFinalAnswer(!!config.options.readonly);
+
       // The worker fixes the changed files in a worktree, and the diff under
       // review is untrusted: the closed headless defaults (no MCP tools, no
       // Fetch, Bash only for commands terminal-security approves on its own)
-      // plus the three write tools.
+      // plus the three write tools inside the worktree.
       await initializeServices({
         options: {
           config: config.options.config,
@@ -129,9 +221,8 @@ export async function runReviewWorker(): Promise<void> {
           rule: config.options.rule,
         },
         headless: true,
-        toolPermissionOverrides: {
-          allow: ["Edit", "MultiEdit", "Write"],
-        },
+        projectConfigDir: config.projectConfigDir,
+        toolPermissionOverrides: workerPermissionOverrides(config.options),
       });
 
       // Get model service
@@ -144,7 +235,10 @@ export async function runReviewWorker(): Promise<void> {
       }
 
       // Build the review prompt
-      const reviewPrompt = buildReviewPrompt(config.diffContext);
+      const reviewPrompt = buildReviewPrompt(
+        config.diffContext,
+        config.options.readonly,
+      );
 
       // Load agent-specific instructions if it's a local file
       let agentInstructions = "";
@@ -187,19 +281,33 @@ export async function runReviewWorker(): Promise<void> {
       // Capture the diff of changes the agent made
       const patch = captureWorktreeDiff(config.worktreePath);
 
+      const limitReached = getLimitReached();
+      const parsed = config.options.readonly
+        ? parseVerdict(agentOutput)
+        : undefined;
+      // A check a limit stopped didn't look at everything, whatever it says
+      const verdict =
+        parsed && limitReached ? { ...parsed, complete: false } : parsed;
       const result: WorkerResult = {
         patch,
         agentOutput,
         duration: (Date.now() - startTime) / 1000,
+        ...(limitReached && { limitReached }),
+        ...(verdict && { verdict }),
+        ...(config.options.readonly &&
+          !verdict && { error: "The check answered without a verdict." }),
       };
 
       process.send!({ type: "result", result });
     } catch (e: any) {
+      const limitReached =
+        e instanceof AgentLoopLimitError ? e.limit : getLimitReached();
       const result: WorkerResult = {
         patch: "",
         agentOutput: "",
         duration: (Date.now() - startTime) / 1000,
         error: e.message || String(e),
+        ...(limitReached && { limitReached }),
       };
 
       process.send!({ type: "result", result });

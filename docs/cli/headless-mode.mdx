@@ -9,6 +9,8 @@ Run `cn -p "your prompt"` to execute a single task without an interactive sessio
 cn -p "Generate a conventional commit message for the staged changes"
 ```
 
+`-p` never runs a `cn` command. A prompt that is exactly a command name, such as `review` or `trust`, is refused with an error; pipe it instead (`echo review | cn -p`).
+
 ## Piping
 
 Pipe data into `cn` to include it as context:
@@ -77,7 +79,7 @@ cn -p "Set up the project" --allow "*"
 
 ### When a tool is refused
 
-The model gets the result `Blocked by security policy: this tool call isn't allowed in an unattended run`. The run ends there, and `cn` prints the answer so far. If your script needs that tool, add the `--allow` for it.
+The model gets the result `Blocked by security policy: this tool call isn't allowed in an unattended run`. The run ends there, and `cn` prints the answer so far. A run that must end with an answer (`--format json`, or a `cn review --readonly` check) goes on instead, so the model can answer without the tool; `--max-turns` still bounds it. If your script needs that tool, add the `--allow` for it.
 
 ### Review untrusted input with `--readonly`
 
@@ -86,6 +88,8 @@ For untrusted input, such as a pull request in CI, add `--readonly` ([plan mode]
 - It never writes files.
 - `Bash` runs only read-only commands, even when `--allow` turns it on. `--allow "Bash(git log*)"` adds `git log`, but `--allow Bash` or `--allow "Bash(git *)"` still can't run `git push`, `cp` or `curl`.
 - `--allow Fetch` and `--allow "github_*"` work as in a normal run.
+
+Add `--confine-reads` too when the answer is published, such as a review comment on a pull request. `Read`, `List`, `Diff` and `Search` then open only paths inside the working directory: an absolute path, `..` or a symlink that leads out is refused, whatever `--allow` says. Without it, the input could ask the model to quote a file from elsewhere on the machine, such as a key or a config file, into its answer. Shell commands are not confined; with `--readonly`, `Bash` runs read-only commands only, but those can still read files outside.
 
 ### `--auto` is not "allow everything"
 
@@ -97,12 +101,25 @@ A headless run loads the folder's `.env` and `.continue/.env` only if you truste
 
 ### `cn review`
 
-`cn review` runs its workers headless. They get the same closed defaults plus `Edit`, `MultiEdit` and `Write`, so a worker can fix the files in its worktree.
+`cn review` runs each check in its own headless worker. Workers get the same closed defaults plus `Edit`, `MultiEdit` and `Write`, so a worker can fix the files in its worktree. A write outside the worktree, through a symlink that leads out of it, or to its `.git` is refused. Reads are confined as with `--confine-reads`: `Read`, `List`, `Diff` and `Search` open only the worktree and the base commit's copy of the instructions, rules and skills. Without `--readonly`, a worker's read-only shell commands are not confined.
 
-Without `--review-agents`, `cn review` runs the checks in `.continue/agents`, `.continue/checks` and `.claude/checks`:
+These `cn` options apply to `cn review`:
+
+- `--config`, `--org` and `--rule`, as for `cn`, except that a relative `--rule` path to a file the base commit has reads the base commit's copy.
+- `--readonly` reviews without editing. Each check answers with a JSON verdict (`PASS` or `FAIL`, a summary and findings, the same format as nextcli-checks) and fails on `FAIL`. A check that answers without a verdict is an error. `--fix` and `--patch` don't apply.
+- `--exclude` and `--ask` restrict a worker's tools. With nobody to answer, `ask` means refused.
+- `--max-turns`, `--max-session-tokens`, `--max-cost`, `--max-time` and `--effort` apply to each check. A check that stops at a limit without finding a problem is reported as incomplete, not passed.
+
+`cn review` refuses options that add tools or access (`--allow`, `--auto`, `--pass-env`, `--allow-private-fetch`) and any other `cn` option it doesn't use, instead of ignoring them.
+
+`cn review` takes the checks and the project's instructions from the base commit (the commit `--base` names, not the point where your branch forked), not from your working tree: `AGENTS.md` (or `AGENT.md`, `CLAUDE.md`, `CODEX.md`), the rules in `.continue/rules` and `.claude/rules`, and the skills in `.continue/skills` and `.claude/skills`. The change under review can't rewrite the instructions of the agent reviewing it. A symlink among those files is followed only inside the repository: its target is read from the base commit too, and a symlink that leads out of the repository stops the review with an error. The diff still shows those files, and the worker can read them. To run a check you are still editing, name it with `--review-agents path/to/check.md`, which reads that file as it is.
+
+Without `--review-agents`, `cn review` runs the base commit's checks in `.continue/agents`, `.continue/checks` and `.claude/checks`:
 
 - If a check's frontmatter lists `paths`, the check runs only when a changed file matches one of them, as in [nextcli-checks](https://github.com/nextcli-dev/nextcli-checks).
 - The check's `name` is the name `cn review` shows.
+
+Outside a terminal, the report lists each check with ✓ (passed), ✗ (failed or errored) or ◐ (incomplete) and ends with how many passed. A check is incomplete when it found no problem but stopped at a `--max-*` limit, or, with `--readonly`, answered `"complete": false`. `--format json` prints one JSON object with `reviews` and a `summary` (`passed`, `failed`, `errored`, `incomplete`), even when no check ran, and `--patch` prints only the patches. `cn review` exits 1 when a check failed or errored, 3 when none did but a check is incomplete, and 0 when every check passed.
 
 ### More about permissions
 

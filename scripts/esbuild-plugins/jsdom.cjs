@@ -14,7 +14,8 @@
 //    css-tree import resolves to the CommonJS build, which also keeps a single
 //    copy of css-tree in the bundle.
 //
-// Used by the extension build, the CLI build and the Jest jsdom bundle. If a
+// Used by the extension build and the Jest jsdom bundle (the CLI bundles
+// linkedom in its place, extensions/cli/stubs/jsdom.js). If a
 // jsdom release changes this code, the build fails here with a clear message
 // instead of producing a bundle that crashes on startup.
 const fs = require("fs");

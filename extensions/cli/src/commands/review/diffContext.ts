@@ -1,4 +1,4 @@
-import { execSync } from "child_process";
+import { execFileSync, execSync } from "child_process";
 
 import { logger } from "../../util/logger.js";
 
@@ -6,6 +6,12 @@ const MAX_DIFF_SIZE = 50 * 1024; // 50KB
 
 export interface DiffContext {
   baseBranch: string;
+  /**
+   * The commit --base names (its tip, not the merge base), where cn review
+   * reads its checks and instructions, as nextcli-checks reads them from the
+   * pull request's base. Undefined when git can't resolve it.
+   */
+  baseCommit?: string;
   diff: string;
   changedFiles: string[];
   stat: string;
@@ -40,6 +46,18 @@ function detectDefaultBranch(): string {
         return "main"; // Default fallback
       }
     }
+  }
+}
+
+function resolveCommit(ref: string): string | undefined {
+  try {
+    return execFileSync(
+      "git",
+      ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`],
+      { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] },
+    ).trim();
+  } catch {
+    return undefined;
   }
 }
 
@@ -108,6 +126,7 @@ export function computeDiffContext(baseBranch?: string): DiffContext {
 
   return {
     baseBranch: base,
+    baseCommit: resolveCommit(base),
     diff,
     changedFiles,
     stat,

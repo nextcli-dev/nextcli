@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 
 import * as esbuild from "esbuild";
-import { chmodSync, writeFileSync } from "fs";
+import { chmodSync, readFileSync, writeFileSync } from "fs";
 import { dirname, resolve } from "path";
-import { createRequire } from "module";
 import { fileURLToPath } from "url";
 
 // Parse command line arguments
@@ -12,19 +11,25 @@ const noMinify = args.includes("--no-minify");
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-const { jsdomPlugins, writeXhrSyncWorkerStub } = createRequire(import.meta.url)(
-  "../../scripts/esbuild-plugins/jsdom.cjs",
-);
-
 // List of packages to mark as external (ONLY native modules that cannot be bundled)
 // Note: Everything else will be bundled to create a self-contained CLI
 // Users should not need to install any additional dependencies
 const external = [
   "fsevents", // macOS native file watcher (optional dependency)
-  "./xhr-sync-worker.js", // stub for jsdom's sync-XHR worker, written below
 ];
 
-console.log("Building CLI with esbuild...");
+// The oldest Node the CLI supports (package.json "engines", ">=22.15")
+const { engines } = JSON.parse(
+  readFileSync(resolve(__dirname, "package.json"), "utf8"),
+);
+const nodeTarget = `node${engines.node.replace(/^>=\s*/, "")}`;
+if (!/^node\d+(\.\d+){0,2}$/.test(nodeTarget)) {
+  throw new Error(
+    `package.json engines.node is "${engines.node}"; build.mjs expects ">=<version>"`,
+  );
+}
+
+console.log(`Building CLI with esbuild for ${nodeTarget}...`);
 
 // Plugin to handle optional react-devtools-core
 const optionalDevtoolsPlugin = {
@@ -42,14 +47,14 @@ try {
     entryPoints: ["src/index.ts"],
     bundle: true,
     platform: "node",
-    target: "node18",
+    target: nodeTarget,
     format: "esm",
     outfile: "dist/index.js",
     external,
     sourcemap: true,
     minify: !noMinify, // Use --no-minify flag to control minification
     metafile: true,
-    plugins: [optionalDevtoolsPlugin, ...jsdomPlugins()],
+    plugins: [optionalDevtoolsPlugin],
 
     // Handle .js extensions in imports
     resolveExtensions: [".ts", ".tsx", ".js", ".jsx", ".json"],
@@ -106,6 +111,8 @@ try {
         __dirname,
         "../../packages/snapshot/dist/index.js",
       ),
+      // Core's page reading needs a parsed document, not jsdom (see the stub)
+      jsdom: resolve(__dirname, "stubs/jsdom.js"),
       "node-domexception": resolve(
         __dirname,
         "../../shims/node-domexception/index.js",
@@ -122,15 +129,22 @@ const require = __createRequire(import.meta.url);`,
   // Write metafile for analysis
   writeFileSync("dist/meta.json", JSON.stringify(result.metafile, null, 2));
 
+  // The alias above keeps jsdom out; a new import path to it fails the build
+  const jsdomInputs = Object.keys(result.metafile.inputs).filter((input) =>
+    /node_modules[\\/]jsdom[\\/]/.test(input),
+  );
+  if (jsdomInputs.length > 0) {
+    throw new Error(
+      `The CLI bundle includes jsdom (${jsdomInputs[0]}). Import it through the "jsdom" alias in build.mjs instead.`,
+    );
+  }
+
   // Create wrapper script with shebang that explicitly runs the CLI
   // Note: We must call runCli(); a plain dynamic import will not execute the CLI.
   writeFileSync(
     "dist/cn.js",
     "#!/usr/bin/env node\nimport { runCli } from './index.js';\nawait runCli();\n",
   );
-  // Stub for jsdom's synchronous-XHR worker (scripts/esbuild-plugins/jsdom.cjs)
-  writeXhrSyncWorkerStub(resolve(__dirname, "dist/xhr-sync-worker.js"));
-  console.log("✓ Wrote xhr-sync-worker.js (stub)");
 
   // Make the wrapper script executable
   chmodSync("dist/cn.js", 0o755);

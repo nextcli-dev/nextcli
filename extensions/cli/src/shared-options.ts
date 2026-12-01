@@ -116,6 +116,10 @@ export function addCommonOptions(command: Command): Command {
       [] as string[],
     )
     .option(
+      "--confine-reads",
+      "Let Read, List, Diff and Search open only paths inside the working directory. Shell commands are not confined",
+    )
+    .option(
       "--pass-env <name>",
       "Keep a secret-like environment variable (API key, token, password) for shell commands, which run without them by default. Can be specified multiple times.",
       (value: string, previous: string[] | undefined) => {
@@ -184,6 +188,7 @@ export function mergeParentOptions(parentCommand: Command, options: any): any {
     "allow",
     "ask",
     "exclude",
+    "confineReads",
     "passEnv",
     "allowPrivateFetch",
     "agent",

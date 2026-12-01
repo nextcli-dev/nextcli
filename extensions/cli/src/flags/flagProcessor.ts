@@ -9,6 +9,8 @@ export interface PermissionOverrides {
   ask?: string[];
   exclude?: string[];
   mode?: PermissionMode;
+  /** --confine-reads (ToolPermissions.confineReads) */
+  confineReads?: boolean;
 }
 
 export interface ProcessedFlags {
@@ -67,6 +69,7 @@ export function processCommandFlags(options: {
   allow?: string[];
   ask?: string[];
   exclude?: string[];
+  confineReads?: boolean;
 }): ProcessedFlags {
   // Convert legacy flags to mode
   const mode = convertLegacyModeFlags(options.readonly, options.auto);
@@ -78,6 +81,10 @@ export function processCommandFlags(options: {
     options.exclude,
     mode,
   );
+
+  if (options.confineReads) {
+    permissionOverrides.confineReads = true;
+  }
 
   return {
     mode,

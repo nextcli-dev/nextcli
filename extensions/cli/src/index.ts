@@ -9,6 +9,10 @@ import { chat } from "./commands/chat.js";
 import { checks } from "./commands/checks.js";
 import { cleanupCommand } from "./commands/cleanup.js";
 import { listSessionsCommand } from "./commands/ls.js";
+import {
+  REVIEW_HELP_TEXT,
+  reviewOptions,
+} from "./commands/review/reviewOptions.js";
 import { review } from "./commands/review.js";
 import { serve } from "./commands/serve.js";
 import {
@@ -248,6 +252,21 @@ program.hook("preAction", async (_program, actionCommand) => {
   logEnvironmentReport(report);
 });
 
+// Commander runs a command when the first operand names one, even after
+// `--`, so `cn -p review` would start a review and `cn -p trust` would trust
+// the folder: a script that passes its text as the prompt could run either.
+// -p never runs a command. This runs before preAction, so nothing loads.
+// safeStderr: with -p, init.ts has already silenced process.stderr.
+program.hook("preSubcommand", (thisCommand, subcommand) => {
+  if (thisCommand.opts().print) {
+    const name = subcommand.name();
+    safeStderr(
+      `Error: "${name}" is a cn command, so -p can't send it as a prompt. Pipe it instead: echo "${name}" | cn -p\n`,
+    );
+    process.exit(1);
+  }
+});
+
 // Root command - chat functionality (default)
 // Add common options to the root command
 addCommonOptions(program)
@@ -469,15 +488,27 @@ program
   .command("review")
   .description("Run AI-powered reviews on your changes")
   .option("--base <ref>", "Base git ref to diff against (default: auto-detect)")
-  .option("--format <format>", "Output format")
+  .option("--format <format>", "Output format: text (default) or json")
   .option("--fix", "Automatically apply suggested fixes")
   .option("--patch", "Show patches")
   .option("--fail-fast", "Stop on first failure")
   .option("--review-agents <agents...>", "Specific review agents to run")
   .option("--verbose", "Enable verbose logging")
+  .addHelpText("after", REVIEW_HELP_TEXT)
   .action(async (options) => {
-    // --config, --org and --rule belong to the root command
-    await review(mergeParentOptions(program, options));
+    // --config, --max-cost and the other shared options belong to the root
+    // command, and so does --format: commander gives it to the root wherever
+    // it is written
+    let merged;
+    try {
+      merged = reviewOptions(program, options);
+    } catch (error) {
+      console.error(
+        `Error: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      process.exit(1);
+    }
+    await review(merged);
   });
 
 // Handle unknown commands

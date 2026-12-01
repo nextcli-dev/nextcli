@@ -26,9 +26,15 @@ describe("ToolPermissionService", () => {
       const state = await service.initialize();
 
       expect(state).toEqual({
-        permissions: { policies: [], readonly: false, unattended: false },
+        permissions: {
+          policies: [],
+          readonly: false,
+          unattended: false,
+          confineReads: false,
+        },
         currentMode: "normal",
         isHeadless: false,
+        confineReads: false,
       });
     });
 

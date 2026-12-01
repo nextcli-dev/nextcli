@@ -7,6 +7,7 @@ import ignoreWalk from "ignore-walk";
 import { z } from "zod";
 
 import { env } from "../env.js";
+import { projectConfigDir } from "../projectConfigDir.js";
 
 export interface Skill {
   name: string;
@@ -89,7 +90,7 @@ export async function loadMarkdownSkills(): Promise<LoadSkillsResult> {
   const errors: { fatal: boolean; message: string }[] = [];
   const skills: Skill[] = [];
 
-  const cwd = process.cwd();
+  const cwd = projectConfigDir();
 
   try {
     const skillsDirs = [
@@ -120,15 +121,17 @@ export async function loadMarkdownSkills(): Promise<LoadSkillsResult> {
           const validatedFrontmatter =
             skillFrontmatterSchema.parse(frontmatter);
 
+          // Paths as the tools resolve them, from the working directory: a
+          // cn review worker's skills are elsewhere (projectConfigDir)
           const filesInSkillsDirectory = getFilePathsInSkillDirectory(
-            cwd,
+            process.cwd(),
             skillFilePath,
           );
 
           loaded[index] = {
             ...validatedFrontmatter,
             content: markdown,
-            path: getRelativePath(cwd, skillFilePath),
+            path: getRelativePath(process.cwd(), skillFilePath),
             files: filesInSkillsDirectory,
           };
         } catch (error) {

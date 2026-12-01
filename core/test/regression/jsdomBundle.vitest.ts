@@ -1,10 +1,10 @@
 /**
  * jsdom 29 reads data files relative to its own location (the default
  * stylesheet) and loads css-tree's ESM build, which reads JSON the same way.
- * Both break in a bundle, so the extension, the CLI and Jest bundle jsdom with
- * the plugins in scripts/esbuild-plugins/jsdom.cjs. This builds jsdom the way
- * those builds do, in both output formats, and checks the bundle starts and
- * computes styles. A jsdom upgrade that changes that code fails here, not on
+ * Both break in a bundle, so the extension and Jest bundle jsdom with the
+ * plugins in scripts/esbuild-plugins/jsdom.cjs (the CLI bundles linkedom in
+ * its place). This builds jsdom the way those builds do and checks the bundle
+ * starts and computes styles. A jsdom upgrade that changes that code fails here, not on
  * a user's machine.
  */
 import { execFile } from "node:child_process";
@@ -50,27 +50,18 @@ console.log(
 `;
 const EXPECTED = "hi|a|2|/favicon.ico|1|rgb(0, 0, 255)";
 
-async function bundleAndRun(
-  format: "cjs" | "esm",
-  program = PROGRAM,
-  name: string = format,
-): Promise<string> {
+/** Bundles `program` as CommonJS, as the extension build does, and runs it */
+async function bundleAndRun(program = PROGRAM, name = "cjs"): Promise<string> {
   const dir = path.join(tmp, name);
-  const outfile = path.join(dir, format === "cjs" ? "out.cjs" : "out.mjs");
+  const outfile = path.join(dir, "out.cjs");
   await esbuild.build({
     stdin: { contents: program, resolveDir: coreDir, loader: "js" },
     outfile,
     bundle: true,
-    format,
+    format: "cjs",
     platform: "node",
-    // As in the extension and CLI builds
+    // As in the extension build
     external: ["canvas", "./xhr-sync-worker.js"],
-    banner:
-      format === "esm"
-        ? {
-            js: 'import { createRequire as __cr } from "module"; const require = __cr(import.meta.url);',
-          }
-        : {},
     plugins: jsdomPlugins(),
     logLevel: "error",
   });
@@ -86,11 +77,7 @@ async function bundleAndRun(
 
 describe("bundled jsdom", () => {
   it("starts, selects and computes styles in a CommonJS bundle (extension, Jest)", async () => {
-    expect(await bundleAndRun("cjs")).toBe(EXPECTED);
-  }, 60_000);
-
-  it("starts, selects and computes styles in an ESM bundle (CLI)", async () => {
-    expect(await bundleAndRun("esm")).toBe(EXPECTED);
+    expect(await bundleAndRun()).toBe(EXPECTED);
   }, 60_000);
 
   it("fails a synchronous XMLHttpRequest at once with a clear error", async () => {
@@ -107,7 +94,7 @@ try {
   console.log(e.name + ": " + e.message + " | " + (Date.now() - started) + "ms");
 }
 `;
-    const out = await bundleAndRun("cjs", program, "sync-xhr");
+    const out = await bundleAndRun(program, "sync-xhr");
     const [message, elapsed] = out.split(" | ");
     expect(message).toBe(
       "NetworkError: Synchronous XMLHttpRequest is not supported in NextCLI",

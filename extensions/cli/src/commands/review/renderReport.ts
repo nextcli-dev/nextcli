@@ -1,12 +1,21 @@
 import chalk from "chalk";
 
+import type { AgentLoopLimitKind } from "../../stream/agentLoopLimits.js";
+
+import type { Verdict } from "./verdict.js";
+
 export interface ReviewResult {
   /** Agent slug or local path */
   agent: string;
   /** Display name */
   name: string;
-  /** "pass" if no changes suggested, "fail" if changes suggested, "error" if agent errored */
-  status: "pass" | "fail" | "error";
+  /**
+   * "fail" when the check suggested changes or answered FAIL, "error" when
+   * its agent errored, "incomplete" when it found nothing but stopped at a
+   * --max-* limit or said it didn't look at every changed file, "pass"
+   * otherwise
+   */
+  status: "pass" | "fail" | "error" | "incomplete";
   /** Unified diff patch of agent's suggested changes */
   patch: string;
   /** Agent's text output (explanation/rationale) */
@@ -15,13 +24,32 @@ export interface ReviewResult {
   duration: number;
   /** Error message if status is "error" */
   error?: string;
+  /** The --max-* limit that ended the check early, if one did */
+  limitReached?: AgentLoopLimitKind;
+  /** A read-only check's answer (cn review --readonly) */
+  verdict?: Verdict;
 }
+
+const STATUS_MARKS: Record<ReviewResult["status"], string> = {
+  pass: "✓",
+  incomplete: "◐",
+  fail: "✗",
+  error: "✗",
+};
+
+const LIMIT_FLAGS: Record<AgentLoopLimitKind, string> = {
+  turns: "--max-turns",
+  tokens: "--max-session-tokens",
+  cost: "--max-cost",
+  time: "--max-time",
+};
 
 export interface RenderOptions {
   baseBranch: string;
   changedFileCount: number;
   format: "text" | "json";
-  checksFromHub: boolean;
+  /** Why nothing ran, for a report without results */
+  message?: string;
 }
 
 /**
@@ -34,16 +62,17 @@ export function renderReport(
   if (options.format === "json") {
     return renderJsonReport(results, options);
   }
-  return renderTextReport(results, options);
+  return renderTextReport(results);
 }
 
 function renderJsonReport(
   results: ReviewResult[],
-  _options: RenderOptions,
+  options: RenderOptions,
 ): string {
   const passed = results.filter((r) => r.status === "pass").length;
   const failed = results.filter((r) => r.status === "fail").length;
   const errored = results.filter((r) => r.status === "error").length;
+  const incomplete = results.filter((r) => r.status === "incomplete").length;
 
   return JSON.stringify(
     {
@@ -55,23 +84,24 @@ function renderJsonReport(
         output: r.output,
         duration: r.duration,
         ...(r.error ? { error: r.error } : {}),
+        ...(r.limitReached ? { limitReached: r.limitReached } : {}),
+        ...(r.verdict ? { verdict: r.verdict } : {}),
       })),
       summary: {
         total: results.length,
         passed,
         failed,
         errored,
+        incomplete,
       },
+      ...(options.message ? { message: options.message } : {}),
     },
     null,
     2,
   );
 }
 
-function renderTextReport(
-  results: ReviewResult[],
-  options: RenderOptions,
-): string {
+function renderTextReport(results: ReviewResult[]): string {
   const isTTY = process.stdout.isTTY;
   const lines: string[] = [];
 
@@ -79,7 +109,25 @@ function renderTextReport(
     (r) => r.status === "fail" || r.status === "error",
   );
 
-  // Only output details for failures/errors — passes are already in the table
+  // On a terminal the live table already shows each check. Elsewhere (CI, a
+  // pipe) this is the only place a passing check is named.
+  if (!isTTY) {
+    for (const result of results) {
+      const mark = STATUS_MARKS[result.status];
+      const error = result.status === "error" ? ", error" : "";
+      const limit = result.limitReached
+        ? `, stopped at ${LIMIT_FLAGS[result.limitReached]}`
+        : "";
+      const incomplete =
+        result.verdict && !result.verdict.complete ? ", incomplete" : "";
+      lines.push(
+        `${mark} ${result.name} (${result.duration.toFixed(1)}s${error}${limit}${incomplete})`,
+      );
+    }
+    lines.push("");
+  }
+
+  // Details only for failures and errors
   for (const result of failedResults) {
     const durationStr = `(${result.duration.toFixed(1)}s)`;
 
@@ -96,7 +144,9 @@ function renderTextReport(
       lines.push(header);
       lines.push("");
 
-      if (result.output.trim()) {
+      if (result.verdict) {
+        lines.push(...renderVerdict(result.verdict));
+      } else if (result.output.trim()) {
         lines.push(result.output.trim());
         lines.push("");
       }
@@ -112,29 +162,50 @@ function renderTextReport(
     lines.push("");
   }
 
+  const incomplete = results.filter((r) => r.status === "incomplete");
+  const passed = results.filter((r) => r.status === "pass").length;
   if (failedResults.length > 0) {
     lines.push("---");
     const summary = `**${failedResults.length} of ${results.length} reviews failed.**`;
     lines.push(isTTY ? chalk.red(summary) : summary);
-    lines.push("");
+  } else if (incomplete.length > 0) {
+    const summary = `**${passed} of ${results.length} reviews passed; ${incomplete.length} didn't finish.**`;
+    lines.push(isTTY ? chalk.yellow(summary) : summary);
+  } else {
+    const summary = `**${passed} of ${results.length} reviews passed.**`;
+    lines.push(isTTY ? chalk.green(summary) : summary);
   }
 
-  // Migration nudge
-  if (options.checksFromHub) {
-    lines.push(
-      isTTY
-        ? chalk.dim("These reviews also run on your PRs via Continue CI.")
-        : "These reviews also run on your PRs via Continue CI.",
-    );
-  } else {
-    lines.push(
-      isTTY
-        ? chalk.dim(
-            "Tip: Run these automatically on every PR → https://nextcli.dev",
-          )
-        : "Tip: Run these automatically on every PR → https://nextcli.dev",
-    );
+  // Off a terminal the per-check lines above already say why
+  if (isTTY) {
+    for (const result of incomplete) {
+      const why = result.limitReached
+        ? `stopped at ${LIMIT_FLAGS[result.limitReached]}`
+        : "stopped before it looked at every changed file";
+      lines.push(chalk.yellow(`${result.name} didn't finish: it ${why}.`));
+    }
   }
 
   return lines.join("\n");
+}
+
+/** A read-only check's findings, as markdown */
+function renderVerdict(verdict: Verdict): string[] {
+  const lines = [verdict.summary, ""];
+  if (!verdict.complete) {
+    lines.push("The check stopped before it looked at every changed file.", "");
+  }
+  for (const finding of verdict.findings) {
+    const where = finding.line
+      ? `${finding.file}:${finding.line}`
+      : finding.file;
+    lines.push(`- \`${where}\` **${finding.title}**`);
+    if (finding.details) {
+      lines.push(
+        ...finding.details.split("\n").map((line) => (line ? `  ${line}` : "")),
+      );
+    }
+  }
+  lines.push("");
+  return lines;
 }

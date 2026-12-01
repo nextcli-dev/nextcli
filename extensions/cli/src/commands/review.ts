@@ -11,11 +11,14 @@ import { configureConsoleForHeadless } from "../init.js";
 import { logger } from "../util/logger.js";
 
 import { ExtendedCommandOptions } from "./BaseCommandOptions.js";
+import { EXIT_CODE_LIMIT_REACHED } from "./headlessRunSummary.js";
+import { ruleFromBase, snapshotBaseConfig } from "./review/baseConfig.js";
 import type { DiffContext } from "./review/diffContext.js";
 import { computeDiffContext } from "./review/diffContext.js";
 import type { ReviewResult } from "./review/renderReport.js";
 import { renderReport } from "./review/renderReport.js";
 import { applicableReviews, resolveReviews } from "./review/resolveReviews.js";
+import { validateReviewOptions } from "./review/reviewOptions.js";
 import { ReviewProgress } from "./review/ReviewProgress.js";
 import type { ReviewState } from "./review/ReviewProgress.js";
 import type { WorkerConfig, WorkerResult } from "./review/reviewWorker.js";
@@ -63,6 +66,10 @@ export function resolveCliPathOptions(
   return { config, rule };
 }
 
+/** Kept beyond --max-time for the final answer, as in nextcli-checks */
+const MAX_TIME_MARGIN_SECONDS = 60;
+const DEFAULT_TIMEOUT_SECONDS = 5 * 60;
+
 /**
  * Run a single review in a forked worker process.
  */
@@ -71,6 +78,7 @@ export async function runReviewInWorker(
   worktreePath: string,
   diffContext: DiffContext,
   options: ReviewOptions,
+  projectConfigDir?: string,
 ): Promise<WorkerResult> {
   return new Promise<WorkerResult>((resolve, _reject) => {
     // Fork the current CLI entry point with the internal worker flag
@@ -89,21 +97,23 @@ export async function runReviewInWorker(
 
     let settled = false;
 
-    const timeout = setTimeout(
-      () => {
-        if (!settled) {
-          settled = true;
-          child.kill("SIGTERM");
-          resolve({
-            patch: "",
-            agentOutput: "",
-            duration: 0,
-            error: "Review timed out after 5 minutes",
-          });
-        }
-      },
-      5 * 60 * 1000,
-    ); // 5 minute timeout
+    // With --max-time the worker gives a final answer before its deadline;
+    // this only stops a worker that didn't
+    const timeoutSeconds = options.maxTime
+      ? Number(options.maxTime) + MAX_TIME_MARGIN_SECONDS
+      : DEFAULT_TIMEOUT_SECONDS;
+    const timeout = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        child.kill("SIGTERM");
+        resolve({
+          patch: "",
+          agentOutput: "",
+          duration: 0,
+          error: `Review timed out after ${timeoutSeconds} seconds`,
+        });
+      }
+    }, timeoutSeconds * 1000);
 
     child.on("message", (msg: { type: string; result?: WorkerResult }) => {
       if (msg.type === "ready") {
@@ -112,9 +122,18 @@ export async function runReviewInWorker(
           agentSource,
           worktreePath,
           diffContext,
+          projectConfigDir,
           options: {
             ...resolveCliPathOptions(options),
             org: options.org,
+            readonly: options.readonly,
+            exclude: options.exclude,
+            ask: options.ask,
+            maxTurns: options.maxTurns,
+            maxSessionTokens: options.maxSessionTokens,
+            maxCost: options.maxCost,
+            maxTime: options.maxTime,
+            effort: options.effort,
           },
         };
         child.send({ type: "run-review", config });
@@ -173,13 +192,16 @@ export async function runReviewInWorker(
 /**
  * Apply patches to the real working tree (--fix mode).
  */
-function applyPatches(results: ReviewResult[]): void {
+function applyPatches(
+  results: ReviewResult[],
+  log: (message: string) => void,
+): void {
   const patchResults = results.filter(
     (r) => r.status === "fail" && r.patch.trim(),
   );
 
   if (patchResults.length === 0) {
-    console.log(chalk.dim("No patches to apply."));
+    log(chalk.dim("No patches to apply."));
     return;
   }
 
@@ -199,10 +221,10 @@ function applyPatches(results: ReviewResult[]): void {
         stdio: ["pipe", "pipe", "pipe"],
       });
       applied++;
-      console.log(chalk.green(`  ✓ Applied patch from ${result.name}`));
+      log(chalk.green(`  ✓ Applied patch from ${result.name}`));
     } catch {
       failed++;
-      console.log(
+      log(
         chalk.red(
           `  ✗ Could not apply patch from ${result.name} (conflict with working tree)`,
         ),
@@ -210,7 +232,7 @@ function applyPatches(results: ReviewResult[]): void {
     }
   }
 
-  console.log(
+  log(
     `\nApplied ${applied}/${patchResults.length} patches.` +
       (failed > 0 ? ` ${failed} had conflicts (see above).` : ""),
   );
@@ -259,38 +281,110 @@ function outputResultsAndExit(
   results: ReviewResult[],
   diffContext: DiffContext,
   options: ReviewOptions,
-  checksFromHub: boolean,
 ): void {
   const format = options.format === "json" ? "json" : "text";
   const report = renderReport(results, {
     baseBranch: diffContext.baseBranch,
     changedFileCount: diffContext.changedFiles.length,
     format,
-    checksFromHub,
   });
 
   if (options.patch) {
+    // stdout holds only the patches; say on stderr why a check has none
+    for (const result of results.filter((r) => r.status === "error")) {
+      console.error(`✗ ${result.name}: ${result.error || "Unknown error"}`);
+    }
     const allPatches = results
       .filter((r) => r.patch.trim())
       .map((r) => r.patch)
       .join("\n");
     process.stdout.write(allPatches);
-    process.exit(
-      results.some((r) => r.status === "fail" || r.status === "error") ? 1 : 0,
-    );
+    process.exit(reviewExitCode(results));
   }
 
   console.log("\n" + report);
 
   if (options.fix) {
-    console.log(chalk.dim("\nApplying fixes..."));
-    applyPatches(results);
+    // With --format json, stdout holds only the report
+    const log = format === "json" ? console.error : console.log;
+    log(chalk.dim("\nApplying fixes..."));
+    applyPatches(results, log);
   }
 
-  const hasFailed = results.some(
-    (r) => r.status === "fail" || r.status === "error",
-  );
-  process.exit(hasFailed ? 1 : 0);
+  process.exit(reviewExitCode(results));
+}
+
+/**
+ * 1 when a check failed, or errored for a reason other than a --max-* limit;
+ * otherwise 3, as for cn -p, when a check didn't finish (a limit, or a
+ * verdict that says it didn't look at everything); otherwise 0
+ */
+export function reviewExitCode(results: ReviewResult[]): number {
+  if (
+    results.some(
+      (r) => r.status === "fail" || (r.status === "error" && !r.limitReached),
+    )
+  ) {
+    return 1;
+  }
+  return results.some((r) => r.status === "incomplete" || r.limitReached)
+    ? EXIT_CODE_LIMIT_REACHED
+    : 0;
+}
+
+/**
+ * Ends a review that ran no check: the message as text, or an empty report
+ * with --format json, so a script always gets JSON.
+ */
+function exitWithoutChecks(
+  diffContext: DiffContext,
+  options: ReviewOptions,
+  message: string,
+  hint = "",
+): never {
+  if (options.format === "json") {
+    console.log(
+      renderReport([], {
+        baseBranch: diffContext.baseBranch,
+        changedFileCount: diffContext.changedFiles.length,
+        format: "json",
+        message: message.trim(),
+      }),
+    );
+  } else {
+    console.log(chalk.yellow(message) + hint);
+  }
+  process.exit(0);
+}
+
+/**
+ * The checks and the project's instructions, rules and skills come from the
+ * base commit, the tip of --base: the change under review must not write its
+ * reviewer's instructions. So does a file a relative --rule path names. The
+ * copy is removed when cn exits, whichever way it exits.
+ */
+function snapshotBaseConfigOrExit(
+  diffContext: DiffContext,
+  unmountUI: () => void,
+  rules: string[] | undefined,
+): { dir: string; rule?: string[] } {
+  try {
+    const commit = diffContext.baseCommit;
+    if (!commit) {
+      throw new Error("git can't resolve it to a commit");
+    }
+    const dir = snapshotBaseConfig(commit);
+    process.on("exit", () => {
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+    return { dir, rule: rules?.map((r) => ruleFromBase(r, commit, dir)) };
+  } catch (error) {
+    unmountUI();
+    console.error(
+      `Error: couldn't read the checks and instructions from the base commit (${diffContext.baseBranch}): ${error instanceof Error ? error.message.trim() : String(error)}`,
+    );
+    process.exit(1);
+  }
 }
 
 /**
@@ -298,6 +392,8 @@ function outputResultsAndExit(
  */
 export async function review(options: ReviewOptions = {}): Promise<void> {
   configureConsoleForHeadless(false);
+
+  validateReviewOptions(options);
 
   // Mount the live UI immediately with a loading state
   const uiProps: LiveUIProps = {
@@ -314,12 +410,11 @@ export async function review(options: ReviewOptions = {}): Promise<void> {
 
   if (!diffContext.diff.trim() && diffContext.changedFiles.length === 0) {
     unmountUI();
-    console.log(
-      chalk.yellow(
-        "No changes detected. Make some changes or specify a different base branch with --base.",
-      ),
+    exitWithoutChecks(
+      diffContext,
+      options,
+      "No changes detected. Make some changes or specify a different base branch with --base.",
     );
-    process.exit(0);
   }
 
   // Update UI with diff info (still loading reviews)
@@ -327,37 +422,41 @@ export async function review(options: ReviewOptions = {}): Promise<void> {
   uiProps.changedFileCount = diffContext.changedFiles.length;
   rerender();
 
-  // Step 2: Resolve reviews
-  const found = await resolveReviews(options.reviewAgents);
+  const { dir: baseConfigDir, rule } = snapshotBaseConfigOrExit(
+    diffContext,
+    unmountUI,
+    options.rule,
+  );
+  options = { ...options, rule };
+
+  // Step 2: Resolve reviews (--review-agents reads the files you name)
+  const found = await resolveReviews(options.reviewAgents, baseConfigDir);
 
   if (found.length === 0) {
     unmountUI();
-    console.log(
-      chalk.yellow("\nNo reviews found. To add reviews:\n") +
-        chalk.dim(
-          "  1. Create .claude/checks/my-review.md (or .continue/checks/my-review.md) with agent instructions\n",
-        ) +
+    exitWithoutChecks(
+      diffContext,
+      options,
+      "\nNo reviews found. To add reviews:\n",
+      chalk.dim(
+        "  1. Create .claude/checks/my-review.md (or .continue/checks/my-review.md) with agent instructions\n",
+      ) +
         chalk.dim(
           "  2. Or specify an agent: cn review --review-agents org/agent-name\n",
-        ) +
-        chalk.dim("  3. Or configure reviews on https://nextcli.dev\n"),
+        ),
     );
-    process.exit(0);
   }
 
   // A check with paths runs only when a changed file matches them
   const reviews = applicableReviews(found, diffContext.changedFiles);
   if (reviews.length === 0) {
     unmountUI();
-    console.log(
-      chalk.yellow(
-        "\nNo review applies: no changed file matches the paths of any check.",
-      ),
+    exitWithoutChecks(
+      diffContext,
+      options,
+      "\nNo review applies: no changed file matches the paths of any check.",
     );
-    process.exit(0);
   }
-
-  const checksFromHub = reviews.some((c) => c.sourceType === "hub");
 
   // Build mutable state for the live UI and stop loading
   const reviewStates: ReviewState[] = reviews.map((c) => ({
@@ -370,6 +469,12 @@ export async function review(options: ReviewOptions = {}): Promise<void> {
 
   // Step 3: Create worktrees and run reviews
   const results: ReviewResult[] = [];
+
+  // A check from the base commit, by its path in the repository
+  const displaySource = (source: string) =>
+    path.isAbsolute(source) && source.startsWith(baseConfigDir + path.sep)
+      ? path.relative(baseConfigDir, source).split(path.sep).join("/")
+      : source;
 
   const runSingleReview = async (
     resolvedReview: (typeof reviews)[number],
@@ -391,13 +496,23 @@ export async function review(options: ReviewOptions = {}): Promise<void> {
         worktreePath,
         diffContext,
         options,
+        baseConfigDir,
       );
 
+      // A read-only check fails on its verdict, a fixing one on its patch.
+      // One that found nothing but stopped early didn't pass.
+      const failed = workerResult.verdict
+        ? workerResult.verdict.verdict === "FAIL"
+        : !!workerResult.patch.trim();
+      const unfinished =
+        !!workerResult.limitReached || workerResult.verdict?.complete === false;
       const status = workerResult.error
         ? ("error" as const)
-        : workerResult.patch.trim()
+        : failed
           ? ("fail" as const)
-          : ("pass" as const);
+          : unfinished
+            ? ("incomplete" as const)
+            : ("pass" as const);
 
       const duration = (Date.now() - startTime) / 1000;
 
@@ -407,13 +522,17 @@ export async function review(options: ReviewOptions = {}): Promise<void> {
       rerender();
 
       return {
-        agent: resolvedReview.source,
+        agent: displaySource(resolvedReview.source),
         name: resolvedReview.name,
         status,
         patch: workerResult.patch,
         output: workerResult.agentOutput,
         duration,
         error: workerResult.error,
+        ...(workerResult.limitReached && {
+          limitReached: workerResult.limitReached,
+        }),
+        ...(workerResult.verdict && { verdict: workerResult.verdict }),
       };
     } catch (e: any) {
       const duration = (Date.now() - startTime) / 1000;
@@ -424,7 +543,7 @@ export async function review(options: ReviewOptions = {}): Promise<void> {
       rerender();
 
       return {
-        agent: resolvedReview.source,
+        agent: displaySource(resolvedReview.source),
         name: resolvedReview.name,
         status: "error" as const,
         patch: "",
@@ -459,5 +578,5 @@ export async function review(options: ReviewOptions = {}): Promise<void> {
   }
 
   unmountUI();
-  outputResultsAndExit(results, diffContext, options, checksFromHub);
+  outputResultsAndExit(results, diffContext, options);
 }

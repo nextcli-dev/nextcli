@@ -14,6 +14,8 @@ import { minimatch } from "minimatch";
 
 import { ALL_BUILT_IN_TOOLS } from "src/tools/allBuiltIns.js";
 
+import { projectConfigDir } from "../projectConfigDir.js";
+
 import { PATTERN_ARGUMENT } from "./toolPattern.js";
 import {
   PermissionCheckResult,
@@ -226,6 +228,54 @@ function permissionPolicyToToolPolicy(
   }
 }
 
+/** The path each read tool opens; Diff, List and Search default to cwd */
+const READ_PATH_ARGUMENT: Readonly<Record<string, string>> = {
+  Diff: "path",
+  List: "dirpath",
+  Read: "filepath",
+  Search: "path",
+};
+
+/** Whether `target` is `dir` or inside it */
+function isInsideDir(dir: string, target: string): boolean {
+  const relative = path.relative(dir, target);
+  return (
+    relative === "" ||
+    (relative !== ".." &&
+      !relative.startsWith(`..${path.sep}`) &&
+      !path.isAbsolute(relative))
+  );
+}
+
+/**
+ * Whether a Read, List, Diff or Search call opens a path outside the working
+ * directory and the project config directory (where a cn review worker's
+ * skill files are, see projectConfigDir). As for an allow rule, the path as
+ * written and its real path must both be inside, so an absolute path, `..`
+ * or a symlink that leads out is outside, and so is a path that isn't a
+ * string. A missing or empty path is the working directory.
+ */
+export function readsOutsideWorkingDirectory(
+  toolCall: ToolCallRequest,
+): boolean {
+  const argument = READ_PATH_ARGUMENT[toolCall.name];
+  const value = argument ? toolCall.arguments?.[argument] : undefined;
+  if (value === undefined || value === "") {
+    return false;
+  }
+  if (typeof value !== "string") {
+    return true;
+  }
+  const cwd = process.cwd();
+  const roots = [cwd, projectConfigDir()].flatMap((dir) => [
+    dir,
+    realPathOf(dir),
+  ]);
+  const inside = (p: string) => roots.some((root) => isInsideDir(root, p));
+  const lexical = path.resolve(cwd, value);
+  return !(inside(lexical) && inside(realPathOf(lexical)));
+}
+
 /** The tools --readonly never allows, whatever the policies say */
 const WRITE_TOOLS = new Set(["Edit", "MultiEdit", "Write"]);
 
@@ -273,6 +323,7 @@ export function isToolOffered(
  * limits:
  *
  * - --readonly excludes Edit, MultiEdit and Write whatever the policies say.
+ * - confineReads excludes a read outside the working directory, likewise.
  * - A tool that judges its own calls (Bash) is evaluated strictly under
  *   --readonly, and in a headless run for any allow that isn't an operator's
  *   flag: only calls it approves on its own run, and the rest ask, which a
@@ -360,6 +411,13 @@ function decide(
 
   if (permissions.readonly && WRITE_TOOLS.has(toolCall.name)) {
     return { permission: "exclude", matchedPolicy };
+  }
+  if (permissions.confineReads && readsOutsideWorkingDirectory(toolCall)) {
+    return {
+      permission: "exclude",
+      matchedPolicy,
+      outsideWorkingDirectory: true,
+    };
   }
 
   // Check if tool has dynamic policy evaluation

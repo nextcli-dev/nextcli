@@ -22,6 +22,7 @@ import {
   readSessionPermissions,
 } from "./streamChatResponse.helpers.js";
 import { StreamCallbacks } from "./streamChatResponse.types.js";
+import { endsAtRefusal } from "./turnContinuation.js";
 
 interface HandleToolCallsOptions {
   toolCalls: ToolCall[];
@@ -307,7 +308,8 @@ export async function handleToolCalls(
     getPermissions,
   );
 
-  if (isHeadless && hasRejection) {
+  // A headless run ends at a refused call, unless it must still answer
+  if (endsAtRefusal(isHeadless && hasRejection)) {
     logger.debug(
       "Tool call rejected in headless mode - returning current content",
     );

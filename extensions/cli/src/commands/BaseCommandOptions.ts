@@ -25,6 +25,8 @@ export interface BaseCommandOptions {
   passEnv?: string[];
   /** Let Fetch reach loopback and private addresses (--allow-private-fetch) */
   allowPrivateFetch?: boolean;
+  /** Read, List, Diff and Search only inside the working directory (--confine-reads) */
+  confineReads?: boolean;
   /** False with --no-snapshots */
   snapshots?: boolean;
   /** Agent file slug from the hub (--agent) */

@@ -152,8 +152,14 @@ export async function checkToolPermissionApproval(
   toolCall: PreprocessedToolCall,
   callbacks?: StreamCallbacks,
   isHeadless?: boolean,
-): Promise<{ approved: boolean; denialReason?: "user" | "policy" }> {
+): Promise<{
+  approved: boolean;
+  denialReason?: "user" | "policy" | "outsideWorkingDirectory";
+}> {
   const permissionCheck = checkToolPermission(toolCall, permissions);
+  if (permissionCheck.outsideWorkingDirectory) {
+    return { approved: false, denialReason: "outsideWorkingDirectory" };
+  }
 
   if (permissionCheck.permission === "allow") {
     return { approved: true };
@@ -172,6 +178,23 @@ export async function checkToolPermissionApproval(
   }
 
   return { approved: false, denialReason: "policy" };
+}
+
+type DenialReason = NonNullable<
+  Awaited<ReturnType<typeof checkToolPermissionApproval>>["denialReason"]
+>;
+
+/** What the model is told about a tool call that didn't run */
+function deniedMessage(reason: DenialReason, isHeadless?: boolean): string {
+  if (reason === "outsideWorkingDirectory") {
+    return `Blocked: this run reads only inside the working directory (${process.cwd()}). Use a relative path to a file there.`;
+  }
+  if (reason === "user") {
+    return `Permission denied by user`;
+  }
+  return isHeadless
+    ? `Blocked by security policy: this tool call isn't allowed in an unattended run. Use a different approach. An operator can allow it with --allow.`
+    : `Command blocked by security policy`;
 }
 
 /** A chunk with anything the model generated: answer, tool call or reasoning */
@@ -989,14 +1012,11 @@ export async function executeStreamedToolCalls(
 
       if (!permissionResult.approved) {
         // Permission denied: create entry with canceled status
-        const denialReason = permissionResult.denialReason || "user";
-        const deniedMessage =
-          denialReason === "policy"
-            ? isHeadless
-              ? `Blocked by security policy: this tool call isn't allowed in an unattended run. Use a different approach. An operator can allow it with --allow.`
-              : `Command blocked by security policy`
-            : `Permission denied by user`;
-        cancelCall(index, call, deniedMessage);
+        cancelCall(
+          index,
+          call,
+          deniedMessage(permissionResult.denialReason ?? "user", isHeadless),
+        );
         continue;
       }
 
