@@ -25,7 +25,7 @@ The defaults live in one table in `defaultPolicies.ts`, with a column for each k
 
 `--readonly` (plan mode) never allows the write tools and keeps `Bash` to read-only commands, whatever the flags say.
 
-Auto mode allows every tool, except `SearchHistory` and `ReadHistory` when headless (`cn -p --auto`): as without `--auto`, a run with nobody present gets no recall tools. With `NEXTCLI_COMPACTION=checkpoint` a headless run gets them, since its checkpoints point the model to them. They read only this session: searching the folder's or every session, or reading another session, needs approval, which a headless run refuses.
+Auto mode allows every tool, except `SearchHistory` and `ReadHistory` when headless (`cn -p --auto`): as without `--auto`, a run with nobody present gets no recall tools. With `NEXTCLI_COMPACTION=checkpoint` a headless run gets them, since its checkpoints point the model to them. They read only this session: searching the folder's or every session, or reading another session, needs approval, which a headless run refuses. The tools fail such a call first with an error the model can go on from, since a refused call would end a plain `cn -p` run.
 
 A new built-in tool needs a row in `defaultPolicies.ts`. When unsure, make the headless default **exclude**.
 

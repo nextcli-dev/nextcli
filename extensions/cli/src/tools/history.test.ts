@@ -388,24 +388,60 @@ describe("SearchHistory and ReadHistory with checkpoint compaction", () => {
     }
   });
 
-  it("need a person for other sessions, so a headless run never reads them", () => {
+  it.each([
+    ["by default", getDefaultToolPolicies],
+    ["with --auto", getAutoModePolicies],
+  ])(
+    "need a person for other sessions, so a headless run never reads them (%s)",
+    (_, policiesFor) => {
+      checkpointMode();
+      vi.spyOn(services.toolPermissions, "isHeadless").mockReturnValue(true);
+      const policies = policiesFor(true);
+
+      expect(
+        permission(
+          "SearchHistory",
+          { query: "x", scope: "workspace" },
+          policies,
+        ),
+      ).toBe("ask");
+      expect(
+        permission("SearchHistory", { query: "x", scope: "all" }, policies),
+      ).toBe("ask");
+      expect(
+        permission(
+          "ReadHistory",
+          { session: "another", from: 0, to: 3 },
+          policies,
+        ),
+      ).toBe("ask");
+    },
+  );
+
+  it("tell a headless run it can read only this session, as an error it can go on from", async () => {
     checkpointMode();
     vi.spyOn(services.toolPermissions, "isHeadless").mockReturnValue(true);
-    const policies = getDefaultToolPolicies(true);
 
-    expect(
-      permission("SearchHistory", { query: "x", scope: "workspace" }, policies),
-    ).toBe("ask");
-    expect(
-      permission("SearchHistory", { query: "x", scope: "all" }, policies),
-    ).toBe("ask");
-    expect(
-      permission(
-        "ReadHistory",
-        { session: "another", from: 0, to: 3 },
-        policies,
-      ),
-    ).toBe("ask");
+    for (const scope of ["workspace", "all"]) {
+      await expect(
+        searchHistoryTool.preprocess!({ query: "x", scope }),
+      ).rejects.toThrow(
+        "Only this session's history can be searched in a run with nobody present: search again with scope session.",
+      );
+    }
+    await expect(
+      readHistoryTool.preprocess!({ session: "another", from: 0 }),
+    ).rejects.toThrow("Only this session's history can be read");
+    // This session stays open to it
+    await expect(
+      searchHistoryTool.preprocess!({ query: "x", scope: "session" }),
+    ).resolves.toBeDefined();
+    await expect(
+      readHistoryTool.preprocess!({
+        session: getCurrentSession().sessionId,
+        from: 0,
+      }),
+    ).resolves.toBeDefined();
   });
 
   it("still search the folder's sessions freely with someone present", () => {
