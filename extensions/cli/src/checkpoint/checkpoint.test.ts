@@ -11,8 +11,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { compactChatHistory, compactionDoneMessage } from "../compaction.js";
 import { handleAutoCompaction } from "../stream/streamChatResponse.autoCompaction.js";
+import { COMPACTION_NEXT_PROMPT } from "../stream/turnContinuation.js";
 import { countTotalInputTokens } from "../util/tokenizer.js";
 
+import { planCheckpoint } from "./compact.js";
 import {
   CompactionMode,
   parseCompactionMode,
@@ -277,6 +279,19 @@ describe("checkpoint compaction", () => {
     expect(
       second.compactedHistory.filter((i) => i.conversationSummary),
     ).toHaveLength(1);
+  });
+
+  it("never starts the kept messages with legacy's continue prompt", () => {
+    const prompt = user(COMPACTION_NEXT_PROMPT);
+    const plan = planCheckpoint({
+      chatHistory: [task, earlyReply, prompt, lastReply, user("go on")],
+      model,
+      state: createCheckpointState(),
+      tools: [],
+    });
+
+    expect(plan?.tail[0]).not.toBe(prompt);
+    expect(plan?.folded).toContain(prompt);
   });
 
   it("summarizes everything, as legacy, when there is nothing older to fold", async () => {

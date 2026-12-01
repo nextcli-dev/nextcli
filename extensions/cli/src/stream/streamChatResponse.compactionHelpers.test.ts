@@ -4,6 +4,7 @@ import type { ChatHistoryItem } from "core/index.js";
 import { convertToUnifiedHistory } from "core/util/messageConversion.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { resetCompactionMode } from "../checkpoint/mode.js";
 import { compactChatHistory } from "../compaction.js";
 import { ChatHistoryService } from "../services/ChatHistoryService.js";
 import { updateSessionHistory } from "../session.js";
@@ -186,6 +187,23 @@ describe("compaction helpers", () => {
     expect(compactChatHistory).toHaveBeenCalledTimes(2);
     // The summary they compacted into is left as it was
     expect(summary).toHaveLength(1);
+  });
+
+  it("leave a turn over the limit to the next check in checkpoint mode", async () => {
+    process.env.NEXTCLI_COMPACTION = "checkpoint";
+    resetCompactionMode();
+    try {
+      const result = await handlePostToolValidation(
+        toolCalls,
+        longHistory,
+        options(false),
+      );
+      expect(result).toEqual({ chatHistory: longHistory, wasCompacted: false });
+      expect(compactChatHistory).not.toHaveBeenCalled();
+    } finally {
+      delete process.env.NEXTCLI_COMPACTION;
+      resetCompactionMode();
+    }
   });
 
   it("compact before a call into the summary and a user turn", async () => {
