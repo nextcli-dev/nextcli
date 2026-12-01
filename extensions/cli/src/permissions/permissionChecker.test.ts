@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ALL_BUILT_IN_TOOLS } from "src/tools/allBuiltIns.js";
 
+import { setProjectConfigDir } from "../projectConfigDir.js";
+
 import {
   checkToolPermission,
   matchesArguments,
@@ -1070,5 +1072,108 @@ describe("Permission Checker", () => {
         expect(result.matchedPolicy).toBe(policy);
       });
     });
+  });
+});
+
+describe("confineReads", () => {
+  let dir: string;
+  let repo: string;
+
+  beforeEach(() => {
+    dir = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "permission-confine-")),
+    );
+    repo = path.join(dir, "repo");
+    fs.mkdirSync(path.join(repo, "src"), { recursive: true });
+    fs.mkdirSync(path.join(dir, "other"));
+    fs.mkdirSync(path.join(dir, "snapshot", "skills"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "other", "key"), "secret");
+    fs.symlinkSync(
+      path.join(dir, "other"),
+      path.join(repo, "out"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    vi.spyOn(process, "cwd").mockReturnValue(repo);
+  });
+
+  afterEach(() => {
+    vi.mocked(process.cwd).mockRestore();
+    setProjectConfigDir(undefined);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const permissions = (confineReads: boolean): ToolPermissions => ({
+    policies: [{ tool: "*", permission: "allow" }],
+    confineReads,
+  });
+  const check = (
+    name: string,
+    args: Record<string, unknown>,
+    confineReads = true,
+  ) =>
+    checkToolPermission({ name, arguments: args }, permissions(confineReads));
+
+  it("allows a read inside the working directory, relative or absolute", () => {
+    expect(check("Read", { filepath: "src/a.ts" }).permission).toBe("allow");
+    expect(
+      check("Read", { filepath: path.join(repo, "src", "a.ts") }).permission,
+    ).toBe("allow");
+    expect(check("List", { dirpath: "." }).permission).toBe("allow");
+    // Search, List and Diff default to the working directory
+    expect(check("Search", { pattern: "x" }).permission).toBe("allow");
+    expect(check("Search", { pattern: "x", path: "" }).permission).toBe(
+      "allow",
+    );
+    expect(check("Diff", {}).permission).toBe("allow");
+  });
+
+  it("excludes a read outside: absolute, .., or through a symlink", () => {
+    const key = path.join(dir, "other", "key");
+    for (const filepath of [key, "../other/key", "src/../../other/key"]) {
+      const result = check("Read", { filepath });
+      expect(result.permission).toBe("exclude");
+      expect(result.outsideWorkingDirectory).toBe(true);
+    }
+    expect(check("Read", { filepath: "out/key" }).permission).toBe("exclude");
+    expect(check("List", { dirpath: "out" }).permission).toBe("exclude");
+    expect(check("Search", { pattern: "x", path: "out" }).permission).toBe(
+      "exclude",
+    );
+    expect(check("Diff", { path: dir }).permission).toBe("exclude");
+  });
+
+  it("reads `~` as the tools do: a folder in the working directory", () => {
+    // Read, List and Search don't expand ~, so ~/x names repo/~/x
+    expect(check("Read", { filepath: "~/x" }).permission).toBe("allow");
+  });
+
+  it.runIf(process.platform === "win32")(
+    "excludes a Windows path that leads out",
+    () => {
+      expect(check("Read", { filepath: "..\\other\\key" }).permission).toBe(
+        "exclude",
+      );
+    },
+  );
+
+  it("excludes a path that isn't a string", () => {
+    expect(check("Read", { filepath: ["src/a.ts"] }).permission).toBe(
+      "exclude",
+    );
+  });
+
+  it("allows reads in the project config directory (a review's skill files)", () => {
+    const skill = path.join(dir, "snapshot", "skills", "SKILL.md");
+    expect(check("Read", { filepath: skill }).permission).toBe("exclude");
+    setProjectConfigDir(path.join(dir, "snapshot"));
+    expect(check("Read", { filepath: skill }).permission).toBe("allow");
+  });
+
+  it("leaves other tools and runs without it alone", () => {
+    const key = path.join(dir, "other", "key");
+    expect(check("Read", { filepath: key }, false).permission).toBe("allow");
+    expect(
+      check("Write", { filepath: key, content: "x" }).outsideWorkingDirectory,
+    ).toBeUndefined();
   });
 });

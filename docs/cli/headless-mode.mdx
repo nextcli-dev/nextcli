@@ -99,7 +99,7 @@ A headless run loads the folder's `.env` and `.continue/.env` only if you truste
 
 ### `cn review`
 
-`cn review` runs each check in its own headless worker. Workers get the same closed defaults plus `Edit`, `MultiEdit` and `Write`, so a worker can fix the files in its worktree. A write outside the worktree, through a symlink that leads out of it, or to its `.git` is refused.
+`cn review` runs each check in its own headless worker. Workers get the same closed defaults plus `Edit`, `MultiEdit` and `Write`, so a worker can fix the files in its worktree. A write outside the worktree, through a symlink that leads out of it, or to its `.git` is refused. Reads are confined: `Read`, `List`, `Diff` and `Search` open only the worktree and the base commit's copy of the instructions, rules and skills. Without `--readonly`, a worker's read-only shell commands are not confined.
 
 These `cn` options apply to `cn review`:
 

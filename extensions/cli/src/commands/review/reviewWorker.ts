@@ -87,14 +87,22 @@ const GIT_DIR_PATTERNS = [".git", ".git/**", "**/.git", "**/.git/**"];
  * A path rule is checked at call time against the path as written and its
  * real path, so an absolute path, `..` or a symlink that leads out of the
  * worktree falls through to the closed headless default and is refused.
- * Excludes come first, so `--exclude Write` wins over the allow.
+ * Excludes come first, so `--exclude Write` wins over the allow. Read, List,
+ * Diff and Search open only paths inside the worktree and the base config
+ * snapshot (confineReads), so a check can't quote a file from elsewhere on
+ * the machine, such as a key, into its review.
  */
 export function workerPermissionOverrides(
   options: Pick<WorkerConfig["options"], "readonly" | "exclude" | "ask">,
 ): PermissionOverrides {
   if (options.readonly) {
     // Plan mode: Edit, MultiEdit and Write never run, whatever the rules say
-    return { mode: "plan", exclude: options.exclude, ask: options.ask };
+    return {
+      mode: "plan",
+      exclude: options.exclude,
+      ask: options.ask,
+      confineReads: true,
+    };
   }
   return {
     exclude: [
@@ -105,6 +113,7 @@ export function workerPermissionOverrides(
     ],
     ask: options.ask,
     allow: WRITE_TOOLS.map((tool) => `${tool}(**)`),
+    confineReads: true,
   };
 }
 

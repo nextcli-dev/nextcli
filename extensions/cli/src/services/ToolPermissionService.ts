@@ -29,12 +29,15 @@ export interface InitializeToolServiceOverrides {
   exclude?: string[];
   mode?: PermissionMode;
   isHeadless?: boolean;
+  /** Reads only inside the working directory (ToolPermissions.confineReads) */
+  confineReads?: boolean;
 }
 
 export interface ToolPermissionServiceState {
   permissions: ToolPermissions;
   currentMode: PermissionMode;
   isHeadless: boolean;
+  confineReads: boolean;
 }
 
 /** What the policies are built from, kept for mode switches and reloads */
@@ -58,6 +61,7 @@ export class ToolPermissionService
       permissions: { policies: [] },
       currentMode: "normal",
       isHeadless: false,
+      confineReads: false,
     });
   }
 
@@ -213,6 +217,7 @@ export class ToolPermissionService
       policies: this.buildPolicies(),
       readonly: this.currentState.currentMode === "plan",
       unattended: this.currentState.isHeadless,
+      confineReads: this.currentState.confineReads,
     };
   }
 
@@ -239,6 +244,8 @@ export class ToolPermissionService
     this.setState({
       currentMode: runtimeOverrides?.mode ?? this.currentState.currentMode,
       isHeadless: runtimeOverrides?.isHeadless ?? this.currentState.isHeadless,
+      confineReads:
+        runtimeOverrides?.confineReads ?? this.currentState.confineReads,
     });
     this.setState({ permissions: this.buildPermissions() });
 

@@ -9,6 +9,8 @@ export interface PermissionOverrides {
   ask?: string[];
   exclude?: string[];
   mode?: PermissionMode;
+  /** Reads only inside the working directory (ToolPermissions.confineReads) */
+  confineReads?: boolean;
 }
 
 export interface ProcessedFlags {

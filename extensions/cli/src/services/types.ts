@@ -189,6 +189,7 @@ export interface ServiceInitOptions {
     ask?: string[];
     exclude?: string[];
     mode?: PermissionMode;
+    confineReads?: boolean;
   };
 }
 

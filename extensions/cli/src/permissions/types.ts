@@ -29,6 +29,12 @@ export interface ToolPermissions {
   readonly?: boolean;
   /** Nobody can approve a call (cn -p, cn review) */
   unattended?: boolean;
+  /**
+   * --confine-reads, and always in a cn review worker: Read, List, Diff and
+   * Search are excluded for a path outside the working directory, whatever
+   * the policies say (see readsOutsideWorkingDirectory).
+   */
+  confineReads?: boolean;
 }
 
 /**
@@ -47,4 +53,6 @@ export interface PermissionCheckResult {
   permission: PermissionPolicy;
   /** The policy that matched this tool call */
   matchedPolicy?: ToolPermissionPolicy;
+  /** Excluded by confineReads: the call reads outside the working directory */
+  outsideWorkingDirectory?: boolean;
 }

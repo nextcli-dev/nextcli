@@ -823,8 +823,62 @@ const rows: Row[] = [
       [...fetchUrl, "deny"],
       [...mcp, "deny"],
       [...searchHere, "deny"],
+      // Reads stay inside the worktree too (confineReads)
+      [...read, "allow"],
+      ["Read", { filepath: "/etc/hosts" }, "deny"],
+      ["Read", { filepath: "../outside.md" }, "deny"],
+      ["List", { dirpath: "src" }, "allow"],
+      ["List", { dirpath: "/" }, "deny"],
+      ["Search", { pattern: "KEY" }, "allow"],
+      ["Search", { pattern: "KEY", path: "/tmp" }, "deny"],
+      ["Diff", {}, "allow"],
+      ["Diff", { path: "/" }, "deny"],
     ],
-    offered: { Edit: true, MultiEdit: true, Write: true },
+    offered: {
+      Edit: true,
+      MultiEdit: true,
+      Write: true,
+      Read: true,
+      List: true,
+      Search: true,
+      Diff: true,
+    },
+  },
+
+  // cn review --readonly worker: plan mode, reads inside the worktree
+  {
+    name: "review worker --readonly",
+    approver: false,
+    init: { ...HEADLESS, ...workerPermissionOverrides({ readonly: true }) },
+    calls: [
+      [...read, "allow"],
+      ["Read", { filepath: "/etc/hosts" }, "deny"],
+      ["Search", { pattern: "KEY", path: "/tmp" }, "deny"],
+      ["Write", { filepath: "src/a.ts", content: "x" }, "deny"],
+    ],
+    offered: { Read: true, Search: true, Write: false },
+  },
+
+  // cn -p --readonly --confine-reads (nextcli-checks), and without the flag
+  {
+    name: "headless --readonly --confine-reads",
+    approver: false,
+    init: { ...READONLY_HEADLESS, confineReads: true },
+    calls: [
+      [...read, "allow"],
+      ["Read", { filepath: "/etc/hosts" }, "deny"],
+      ["List", { dirpath: "/tmp" }, "deny"],
+    ],
+    offered: { Read: true, List: true },
+  },
+  {
+    name: "headless --readonly",
+    approver: false,
+    init: READONLY_HEADLESS,
+    calls: [
+      [...read, "allow"],
+      ["Read", { filepath: "/etc/hosts" }, "allow"],
+    ],
   },
 
   // The operator's --exclude reaches the review worker and beats its allow

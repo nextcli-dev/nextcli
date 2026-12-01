@@ -45,6 +45,6 @@ In every kind of run, `Bash` runs without secret-like environment variables (`--
 | `cn` | you, at the prompt | flags, `permissions.yaml`, defaults; or the agent file |
 | `cn -p` | nobody, so `ask` is refused | flags, the excludes from `permissions.yaml`, the closed defaults. With an agent file: flags, the agent file, then the closed defaults |
 | `cn -p --readonly` | nobody | flags, then the plan-mode defaults. Never writes; `Bash` read-only. This is what `nextcli-checks` runs on a pull request |
-| `cn review` | nobody | `--exclude` and `--ask`, then the closed headless defaults plus `Edit`, `MultiEdit` and `Write` for files inside the worker's worktree (never its `.git`), so the worker can fix them. `cn review` refuses `--allow`, `--auto`, `--pass-env` and `--allow-private-fetch` |
-| `cn review --readonly` | nobody | `--exclude` and `--ask`, then the plan-mode defaults. Never writes; `Bash` read-only |
+| `cn review` | nobody | `--exclude` and `--ask`, then the closed headless defaults plus `Edit`, `MultiEdit` and `Write` for files inside the worker's worktree (never its `.git`), so the worker can fix them. `Read`, `List`, `Diff` and `Search` stay inside the worktree. `cn review` refuses `--allow`, `--auto`, `--pass-env` and `--allow-private-fetch` |
+| `cn review --readonly` | nobody | `--exclude` and `--ask`, then the plan-mode defaults. Never writes; `Bash` read-only; reads stay inside the worktree |
 | `Subagent` (`--beta-subagent-tool`) | nobody | the session's rules, minus `Subagent`. A subagent can't prompt you, so a call that would ask is refused |

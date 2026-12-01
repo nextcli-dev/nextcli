@@ -1,5 +1,11 @@
 import { execSync } from "child_process";
-import { existsSync, promises as fs, mkdtempSync, rmSync } from "fs";
+import {
+  existsSync,
+  promises as fs,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "fs";
 import * as http from "http";
 import os from "os";
 import path from "path";
@@ -177,6 +183,40 @@ describe("E2E: cn review takes the operator's restrictions and limits", () => {
     expect(result.exitCode).toBe(1);
   }, 70000);
 
+  /** Asks to Read a file outside the repository, then the changed file */
+  const readOutsideThenInside = (answer?: string) => {
+    const secret = path.join(outside, "secret.txt");
+    writeFileSync(secret, "SECRET-OUTSIDE\n");
+    return toolCallingModel(
+      [
+        { name: "Read", arguments: { filepath: secret } },
+        { name: "Read", arguments: { filepath: "a.txt" } },
+      ],
+      requests,
+      answer,
+    );
+  };
+
+  /** What the second request told the model about its tool calls */
+  const toolResults = (): string =>
+    JSON.stringify(
+      (requests[1]?.messages ?? []).filter((m: any) => m.role === "tool"),
+    );
+
+  it("reads inside its worktree only", async () => {
+    mockServer = await setupMockLLMTest(context, {
+      customHandler: readOutsideThenInside(),
+    });
+
+    const result = await review("--format", "json");
+
+    // A refused call ends a write-mode check, so the file never reaches the
+    // model: there is no second request, and nothing quotes it
+    expect(requests).toHaveLength(1);
+    expect(result.stdout).not.toContain("SECRET-OUTSIDE");
+    expect(JSON.parse(result.stdout).reviews[0].patch).toBe("");
+  }, 70000);
+
   it("doesn't offer Write with --exclude Write", async () => {
     mockServer = await setupMockLLMTest(context, {
       customHandler: toolCallingModel(
@@ -253,6 +293,22 @@ describe("E2E: cn review takes the operator's restrictions and limits", () => {
       expect(review0.patch).toBe("");
       expect(review0.status).toBe("fail");
       expect(review0.verdict.findings[0].title).toBe("Bad b");
+    }, 70000);
+
+    it("reads inside its worktree only", async () => {
+      mockServer = await setupMockLLMTest(context, {
+        customHandler: readOutsideThenInside(failAnswer),
+      });
+
+      const result = await review("--readonly", "--format", "json");
+
+      expect(toolResults()).not.toContain("SECRET-OUTSIDE");
+      expect(toolResults()).toContain(
+        "reads only inside the working directory",
+      );
+      expect(toolResults()).toContain("a\\nb");
+      // The refused read doesn't cost the verdict
+      expect(JSON.parse(result.stdout).reviews[0].status).toBe("fail");
     }, 70000);
 
     it("passes a check on a PASS verdict and shows it in the text report", async () => {
