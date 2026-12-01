@@ -35,7 +35,7 @@ describe("collectFacts", () => {
     ];
     expect(collectFacts(items, { editTools })).toEqual({
       task: "Rename `userId` to `accountId`. Keep vendor/legacy.ts unchanged.",
-      editedFiles: ["src/a.ts", "NOTES.md"],
+      editedFiles: ["NOTES.md", "src/a.ts"],
       lastError: "E042: registry mismatch",
       lastErrorTool: "Bash",
     });
@@ -109,6 +109,22 @@ describe("collectFacts", () => {
       previous: { editedFiles: [], lastError: "E042" },
     });
     expect(facts.lastError).toBe("E042");
+  });
+
+  it("keeps the most recently edited files when there are too many", () => {
+    const files = Array.from({ length: 60 }, (_, i) => `f${i}.ts`);
+    const facts = collectFacts(
+      [
+        user("task"),
+        step("Edit", { file_path: "early.ts" }, "ok"),
+        ...files.map((f) => step("Write", { file_path: f }, "ok")),
+        step("Edit", { file_path: "early.ts" }, "ok"),
+      ],
+      { editTools },
+    );
+    expect(facts.editedFiles).toHaveLength(50);
+    expect(facts.editedFiles.at(-1)).toBe("early.ts");
+    expect(facts.editedFiles[0]).toBe("f11.ts");
   });
 
   it("ignores tools named like an object's built-in properties", () => {

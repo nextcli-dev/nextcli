@@ -12,7 +12,7 @@ export const MAX_EDITED_FILES = 50;
 export interface CheckpointFacts {
   /** The first user message */
   task?: string;
-  /** Files the edit tools wrote, oldest first */
+  /** Files the edit tools wrote, the least recently edited first */
   editedFiles: string[];
   /** The output of the last failed tool call, if nothing fixed it after */
   lastError?: string;
@@ -67,9 +67,9 @@ function toolRuns(item: JournalSourceItem): ToolRun[] {
 
 /**
  * The facts of a history, merged with the previous checkpoint's: its task
- * wins (the first message is inside it), its files come first, and its
- * error stands until a later call of the same tool succeeds. Deterministic:
- * the same items give the same facts.
+ * wins (the first message is inside it), its files come first unless edited
+ * again, and its error stands until a later call of the same tool succeeds.
+ * Deterministic: the same items give the same facts.
  */
 export function collectFacts(
   items: JournalSourceItem[],
@@ -116,7 +116,12 @@ export function collectFacts(
       const args = parseArgs(run.args);
       for (const key of keys) {
         const value = args[key];
-        if (typeof value === "string" && value && !files.includes(value)) {
+        if (typeof value === "string" && value) {
+          // An edited file moves to the end, so the newest stay when capped
+          const at = files.indexOf(value);
+          if (at !== -1) {
+            files.splice(at, 1);
+          }
           files.push(value);
         }
       }
