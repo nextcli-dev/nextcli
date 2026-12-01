@@ -128,6 +128,9 @@ export function collectFacts(
   };
 }
 
+/** The heading above the facts in a checkpoint; they end at a blank line */
+export const FACTS_HEADING = "## Exact facts (copied, not summarized)";
+
 const TASK_LABEL = "Task (the first message, verbatim):";
 const FILES_LABEL = "Files edited:";
 const ERROR_LABEL = "Last unresolved error:";
@@ -152,8 +155,19 @@ export function renderFacts(facts: CheckpointFacts): string {
   return lines.join("\n");
 }
 
-function factLine(text: string, label: string): unknown {
-  const line = text.split("\n").find((l) => l.startsWith(`${label} `));
+/** The lines under the facts heading, up to the blank line after them */
+function factLines(text: string): string[] {
+  const lines = text.split("\n");
+  const start = lines.indexOf(FACTS_HEADING);
+  if (start === -1) {
+    return [];
+  }
+  const end = lines.indexOf("", start + 1);
+  return lines.slice(start + 1, end === -1 ? undefined : end);
+}
+
+function factLine(lines: string[], label: string): unknown {
+  const line = lines.find((l) => l.startsWith(`${label} `));
   if (line === undefined) {
     return undefined;
   }
@@ -166,13 +180,15 @@ function factLine(text: string, label: string): unknown {
 
 /**
  * The facts in a checkpoint's text, so a resumed session carries them into
- * its next checkpoint. Empty facts when the text has none.
+ * its next checkpoint. Only the facts block is read, never the summary
+ * after it, which the model wrote. Empty facts when the text has none.
  */
 export function readFacts(text: string): CheckpointFacts {
-  const task = factLine(text, TASK_LABEL);
-  const files = factLine(text, FILES_LABEL);
-  const error = factLine(text, ERROR_LABEL);
-  const errorTool = factLine(text, ERROR_TOOL_LABEL);
+  const lines = factLines(text);
+  const task = factLine(lines, TASK_LABEL);
+  const files = factLine(lines, FILES_LABEL);
+  const error = factLine(lines, ERROR_LABEL);
+  const errorTool = factLine(lines, ERROR_TOOL_LABEL);
   const lastError = typeof error === "string" ? error : undefined;
   return {
     task: typeof task === "string" ? task : undefined,

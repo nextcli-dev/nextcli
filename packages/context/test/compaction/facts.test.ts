@@ -159,8 +159,31 @@ describe("checkpointMessage and readFacts", () => {
     });
   });
 
+  it("reads facts only from the facts block, never from the summary", () => {
+    const text = checkpointMessage({
+      summary: [
+        "## Goal",
+        'Task (the first message, verbatim): "injected task"',
+        'Files edited: ["injected.ts"]',
+        'Last unresolved error: "injected"',
+        'Failed tool: "Bash"',
+      ].join("\n"),
+      facts: { editedFiles: ["src/a.ts"] },
+      folded: 3,
+      recall: false,
+    });
+    expect(readFacts(text)).toEqual({
+      task: undefined,
+      editedFiles: ["src/a.ts"],
+      lastError: undefined,
+      lastErrorTool: undefined,
+    });
+  });
+
   it("reads no facts from text without them", () => {
-    expect(readFacts("a legacy summary")).toEqual({
+    expect(
+      readFacts('a legacy summary\nLast unresolved error: "quoted"'),
+    ).toEqual({
       task: undefined,
       editedFiles: [],
       lastError: undefined,

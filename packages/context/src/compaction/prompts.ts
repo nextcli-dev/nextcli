@@ -1,4 +1,4 @@
-import { type CheckpointFacts, renderFacts } from "./facts.js";
+import { type CheckpointFacts, FACTS_HEADING, renderFacts } from "./facts.js";
 import type { CompactionPolicy } from "./policy.js";
 
 export const MIN_SUMMARY_BUDGET = 1_000;
@@ -78,7 +78,7 @@ export function checkpointMessage(input: {
   return [
     lead + how,
     "",
-    "## Exact facts (copied, not summarized)",
+    FACTS_HEADING,
     renderFacts(facts),
     "",
     summary.trim(),
