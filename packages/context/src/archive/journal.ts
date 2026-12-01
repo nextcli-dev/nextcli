@@ -237,12 +237,20 @@ export function diffLines(
     // cn's compaction, which replaces the turns it covers with an item
     // carrying a new summary. They stay history, outside the context. A
     // summary already live from k on is a plain cut: VS Code after a delete
-    // before it, or an edit of a message that carries it.
+    // before it (the summarized item is still live further on), or an edit
+    // of a message that carries it (one item replaced by one) - unless a
+    // new item takes the place of more than one, followed by a kept tail:
+    // a checkpoint whose summary repeats the earlier one's text.
     const summary = settled[k]?.conversationSummary;
-    if (summary && !replay.summaries.includes(summary, k)) {
-      // A checkpoint keeps a verbatim tail: the live items from `tail` on
-      // follow it unchanged, so only the ones before it are folded
-      const tail = keptTail(live, hashes, k);
+    // A checkpoint keeps a verbatim tail: the live items from `tail` on
+    // follow it unchanged, so only the ones before it are folded
+    const tail = summary ? keptTail(live, hashes, k) : undefined;
+    const repeatedCheckpoint =
+      tail !== undefined && tail > k + 1 && !live.includes(hashes[k], k);
+    if (
+      summary &&
+      (!replay.summaries.includes(summary, k) || repeatedCheckpoint)
+    ) {
       if (tail === undefined) {
         lines.push({ t: "fold", from: k, n: live.length, ts: now });
       } else {

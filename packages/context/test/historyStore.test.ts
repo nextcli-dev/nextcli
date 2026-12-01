@@ -159,6 +159,26 @@ describe.each(modes)("HistoryStore (fts: %s)", (fts) => {
     ]);
   });
 
+  it("keeps a second checkpoint's folded turns when its summary repeats the first", async () => {
+    const turns = [
+      user("first ask"),
+      reply("first answer"),
+      user("SECOND_FOLD_MARKER ask"),
+      reply("second answer"),
+    ];
+    const first = { ...summary("Same summary"), message: user("[1]").message };
+    const second = { ...summary("Same summary"), message: user("[2]").message };
+    const tail = [user("newest ask"), reply("newest answer")];
+    save("s1", turns);
+    save("s1", [first, ...turns.slice(2)]);
+    save("s1", [first, ...turns.slice(2), ...tail]);
+    save("s1", [second, ...tail]);
+    const store = await open(fts);
+
+    const hits = await store.search({ text: "SECOND_FOLD_MARKER", limit: 5 });
+    expect(hits.hits.map((h) => h.state)).toEqual(["folded"]);
+  });
+
   it("leaves undone turns out of the results", async () => {
     save("s1", [user("first"), reply("keep this answer")]);
     save("s1", [user("first"), reply("keep this answer"), user("undone ask")]);
