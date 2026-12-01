@@ -4,7 +4,7 @@ import OpenAI from "./OpenAI.js";
 
 const qwen = (options: object = {}) =>
   new OpenAI({
-    model: "qwen3.5-flash",
+    model: "qwen3.8-flash",
     apiKey: "k",
     apiBase: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
     ...options,
@@ -30,7 +30,7 @@ describe("OpenAI prompt caching in core", () => {
     const body = (llm: OpenAI) =>
       JSON.stringify(
         (llm as any).createOpenAiAdapter().modifyChatBody({
-          model: "qwen3.5-flash",
+          model: "qwen3.8-flash",
           messages: [
             { role: "system", content: "You are a helper." },
             { role: "user", content: "Hi" },
