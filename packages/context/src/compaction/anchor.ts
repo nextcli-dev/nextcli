@@ -49,23 +49,43 @@ export function makeAnchor(input: {
 }
 
 /**
+ * How much the estimate under-counted at the anchor, clamped to 1–1.5: an
+ * over-estimating tokenizer keeps its margin. 1 without a usable anchor.
+ */
+export function anchorRatio(anchor: UsageAnchor | undefined): number {
+  if (!anchor || anchor.promptTokens <= 0 || anchor.estimate <= 0) {
+    return 1;
+  }
+  return Math.min(
+    Math.max(anchor.promptTokens / anchor.estimate, 1),
+    MAX_ANCHOR_RATIO,
+  );
+}
+
+/**
  * The tokens the next request will use: the anchor's measured count plus
  * what was added since, scaled up by how much the estimate under-counted at
  * the anchor (Qwen's provider count runs 15–25% above cn's estimate). The
  * scale never shrinks the added part, so an over-estimating tokenizer keeps
- * its margin. Falls back to the estimate when the prefix changed, the history
- * no longer extends the anchored one (a compaction, rewind or edit) or the
- * estimate shrank.
+ * its margin. When the prefix changed, the history no longer extends the
+ * anchored one (a compaction, rewind or edit) or the estimate shrank, the
+ * measured count no longer applies: the estimate is scaled by the anchor's
+ * ratio instead, since the first request after a compaction is the one that
+ * must not under-count.
  */
 export function anchoredTokens(
   anchor: UsageAnchor | undefined,
   now: { estimate: number; prefixKey: string; history: JournalSourceItem[] },
 ): AnchoredTokens {
-  const estimated = { tokens: now.estimate, source: TokenSource.Estimated };
+  if (!anchor || anchor.promptTokens <= 0 || anchor.estimate <= 0) {
+    return { tokens: now.estimate, source: TokenSource.Estimated };
+  }
+  const ratio = anchorRatio(anchor);
+  const estimated = {
+    tokens: Math.ceil(now.estimate * ratio),
+    source: TokenSource.Estimated,
+  };
   if (
-    !anchor ||
-    anchor.promptTokens <= 0 ||
-    anchor.estimate <= 0 ||
     anchor.prefixKey !== now.prefixKey ||
     now.history.length < anchor.length ||
     now.estimate < anchor.estimate
@@ -78,10 +98,6 @@ export function anchoredTokens(
   ) {
     return estimated;
   }
-  const ratio = Math.min(
-    Math.max(anchor.promptTokens / anchor.estimate, 1),
-    MAX_ANCHOR_RATIO,
-  );
   return {
     tokens:
       anchor.promptTokens + Math.ceil((now.estimate - anchor.estimate) * ratio),

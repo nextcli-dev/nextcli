@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { anchoredTokens, makeAnchor, TokenSource } from "../../src/index.js";
+import {
+  anchoredTokens,
+  anchorRatio,
+  makeAnchor,
+  TokenSource,
+} from "../../src/index.js";
 
 import { reply, user } from "./helpers.js";
 
@@ -47,17 +52,19 @@ describe("anchoredTokens", () => {
     expect(anchoredTokens(low, now).tokens).toBe(10_000);
   });
 
-  it("falls back to the estimate when the anchor no longer describes the request", () => {
+  it("scales the estimate by the anchor's ratio when the anchor no longer describes the request", () => {
     const estimated = (now: Parameters<typeof anchoredTokens>[1]) =>
       expect(anchoredTokens(anchor, now)).toEqual({
-        tokens: now.estimate,
+        // 1.2 measured over estimated at the anchor
+        tokens: Math.ceil(now.estimate * 1.2),
         source: TokenSource.Estimated,
       });
     // The system prompt or tools changed
     estimated({ estimate: 11_000, prefixKey: "p2", history });
-    // A compaction or rewind shortened the history
+    // A compaction or rewind shortened the history: the first request after
+    // a compaction must not under-count
     estimated({
-      estimate: 11_000,
+      estimate: 4_000,
       prefixKey: "p1",
       history: history.slice(0, 1),
     });
@@ -69,9 +76,22 @@ describe("anchoredTokens", () => {
     });
     // The estimate shrank
     estimated({ estimate: 9_000, prefixKey: "p1", history });
-    expect(
-      anchoredTokens(undefined, { estimate: 5, prefixKey: "p1", history })
-        .source,
-    ).toBe(TokenSource.Estimated);
+  });
+
+  it("uses the plain estimate without a usable anchor", () => {
+    const now = { estimate: 5_000, prefixKey: "p1", history };
+    expect(anchoredTokens(undefined, now)).toEqual({
+      tokens: 5_000,
+      source: TokenSource.Estimated,
+    });
+    const empty = makeAnchor({
+      promptTokens: 0,
+      estimate: 10_000,
+      prefixKey: "p1",
+      history,
+    });
+    expect(anchoredTokens(empty, now).tokens).toBe(5_000);
+    expect(anchorRatio(undefined)).toBe(1);
+    expect(anchorRatio(empty)).toBe(1);
   });
 });

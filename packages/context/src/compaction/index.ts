@@ -1,5 +1,6 @@
 export {
   anchoredTokens,
+  anchorRatio,
   makeAnchor,
   MAX_ANCHOR_RATIO,
   TokenSource,

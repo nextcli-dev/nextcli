@@ -21,6 +21,8 @@ export interface CutOptions {
   count: (item: JournalSourceItem) => number;
   /** Items that may be summarized; defaults to `settledLength(items)` */
   settled?: number;
+  /** The host's own rule for where the tail may start, on top of these */
+  canCutAt?: (index: number) => boolean;
 }
 
 /**
@@ -29,7 +31,8 @@ export interface CutOptions {
  * call's result from its call (a `tool` item stays with the assistant item
  * before it), never lies past the settled items (a step still running stays
  * whole), always keeps the newest item, and comes after the last earlier
- * checkpoint, which is summarized again rather than kept. Of the allowed cuts, the one keeping the longest
+ * checkpoint, which is summarized again rather than kept. `canCutAt` can
+ * rule out more boundaries. Of the allowed cuts, the one keeping the longest
  * tail within `tailTokens`; if none fits, the one keeping the shortest tail.
  * Undefined when there is nothing new to summarize.
  */
@@ -60,7 +63,11 @@ export function planCut(
   const last = Math.min(settled, items.length - 1);
   for (let i = Math.max(first, 1); i <= last; i++) {
     const role = items[i].message.role;
-    if (role === "tool" || role === "system") {
+    if (
+      role === "tool" ||
+      role === "system" ||
+      (options.canCutAt && !options.canCutAt(i))
+    ) {
       continue;
     }
     shortest = i;

@@ -85,6 +85,23 @@ describe("planCut", () => {
     expect(planCut([], { tailTokens: 0, count })).toBe(undefined);
   });
 
+  it("skips the boundaries the host rules out", () => {
+    const items = [
+      user(big(100)),
+      reply(big(100)),
+      user(big(30)),
+      reply(big(30)),
+      user(big(30)),
+    ];
+    // Without the rule the tail would start at 3 (see the first test)
+    expect(
+      planCut(items, { tailTokens: 60, count, canCutAt: (i) => i !== 3 }),
+    ).toBe(4);
+    expect(
+      planCut(items, { tailTokens: 60, count, canCutAt: () => false }),
+    ).toBe(undefined);
+  });
+
   it("sizes the tail at 20% of the threshold", () => {
     expect(
       tailBudget(compactionPolicy({ window: 64_000, outputReserve: 16_384 })),
