@@ -69,16 +69,16 @@ function historyService() {
 function commitCompacted(
   compacted: ChatHistoryItem[],
   noticesFrom: number,
-  /** A checkpoint kept the newest messages after its summary */
-  keptTail = false,
+  /** How many of the newest messages a checkpoint kept after its summary */
+  keptMessages: number | undefined,
 ): ChatHistoryItem[] {
   const chatHistorySvc = historyService();
   let base = compacted;
   if (chatHistorySvc) {
     // A headless run saves the session only at the end of a turn, so the
-    // messages a checkpoint folds mid-turn would never reach the transcript
+    // messages a compaction folds mid-turn would never reach the transcript
     // the recall tools read. Save them first; the fold then follows them.
-    if (keptTail && chatHistorySvc.isRemoteMode()) {
+    if (chatHistorySvc.isRemoteMode()) {
       updateSessionHistory(chatHistorySvc.getHistory());
     }
     const notices = chatHistorySvc
@@ -88,7 +88,7 @@ function commitCompacted(
     chatHistorySvc.setHistory([...compacted, ...notices]);
     base = chatHistorySvc.getHistory();
   }
-  return keptTail ? base : resumeAfterCompaction(base);
+  return keptMessages ? base : resumeAfterCompaction(base);
 }
 
 /** Where the notices a compaction is about to add will start */
@@ -144,7 +144,7 @@ export async function handlePreApiCompaction(
       chatHistory: commitCompacted(
         preCompactHistory,
         noticesFrom,
-        !!keptMessages,
+        keptMessages,
       ),
       wasCompacted: true,
     };
@@ -242,11 +242,7 @@ export async function handlePostToolValidation(
     // compactChatHistory already checked that this request fits
     logger.info("Compacted after tool overflow");
     return {
-      chatHistory: commitCompacted(
-        compactedHistory,
-        noticesFrom,
-        !!keptMessages,
-      ),
+      chatHistory: commitCompacted(compactedHistory, noticesFrom, keptMessages),
       wasCompacted: true,
     };
   }
@@ -311,7 +307,7 @@ export async function handleNormalAutoCompaction(
       chatHistory: commitCompacted(
         updatedChatHistory,
         noticesFrom,
-        !!keptMessages,
+        keptMessages,
       ),
       wasCompacted: true,
     };
@@ -357,7 +353,7 @@ export async function handleOverflowCompaction(
   );
   return wasCompacted
     ? {
-        chatHistory: commitCompacted(compacted, noticesFrom, !!keptMessages),
+        chatHistory: commitCompacted(compacted, noticesFrom, keptMessages),
         wasCompacted,
       }
     : { chatHistory, wasCompacted: false };

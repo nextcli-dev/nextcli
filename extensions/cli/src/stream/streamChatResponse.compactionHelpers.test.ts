@@ -281,6 +281,32 @@ describe("compaction helpers", () => {
     expect(service.getHistory()).toEqual(checkpoint);
   });
 
+  it("saves a headless run's history before a summary of everything replaces it", async () => {
+    // Legacy, or a checkpoint with nothing older to fold: no tail kept
+    const summary = {
+      message: { role: "assistant" as const, content: "Summary" },
+      contextItems: [],
+      conversationSummary: "Summary",
+    };
+    vi.mocked(compactChatHistory).mockResolvedValue({
+      compactedHistory: [summary],
+      compactionIndex: 0,
+      compactionContent: "Summary",
+      omittedMessages: 0,
+      shortenedOutputs: 0,
+    });
+    const service = new ChatHistoryService();
+    await service.initialize(undefined, true);
+    service.setHistory(longHistory);
+    historyService.current = service;
+
+    await handleNormalAutoCompaction(longHistory, true, options(false));
+
+    expect(updateSessionHistory).toHaveBeenCalledTimes(1);
+    expect(updateSessionHistory).toHaveBeenCalledWith(longHistory);
+    expect(service.getHistory()[0]).toEqual(summary);
+  });
+
   describe.each([
     [
       "before a call",
