@@ -303,7 +303,9 @@ export async function compactChatHistory(
   if (room < MIN_SUMMARY_TOKENS) {
     fail(noRoomForSummary(model, after, room));
   }
-  // A checkpoint's summary is always capped at its budget
+  // A checkpoint's summary is capped at its budget plus a quarter and the
+  // thinking it keeps; a summary of everything, as legacy's, only by the
+  // room and MAX_CAPPED_SUMMARY_TOKENS
   const cap = Math.min(
     room,
     MAX_CAPPED_SUMMARY_TOKENS,
