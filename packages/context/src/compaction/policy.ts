@@ -46,8 +46,8 @@ export function compactionPolicy(input: {
     outputReserve,
     buffer,
     threshold,
-    // The first whole token at or above 80%: the CLI's amber line compares
-    // `used >= 0.8 * threshold`
+    // The first whole token at or above 80%, so `used >= prepareAt` (the
+    // CLI's amber line) means the same as `used >= 0.8 * threshold`
     prepareAt: Math.ceil(PREPARE_RATIO * threshold),
     valid: threshold > 0,
     steps: [
