@@ -2,15 +2,12 @@ import {
   findModelsDevModel,
   matchCatalogs,
   SUPPLEMENT,
+  type CatalogModel,
 } from "@nextcli/llm-info";
 import { describe, expect, it } from "vitest";
 
-import { overriddenEfforts } from "./catalogOverrides.js";
-import {
-  buildModelControlFields,
-  getContextOptions,
-  getModelControls,
-} from "./modelControls.js";
+import { correctedEntry, overriddenEfforts } from "./catalogOverrides.js";
+import { getModelControls } from "./modelControls.js";
 import { resolveModelProfile, vendorCatalogProvider } from "./modelProfile.js";
 
 describe("resolveModelProfile", () => {
@@ -123,36 +120,6 @@ describe("NextCLI's model supplement", () => {
     apiBase: "https://token-plan.maas.qwencloudapi.com/v1/",
   };
 
-  it("describes a model models.dev doesn't list on its vendor's host", () => {
-    const profile = resolveModelProfile(qwen);
-    expect(profile).toMatchObject({
-      format: "generic",
-      catalogProvider: "alibaba",
-    });
-    expect(profile.catalog).toMatchObject({ context: 1_000_000 });
-
-    // The menu gets thinking, the levels the API was checked to accept (no
-    // "none": generic controls can't turn thinking off) and the model's own
-    // window. Pinned: each level is sent as-is, so a typo in the entry would
-    // reach the API as a 400.
-    const listed = ["minimal", "low", "medium", "high", "xhigh", "max"];
-    const controls = getModelControls(qwen);
-    expect(controls).toMatchObject({
-      efforts: listed,
-      experimental: false,
-      thinkingModes: ["hidden", "shown"],
-      maxContextLength: 983_000,
-    });
-    // The top level is sent as chosen, not clamped to a guessed "high"
-    const top = listed[listed.length - 1];
-    expect(buildModelControlFields(qwen, { effort: top })).toEqual({
-      reasoning_effort: top,
-    });
-    expect(getContextOptions(controls.maxContextLength, 32_768)).toEqual([
-      32_768, 64_000, 128_000, 200_000, 256_000, 400_000, 983_000,
-    ]);
-  });
-
   it("leaves models models.dev lists to models.dev", () => {
     const identity = { ...qwen, model: "qwen3.8-max" };
     expect(resolveModelProfile(identity).catalogProvider).toBe("alibaba");
@@ -184,9 +151,13 @@ describe("NextCLI's model supplement", () => {
   });
 
   it("isn't used on hosts that aren't the vendor's", () => {
+    const identity = { ...qwen, model: "qwen3.8-max" };
+    expect(resolveModelProfile(identity).catalog).toBeDefined();
     expect(
-      resolveModelProfile({ ...qwen, apiBase: "https://gateway.example/v1/" })
-        .catalog,
+      resolveModelProfile({
+        ...identity,
+        apiBase: "https://gateway.example/v1/",
+      }).catalog,
     ).toBeUndefined();
   });
 
@@ -223,6 +194,38 @@ describe("NextCLI's model supplement", () => {
         ).toBeUndefined();
       }
     }
+  });
+});
+
+describe("live-checked corrections to catalog entries", () => {
+  // models.dev's qwen4-max, read 2026-11-30
+  const listed: CatalogModel = {
+    context: 1_000_000,
+    reasoning: true,
+    efforts: ["none", "low", "high", "xhigh"],
+    cost: { input: 1.5, output: 4.5, cacheRead: 0.075, cacheWrite: 1.875 },
+  };
+  const checked = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+  it("give qwen4-max the levels and prompt limit its API takes, on Alibaba's hosts", () => {
+    for (const catalogProvider of ["alibaba", "alibaba-cn"]) {
+      for (const model of ["qwen4-max", "qwen4-max-preview"]) {
+        expect(correctedEntry(catalogProvider, model, listed)).toEqual({
+          ...listed,
+          efforts: checked,
+          input: 983_000,
+        });
+      }
+    }
+  });
+
+  it("leave other hosts, other models and unlisted models alone", () => {
+    expect(correctedEntry("openrouter", "qwen4-max", listed)).toBe(listed);
+    expect(correctedEntry(undefined, "qwen4-max", listed)).toBe(listed);
+    expect(correctedEntry("alibaba", "qwen4-max-pro", listed)).toBe(listed);
+    expect(correctedEntry("alibaba", "qwen3.8-max", listed)).toBe(listed);
+    // Only an entry the catalog has is corrected
+    expect(correctedEntry("alibaba", "qwen4-max", undefined)).toBeUndefined();
   });
 });
 

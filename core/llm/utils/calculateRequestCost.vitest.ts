@@ -791,12 +791,11 @@ describe("calculateRequestCost by host", () => {
     ).toBeDefined();
   });
 
-  it("prices Qwen on Alibaba's hosts from NextCLI's supplement", () => {
-    // qwen4-max isn't in models.dev's Alibaba catalog; supplement.ts has it
-    const qwen = findCatalogCost("alibaba", "qwen4-max")!;
-    expect(qwen).toMatchObject({ input: 1.5, output: 4.5 });
+  it("prices Qwen on Alibaba's hosts from Alibaba's catalog", () => {
+    const qwen = findCatalogCost("alibaba", "qwen3.5-flash")!;
+    expect(qwen).toMatchObject({ input: 0.1, output: 0.4 });
     expect(
-      calculateRequestCost("openai", "qwen4-max", usage, {
+      calculateRequestCost("openai", "qwen3.5-flash", usage, {
         apiBase: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
       }),
     ).toMatchObject({
@@ -808,13 +807,13 @@ describe("calculateRequestCost by host", () => {
   it("estimates a subscription plan at the list price", () => {
     // Token plans bill by the plan: the list price still counts toward
     // --max-cost, labelled as an estimate
-    const qwen = findCatalogCost("alibaba", "qwen4-max")!;
+    const qwen = findCatalogCost("alibaba", "qwen3.5-flash")!;
     for (const apiBase of [
       "https://token-plan.maas.qwencloudapi.com/v1",
       "https://coding-intl.dashscope.aliyuncs.com/v1",
     ]) {
       expect(
-        calculateRequestCost("openai", "qwen4-max-preview", usage, { apiBase }),
+        calculateRequestCost("openai", "qwen3.5-flash", usage, { apiBase }),
         apiBase,
       ).toMatchObject({
         cost: expect.closeTo(qwen.input + qwen.output, 6),

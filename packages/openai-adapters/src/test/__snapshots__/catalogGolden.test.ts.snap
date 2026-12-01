@@ -400,6 +400,23 @@ exports[`model controls of popular models > match the reviewed snapshot 1`] = `
       "shown",
     ],
   },
+  "openai qwen4-max-preview @ https://token-plan.maas.qwencloudapi.com/v1/": {
+    "efforts": [
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+    ],
+    "experimental": false,
+    "fast": false,
+    "maxContextLength": 983000,
+    "thinkingModes": [
+      "hidden",
+      "shown",
+    ],
+  },
   "openrouter anthropic/claude-sonnet-4.5": {
     "efforts": [
       "low",

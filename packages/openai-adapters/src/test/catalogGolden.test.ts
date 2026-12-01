@@ -45,6 +45,13 @@ const MODELS: ModelIdentity[] = [
   { provider: "azure", model: "gpt-5.5" },
   { provider: "azure", model: "claude-fable-5" },
   { provider: "moonshot", model: "kimi-k3" },
+  {
+    // Qwen Cloud's token plan, with the live-checked corrections in
+    // catalogOverrides.ts
+    provider: "openai",
+    model: "qwen4-max-preview",
+    apiBase: "https://token-plan.maas.qwencloudapi.com/v1/",
+  },
   { provider: "mistral", model: "mistral-large" },
   { provider: "bedrock", model: "us.anthropic.claude-opus-5-5-v1:0" },
   {
