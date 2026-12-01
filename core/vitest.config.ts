@@ -1,5 +1,9 @@
 import path from "node:path";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
+
+// The one test that reads the live models.dev snapshot: the Sync models
+// workflow updates its snapshot file (MAINTAINING.md, "Model catalog")
+const LIVE_CATALOG_TESTS = ["llm/utils/calculateRequestCost.golden.vitest.ts"];
 
 export default defineConfig({
   resolve: {
@@ -23,6 +27,31 @@ export default defineConfig({
     globalSetup: "./test/vitest.global-setup.ts",
     setupFiles: "./test/vitest.setup.ts",
     fileParallelism: false,
-    include: ["**/*.vitest.ts"],
+    // Each project sets its own include: extends merges arrays
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "core",
+          include: ["**/*.vitest.ts"],
+          exclude: [...configDefaults.exclude, ...LIVE_CATALOG_TESTS],
+          alias: [
+            {
+              // @nextcli/llm-info reads the tests' pinned catalog, so the
+              // weekly models.dev sync changes no test result
+              find: /^(?:\.|@nextcli\/llm-info\/dist)\/generated\/catalog\.js$/,
+              replacement: path.join(
+                __dirname,
+                "../packages/llm-info/test/catalog.ts",
+              ),
+            },
+          ],
+        },
+      },
+      {
+        extends: true,
+        test: { name: "live-catalog", include: LIVE_CATALOG_TESTS },
+      },
+    ],
   },
 });

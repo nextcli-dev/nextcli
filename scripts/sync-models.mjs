@@ -6,6 +6,14 @@
 //
 //   npm run sync-models                 # download the catalog
 //   npm run sync-models -- api.json     # use a saved copy
+//   npm run pin-test-catalog            # copy it to the tests' pinned catalog
+//   node scripts/sync-models.mjs --supplement-overlap
+//                                       # supplement.ts entries it now lists
+//
+// Tests don't read this snapshot: they read a pinned copy
+// (packages/llm-info/test/catalog.ts) that only --pin-tests rewrites, so a
+// sync changes no test result. The golden tests are the exception: they read
+// this snapshot, and the workflow updates them.
 //
 // The Sync models workflow (.github/workflows/sync-models.yml) runs it every
 // Monday. When a model changed, the workflow updates the golden tests with
@@ -13,20 +21,21 @@
 // MAINTAINING.md ("Model catalog") has the reviewer checklist. Run it by hand
 // to pick up a change sooner, then review the same things. The snapshot is
 // checked in, so nothing downloads it at runtime or in CI.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const SOURCE_URL = "https://models.dev/api.json";
-const OUTPUT = join(
+const LLM_INFO = join(
   dirname(fileURLToPath(import.meta.url)),
   "..",
   "packages",
   "llm-info",
-  "src",
-  "generated",
-  "catalog.ts",
 );
+const OUTPUT = join(LLM_INFO, "src", "generated", "catalog.ts");
+// The catalog the tests read, in the same format
+const PINNED = join(LLM_INFO, "test", "catalog.ts");
+const SUPPLEMENT = join(LLM_INFO, "src", "supplement.ts");
 
 // models.dev provider ids kept in the snapshot. The NextCLI provider names
 // that use them are in packages/llm-info/src/catalog.ts (CATALOG_PROVIDERS).
@@ -246,8 +255,71 @@ export function formatDiff(diff) {
   return lines;
 }
 
+/**
+ * The tests' pinned copy of a generated catalog.ts: the same models, with a
+ * header that says so and the type import from test/.
+ */
+export function pinnedCatalogText(text) {
+  const date = text.match(/^export const CATALOG_SYNCED_AT = "(.*)";$/m)?.[1];
+  const body = text.slice(text.indexOf("\nexport const CATALOG_SYNCED_AT"));
+  return [
+    `// The catalog the tests read: a copy of src/generated/catalog.ts as synced`,
+    `// on ${date}, so a weekly sync changes no test result. Do not edit by hand;`,
+    "// refresh it with npm run pin-test-catalog when a test needs newer data,",
+    "// and update the tests that pin the old values in the same change.",
+    'import type { CatalogModel } from "../src/catalogTypes.js";',
+    body,
+  ].join("\n");
+}
+
+/** Case and dots ignored, as findCatalogModel matches ids */
+const normalizeId = (id) => id.toLowerCase().replace(/\./g, "-");
+
+/**
+ * The supplement's entries the catalog lists too, as "provider/id". The
+ * catalog wins for those (findCatalogModel), so each one is dead weight or
+ * holds a checked value to move to catalogOverrides.ts. Ids match as
+ * findModelsDevModel matches them: exact, case and dots ignored, or without
+ * a vendor prefix.
+ */
+export function supplementOverlap(catalog, supplement) {
+  const overlap = [];
+  for (const [provider, models] of Object.entries(supplement)) {
+    const listed = new Set(
+      Object.keys(catalog[provider] ?? {}).map(normalizeId),
+    );
+    for (const id of Object.keys(models)) {
+      const candidates = [normalizeId(id)];
+      const slash = id.lastIndexOf("/");
+      if (provider !== "openrouter" && slash !== -1) {
+        candidates.push(normalizeId(id.slice(slash + 1)));
+      }
+      if (candidates.some((candidate) => listed.has(candidate))) {
+        overlap.push(`${provider}/${id}`);
+      }
+    }
+  }
+  return overlap.sort();
+}
+
 async function main() {
-  const source = await loadCatalog(process.argv[2]);
+  const mode = process.argv[2];
+  if (mode === "--pin-tests") {
+    mkdirSync(dirname(PINNED), { recursive: true });
+    writeFileSync(PINNED, pinnedCatalogText(readFileSync(OUTPUT, "utf8")));
+    console.log(`Copied ${OUTPUT} to ${PINNED}`);
+    return;
+  }
+  if (mode === "--supplement-overlap") {
+    // Node 22.18 and later strip supplement.ts's types on import
+    const { SUPPLEMENT: supplement } = await import(
+      pathToFileURL(SUPPLEMENT).href
+    );
+    const catalog = parseCatalog(readFileSync(OUTPUT, "utf8"));
+    for (const id of supplementOverlap(catalog, supplement)) console.log(id);
+    return;
+  }
+  const source = await loadCatalog(mode);
   const catalog = {};
   for (const id of PROVIDERS) {
     const provider = source[id];

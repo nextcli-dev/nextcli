@@ -8,9 +8,9 @@ import type { CatalogModel } from "./catalogTypes.js";
  * findCatalogModel prefers an exact match in either catalog to a variant
  * match, and models.dev to this file at the same strength. Above each entry,
  * say where its values come from and when they were read. Delete an entry
- * once models.dev lists the model: a test in openai-adapters
- * (modelProfile.test.ts) fails when it does, and the weekly sync pull request
- * lists that test.
+ * once models.dev lists the model: the weekly sync pull request lists it.
+ * Move a value that was checked live and that models.dev lacks to
+ * openai-adapters' catalogOverrides.ts.
  *
  * Dated, `-preview` and `-thinking` ids reach an entry through the variant
  * rule (variantSuffix) and take its limits and prices. Add the variant as

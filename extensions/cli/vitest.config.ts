@@ -21,6 +21,18 @@ export default defineConfig({
     },
     testTimeout: 30000,
     hookTimeout: 30000,
+    // @nextcli/llm-info reads the tests' pinned catalog
+    // (packages/llm-info/test/catalog.ts), so the weekly models.dev sync
+    // changes no test result
+    alias: [
+      {
+        find: /^(?:\.|@nextcli\/llm-info\/dist)\/generated\/catalog\.js$/,
+        replacement: path.resolve(
+          __dirname,
+          "../../packages/llm-info/test/catalog.ts",
+        ),
+      },
+    ],
   },
   resolve: {
     alias: {

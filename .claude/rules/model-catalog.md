@@ -16,7 +16,7 @@ paths:
 
 # Model catalog
 
-Per-model data comes from the models.dev snapshot in `packages/llm-info`, refreshed by `sync-models.yml`. `MAINTAINING.md` ("Model catalog") has the release side.
+Per-model data comes from the models.dev snapshot in `packages/llm-info`, refreshed by `sync-models.yml`. Tests read a pinned copy (`packages/llm-info/test/catalog.ts`) instead. `MAINTAINING.md` ("Model catalog") has the release side.
 
 - **No per-model numbers in code.** Don't add limits, efforts or prices for a model to `packages/openai-adapters/src/modelControls.ts` or anywhere else. Per-family protocol rules (how thinking turns off) stay there; live-checked corrections go in `catalogOverrides.ts`, dated.
 - **Missing from models.dev.** Add a sourced, dated entry to `packages/llm-info/src/supplement.ts` and leave out fields the vendor doesn't publish. Lookups use `findCatalogModel` / `matchCatalogs`: an exact match beats a variant, and models.dev comes before the supplement.

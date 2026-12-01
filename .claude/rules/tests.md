@@ -24,5 +24,5 @@ paths:
 - **Assert the behavior, not the old implementation.** No matrices asserting that a new path equals the old one: they add lines without checking what a user gets.
 - **Clean up.** Timers, listeners and subscriptions stop on unmount or teardown (`useElementSize` broke `gui` CI twice).
 - **No sleeps or retries.** Wait for the state you need. Timing assertions leave room for slow Windows runners.
-- **Don't pin catalog values.** Read a model's limit or price from the catalog in the test, or use a fixture. The weekly `sync-models` PR changes the snapshot.
+- **Catalog values come from the pinned copy.** Tests read `packages/llm-info/test/catalog.ts`, not the models.dev snapshot the weekly `sync-models` PR rewrites, so a test may pin its values. Only the two golden tests read the live snapshot. Import `CATALOG` from `@nextcli/llm-info/dist/generated/catalog.js` (the configs alias it), never from `src/generated`. Need newer data: `npm run pin-test-catalog`, and fix the tests it changes in the same PR.
 - **e2e stays a thin smoke test** of what needs a real VS Code. Logic goes in the Vitest suites. A failing e2e test is fixed, never skipped or quarantined.
