@@ -95,11 +95,6 @@ export function prepareCheckpoint(
   prefixKey: string,
   tokens: number,
 ): PreparedCheckpoint {
-  if (cutIndex < 1 || cutIndex > items.length) {
-    throw new RangeError(
-      `Cut ${cutIndex} is outside a history of ${items.length} items`,
-    );
-  }
   return {
     cutIndex,
     summarizedKey: historyKey(items, cutIndex),

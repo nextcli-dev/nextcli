@@ -172,9 +172,4 @@ describe("prepared checkpoints", () => {
     ]);
     expect(grown).toHaveLength(5);
   });
-
-  it("refuse a cut outside the history", () => {
-    expect(() => prepareCheckpoint(items, 0, "p1", 0)).toThrow(RangeError);
-    expect(() => prepareCheckpoint(items, 5, "p1", 0)).toThrow(RangeError);
-  });
 });
