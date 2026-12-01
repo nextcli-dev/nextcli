@@ -397,11 +397,7 @@ export async function cliContextSnapshot(input: {
     threshold: {
       tokens: threshold.compactionThreshold,
       action: "auto-compaction",
-      steps: [
-        { label: "model context length", tokens: threshold.contextLimit },
-        { label: "output reserve", tokens: -threshold.maxTokens },
-        { label: "buffer", tokens: -threshold.compactionBuffer },
-      ],
+      steps: threshold.steps,
     },
     segments,
     toolResults,

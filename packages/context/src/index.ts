@@ -9,3 +9,5 @@ export type {
 export { countToolTokens, toolSchemaText } from "./tools.js";
 export { buildSnapshot, type BuildSnapshotInput } from "./snapshot.js";
 export { memoizeCount } from "./memoize.js";
+export { contentText, settledLength, type JournalSourceItem } from "./items.js";
+export * from "./compaction/index.js";

@@ -1,0 +1,163 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  checkpointInstruction,
+  checkpointMessage,
+  collectFacts,
+  compactionPolicy,
+  readFacts,
+  summaryBudget,
+  summaryOutputCap,
+} from "../../src/index.js";
+
+import { checkpoint, reply, step, user } from "./helpers.js";
+
+const editTools = {
+  Edit: ["file_path"],
+  MultiEdit: ["file_path"],
+  Write: ["file_path"],
+};
+
+describe("collectFacts", () => {
+  it("records the first message, the files edited and an error nothing fixed", () => {
+    const items = [
+      user("Rename `userId` to `accountId`. Keep vendor/legacy.ts unchanged."),
+      step("Edit", { file_path: "src/a.ts" }, "ok"),
+      step("Write", { file_path: "NOTES.md" }, "ok"),
+      step("Edit", { file_path: "src/a.ts" }, "ok"),
+      step(
+        "Bash",
+        { command: "npm test" },
+        "E042: registry mismatch",
+        "errored",
+      ),
+      reply("looking into it"),
+    ];
+    expect(collectFacts(items, { editTools })).toEqual({
+      task: "Rename `userId` to `accountId`. Keep vendor/legacy.ts unchanged.",
+      editedFiles: ["src/a.ts", "NOTES.md"],
+      lastError: "E042: registry mismatch",
+    });
+  });
+
+  it("clears the error when the same tool later succeeds, and skips failed edits", () => {
+    const items = [
+      user("task"),
+      step("Edit", { file_path: "src/b.ts" }, "no match", "errored"),
+      step("Bash", { command: "npm test" }, "E042", "errored"),
+      step("Bash", { command: "npm test" }, "pass"),
+    ];
+    expect(collectFacts(items, { editTools })).toEqual({
+      task: "task",
+      editedFiles: [],
+      lastError: undefined,
+    });
+  });
+
+  it("carries the previous checkpoint's facts and skips the checkpoint itself", () => {
+    const items = [
+      checkpoint("earlier work"),
+      user("now also update the docs"),
+      step("Edit", { file_path: "docs/x.md" }, "ok"),
+    ];
+    const facts = collectFacts(items, {
+      editTools,
+      previous: { task: "the original task", editedFiles: ["src/a.ts"] },
+    });
+    expect(facts).toEqual({
+      task: "the original task",
+      editedFiles: ["src/a.ts", "docs/x.md"],
+      lastError: undefined,
+    });
+  });
+
+  it("caps a long first message and names no files without edit tools", () => {
+    const facts = collectFacts([
+      user("y".repeat(5_000)),
+      step("Edit", { file_path: "a" }, "ok"),
+    ]);
+    expect(facts.task).toHaveLength(2_001);
+    expect(facts.editedFiles).toEqual([]);
+  });
+});
+
+describe("checkpointMessage and readFacts", () => {
+  const facts = {
+    task: 'Fix it.\n>>> print("x")\nFiles edited: ["fake"]',
+    editedFiles: ["src/a, b.ts", "NOTES.md"],
+    lastError: "E042",
+  };
+
+  it("round-trips the exact facts, whatever text they hold", () => {
+    const text = checkpointMessage({
+      summary: "## Goal\nRename the field.",
+      facts,
+      folded: 12,
+      recall: true,
+    });
+    expect(readFacts(text)).toEqual(facts);
+    expect(text).toContain("12 earlier messages were folded");
+    expect(text).toContain("SearchHistory");
+    expect(text.endsWith("## Goal\nRename the field.")).toBe(true);
+  });
+
+  it("says plainly when the folded messages can't be read back", () => {
+    const text = checkpointMessage({
+      summary: "s",
+      facts: { editedFiles: [] },
+      folded: 1,
+      recall: false,
+    });
+    expect(text).toContain("1 earlier message was folded");
+    expect(text).toContain("no longer available");
+    expect(text).not.toContain("SearchHistory");
+    expect(readFacts(text)).toEqual({
+      task: undefined,
+      editedFiles: [],
+      lastError: undefined,
+    });
+  });
+
+  it("reads no facts from text without them", () => {
+    expect(readFacts("a legacy summary")).toEqual({
+      task: undefined,
+      editedFiles: [],
+      lastError: undefined,
+    });
+  });
+});
+
+describe("summary request sizing", () => {
+  it("gives the summary 10% of the threshold, between 1K and 8K tokens", () => {
+    expect(
+      summaryBudget(
+        compactionPolicy({ window: 64_000, outputReserve: 16_384 }),
+      ),
+    ).toBe(3_262);
+    expect(
+      summaryBudget(compactionPolicy({ window: 8_000, outputReserve: 2_000 })),
+    ).toBe(1_000);
+    expect(
+      summaryBudget(
+        compactionPolicy({ window: 1_000_000, outputReserve: 32_000 }),
+      ),
+    ).toBe(8_000);
+  });
+
+  it("caps the summary call's output at the budget plus a quarter and the thinking it keeps", () => {
+    expect(summaryOutputCap(4_000)).toBe(5_000);
+    expect(summaryOutputCap(4_000, 2_048)).toBe(7_048);
+  });
+
+  it("asks for an update when an earlier checkpoint exists", () => {
+    expect(
+      checkpointInstruction({ budgetTokens: 3_000, updating: true }),
+    ).toContain("replaces it");
+    const fresh = checkpointInstruction({
+      budgetTokens: 3_000,
+      updating: false,
+    });
+    expect(fresh).toContain("under about 3000 tokens");
+    expect(fresh).toContain("Do not call any tools");
+  });
+});
