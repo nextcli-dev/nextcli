@@ -20,10 +20,13 @@ import {
 } from "./mode.js";
 import {
   type CheckpointState,
+  clearSessionCheckpointState,
   createCheckpointState,
   policyFor,
   recordAnchor,
   requestTokens,
+  sessionCheckpointState,
+  startCheckpointRun,
 } from "./state.js";
 
 const trace = vi.hoisted(() => ({
@@ -452,6 +455,34 @@ describe("the checkpoint trigger", () => {
       outcome: "blocked",
       reason: DecisionReason.TurnLimit,
     });
+  });
+
+  it("starts a user's turn before the compaction ahead of the message, and the run answering it keeps what that recorded", async () => {
+    clearSessionCheckpointState();
+    const session = sessionCheckpointState();
+    recordAnchor(session, {
+      ...shape,
+      chatHistory: history.slice(0, 4),
+      estimate: estimate - 10,
+      promptTokens: Math.ceil((estimate - 10) * 1.5),
+    });
+    // The last turn used up its compactions
+    for (let i = 0; i < MAX_COMPACTIONS_PER_TURN; i++) {
+      session.engine = onCompacted(session.engine, 1_000, policy);
+    }
+
+    // The TUI's send, or a headless turn, with no state of its own
+    const result = await handleAutoCompaction(history, model, llmApi, {
+      isHeadless: true,
+      ...shape,
+      beginsTurn: true,
+    });
+    expect(result.wasCompacted).toBe(true);
+
+    // The run for that message counts the compaction toward its turn
+    expect(startCheckpointRun(true)?.engine.turnCompactions).toBe(1);
+    // A run with no compaction before it starts its own turn
+    expect(startCheckpointRun(true)?.engine.turnCompactions).toBe(0);
   });
 
   it("pauses for three calls after a failed compaction", async () => {

@@ -32,6 +32,11 @@ import { isCheckpointMode } from "./mode.js";
 export interface CheckpointState {
   anchor?: UsageAnchor;
   engine: EngineState;
+  /**
+   * The compaction before a user message already started its turn, so the
+   * run that answers it keeps what that compaction recorded
+   */
+  turnBegun?: boolean;
 }
 
 export function createCheckpointState(): CheckpointState {
@@ -51,11 +56,21 @@ export function clearSessionCheckpointState(): void {
 }
 
 /**
+ * Before a user message is sent (the TUI's send, a headless turn): its
+ * turn's limits start over ahead of the compaction that may run first
+ */
+export function beginCheckpointTurn(state: CheckpointState): void {
+  state.engine = onUserTurn(state.engine);
+  state.turnBegun = true;
+}
+
+/**
  * The state an agent run uses in checkpoint mode, with its per-turn limits
- * reset (a run answers one user message): the main session's while its
- * history service is in use, else (a subagent runs while the executor holds
- * the session's service not ready) one of the run's own, so a subagent never
- * moves the session's anchor or limits. Undefined in legacy mode.
+ * reset (a run answers one user message) unless the compaction before the
+ * message already did: the main session's while its history service is in
+ * use, else (a subagent runs while the executor holds the session's service
+ * not ready) one of the run's own, so a subagent never moves the session's
+ * anchor or limits. Undefined in legacy mode.
  */
 export function startCheckpointRun(
   mainSession: boolean,
@@ -66,7 +81,11 @@ export function startCheckpointRun(
   const state = mainSession
     ? sessionCheckpointState()
     : createCheckpointState();
-  state.engine = onUserTurn(state.engine);
+  if (state.turnBegun) {
+    state.turnBegun = false;
+  } else {
+    state.engine = onUserTurn(state.engine);
+  }
   return state;
 }
 

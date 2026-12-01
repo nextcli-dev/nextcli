@@ -14,6 +14,7 @@ import React from "react";
 
 import { isCheckpointMode } from "../checkpoint/mode.js";
 import {
+  beginCheckpointTurn,
   type CheckpointState,
   policyFor,
   requestTokens,
@@ -69,6 +70,12 @@ interface AutoCompactionOptions {
    * the request as too long). The engine's limits still apply.
    */
   force?: boolean;
+  /**
+   * Runs before a user message (the TUI's send, a headless turn): the
+   * message's turn starts here, so its limits reset before this compaction
+   * and the run that follows keeps what it records
+   */
+  beginsTurn?: boolean;
 }
 
 /**
@@ -257,6 +264,9 @@ export async function handleAutoCompaction(
   const checkpoint = isCheckpointMode()
     ? (options.checkpoint ?? sessionCheckpointState())
     : undefined;
+  if (checkpoint && options.beginsTurn) {
+    beginCheckpointTurn(checkpoint);
+  }
   if (checkpoint) {
     const request = {
       chatHistory: [...chatHistory, ...(followedBy ?? [])],

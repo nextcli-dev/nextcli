@@ -295,11 +295,7 @@ async function handleAutoCompaction(
     services.chatHistory.getHistory(),
     model,
     llmApi,
-    {
-      isHeadless,
-      format,
-      callbacks,
-    },
+    { isHeadless, format, callbacks, beginsTurn: true },
   );
 
   // Update service-driven history
