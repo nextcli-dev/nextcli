@@ -127,10 +127,13 @@ describe("DashScope prompt cache markers", () => {
     const marked = async (apiBase: string, model: string) =>
       markers(await sent({ apiBase }, toolLoop(), model)).some(Boolean);
 
-    expect(await marked(intl, "qwen4-max-preview")).toBe(true);
-    expect(await marked(plan, "qwen4-max-preview")).toBe(true);
-    // No cache-write price for it in China's catalog
-    expect(await marked(china, "qwen4-max-preview")).toBe(false);
+    expect(await marked(intl, "qwen3.8-flash")).toBe(true);
+    expect(await marked(plan, "qwen3.8-flash")).toBe(true);
+    expect(await marked(china, "qwen3.8-flash")).toBe(true);
+    // No cache-write price for it in China's catalog, though the
+    // international one has one
+    expect(await marked(intl, "qwen3.5-flash")).toBe(true);
+    expect(await marked(china, "qwen3.5-flash")).toBe(false);
     // No cache prices, or implicit cache reads only
     expect(await marked(intl, "qwen-max")).toBe(false);
     expect(await marked(intl, "kimi-k3")).toBe(false);

@@ -8,7 +8,11 @@ import {
   parseClaudeModelVersion,
 } from "./apis/AnthropicUtils.js";
 import { isResponsesModel } from "./apis/openaiResponses.js";
-import { overriddenEfforts, reasoningOffRejected } from "./catalogOverrides.js";
+import {
+  correctedEntry,
+  overriddenEfforts,
+  reasoningOffRejected,
+} from "./catalogOverrides.js";
 import {
   baseModelName,
   getControlsFormat,
@@ -546,7 +550,11 @@ function genericControls(
 export function getModelControls(identity: ModelIdentity): ModelControls {
   const profile: ModelProfile = resolveModelProfile(identity);
   const { model } = identity;
-  const entry = profile.catalog;
+  const entry = correctedEntry(
+    profile.catalogProvider,
+    baseModelName(model),
+    profile.catalog,
+  );
 
   let controls: ModelControls;
   switch (profile.format) {

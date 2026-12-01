@@ -1,3 +1,5 @@
+import type { CatalogModel } from "@nextcli/llm-info";
+
 /**
  * Corrections to the models.dev catalog (@nextcli/llm-info) that were
  * checked against the live APIs. Each says what was checked and when.
@@ -69,4 +71,56 @@ export function reasoningOffRejected(
   return REASONING_OFF_REJECTED[family].some(({ models }) =>
     models.test(modelName),
   );
+}
+
+interface EntryCorrection {
+  /** The models.dev catalogs (so the hosts) it applies on */
+  catalogProviders: string[];
+  /** Model names it applies to, without a vendor prefix */
+  models: RegExp;
+  /** The effort levels the API takes, in place of the catalog's */
+  efforts?: string[];
+  /** The longest prompt the API takes, below the catalog's window */
+  input?: number;
+  checked: string;
+}
+
+/**
+ * Fields of a catalog entry the live API contradicts. Applied only to a
+ * model the catalog lists, on the hosts of the catalogs named.
+ */
+const ENTRY_CORRECTIONS: EntryCorrection[] = [
+  {
+    catalogProviders: ["alibaba", "alibaba-cn"],
+    models: /^qwen4-max(?:-preview)?$/,
+    // "off" is the same as "none", so it's left out
+    efforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+    // 983K with thinking, 991K without: the smaller, so a prompt fits either
+    // way (https://www.qwencloud.com/models/qwen4-max, read 2026-11-19)
+    input: 983_000,
+    checked:
+      "Live Qwen Cloud token plan (compatible-mode/v1), 2026-11-22: qwen4-max and qwen4-max-preview reject an unknown reasoning_effort with \"must be one of: 'none', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'\"; models.dev lists none, low, high and xhigh. DashScope international and the coding plan weren't checked: both refused the token-plan key.",
+  },
+];
+
+/**
+ * The catalog entry with the live-checked corrections for the model on this
+ * catalog's hosts, or the entry as it is
+ */
+export function correctedEntry(
+  catalogProvider: string | undefined,
+  modelName: string,
+  entry: CatalogModel | undefined,
+): CatalogModel | undefined {
+  if (!entry || !catalogProvider) return entry;
+  const correction = ENTRY_CORRECTIONS.find(
+    ({ catalogProviders, models }) =>
+      catalogProviders.includes(catalogProvider) && models.test(modelName),
+  );
+  if (!correction) return entry;
+  return {
+    ...entry,
+    ...(correction.efforts && { efforts: correction.efforts }),
+    ...(correction.input && { input: correction.input }),
+  };
 }

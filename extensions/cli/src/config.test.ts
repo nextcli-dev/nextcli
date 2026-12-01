@@ -112,7 +112,7 @@ describe("config", () => {
   describe("Qwen prompt caching", () => {
     const qwen = {
       provider: "openai",
-      model: "qwen4-max-preview",
+      model: "qwen3.8-flash",
       name: "Qwen",
       apiKey: "k",
       apiBase: "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1",
