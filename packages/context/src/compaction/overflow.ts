@@ -1,25 +1,5 @@
 import type { JournalSourceItem } from "../items.js";
 
-/**
- * What to try, in order, when the provider rejects a summary request as too
- * long (its count can exceed the host's estimate). Each step accepts a cache
- * miss: the request no longer matches the conversation's prefix.
- */
-export enum ShrinkStep {
-  /** Older tool outputs become a pointer to the journal */
-  OmitOutputs = "omit-outputs",
-  /** The oldest turns are left out of the summary input */
-  DropOldestTurns = "drop-oldest-turns",
-  /** Give up: the session stays as it was */
-  Fail = "fail",
-}
-
-export const SHRINK_STEPS: readonly ShrinkStep[] = [
-  ShrinkStep.OmitOutputs,
-  ShrinkStep.DropOldestTurns,
-  ShrinkStep.Fail,
-];
-
 export interface OmitOptions {
   /** Items with tool output to leave whole, counted from the newest */
   keepNewest: number;
@@ -36,8 +16,11 @@ function hasOutput(item: JournalSourceItem): boolean {
 
 /**
  * Copies of the items with older tool outputs replaced by a pointer, e.g.
- * `[omitted, see ReadHistory #12]`. Tool results stay where they were, so
- * every call still has its result. The inputs are not changed.
+ * `[omitted, see ReadHistory #12]`: the first thing to try when the provider
+ * rejects a summary request as too long (its count can exceed the host's
+ * estimate). It accepts a cache miss, since the request no longer matches
+ * the conversation's prefix. Tool results stay where they were, so every
+ * call still has its result. The inputs are not changed.
  */
 export function omitToolOutputs<T extends JournalSourceItem>(
   items: T[],

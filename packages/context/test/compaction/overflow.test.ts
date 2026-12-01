@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { omitToolOutputs, SHRINK_STEPS, ShrinkStep } from "../../src/index.js";
+import { omitToolOutputs } from "../../src/index.js";
 
 import { reply, step, toolResult, user } from "./helpers.js";
 
@@ -38,15 +38,5 @@ describe("omitToolOutputs", () => {
   it("keeps everything when there are no more outputs than keepNewest", () => {
     const out = omitToolOutputs(items, { keepNewest: 10, pointer });
     out.forEach((item, i) => expect(item).toBe(items[i]));
-  });
-});
-
-describe("SHRINK_STEPS", () => {
-  it("omits outputs first, then drops turns, then gives up", () => {
-    expect(SHRINK_STEPS).toEqual([
-      ShrinkStep.OmitOutputs,
-      ShrinkStep.DropOldestTurns,
-      ShrinkStep.Fail,
-    ]);
   });
 });

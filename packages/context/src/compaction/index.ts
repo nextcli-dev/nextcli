@@ -42,12 +42,7 @@ export {
   type FactOptions,
 } from "./facts.js";
 export { hashText, itemKey } from "./keys.js";
-export {
-  omitToolOutputs,
-  SHRINK_STEPS,
-  ShrinkStep,
-  type OmitOptions,
-} from "./overflow.js";
+export { omitToolOutputs, type OmitOptions } from "./overflow.js";
 export {
   COMPACTION_BUFFER_CAP,
   COMPACTION_BUFFER_RATIO,
