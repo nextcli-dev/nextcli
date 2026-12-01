@@ -13,7 +13,8 @@ export class ContextOverflowError extends Error {
 /**
  * Sends a call; in checkpoint mode, when the provider rejects it as too long,
  * compacts once and sends it again. A second overflow, or a compaction that
- * didn't happen, ends the run with the provider's error.
+ * didn't happen, ends the run with the provider's error. Escape during that
+ * compaction returns `cancelled`, as Escape during a call does.
  */
 export async function retryAfterOverflow<R>(call: {
   send: () => Promise<R>;
@@ -21,6 +22,10 @@ export async function retryAfterOverflow<R>(call: {
   /** Compacts; whether it did */
   compact: () => Promise<boolean>;
   sendAgain: () => Promise<R>;
+  /** The turn's signal, which Escape aborts */
+  signal: AbortSignal;
+  /** What the call gives when Escape stopped the compaction */
+  cancelled: R;
 }): Promise<R> {
   try {
     return await call.send();
@@ -28,7 +33,11 @@ export async function retryAfterOverflow<R>(call: {
     if (!call.retryable || !(error instanceof ContextOverflowError)) {
       throw error;
     }
-    if (!(await call.compact())) {
+    const compacted = await call.compact();
+    if (call.signal.aborted) {
+      return call.cancelled;
+    }
+    if (!compacted) {
       throw error;
     }
     return call.sendAgain();

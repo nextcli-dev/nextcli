@@ -22,7 +22,10 @@ import {
   resetAgentLoopLimits,
 } from "./agentLoopLimits.js";
 import { getRequestTools } from "./handleToolCalls.js";
-import { handlePreApiCompaction } from "./streamChatResponse.compactionHelpers.js";
+import {
+  handleOverflowCompaction,
+  handlePreApiCompaction,
+} from "./streamChatResponse.compactionHelpers.js";
 import { streamChatResponse } from "./streamChatResponse.js";
 
 vi.mock("../compaction.js", () => ({
@@ -88,7 +91,9 @@ vi.mock("./handleToolCalls.js", () => ({
 }));
 
 vi.mock("./streamChatResponse.compactionHelpers.js", () => ({
-  handlePreApiCompaction: vi.fn(),
+  handlePreApiCompaction: vi.fn((chatHistory) =>
+    Promise.resolve({ chatHistory, wasCompacted: false }),
+  ),
   handlePostToolValidation: vi.fn((_, chatHistory) =>
     Promise.resolve({ chatHistory, wasCompacted: false }),
   ),
@@ -139,6 +144,13 @@ describe("checkpoint compaction in the agent loop", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    // clearAllMocks keeps a test's own implementation
+    vi.mocked(handlePreApiCompaction).mockImplementation(
+      async (chatHistory) => ({
+        chatHistory,
+        wasCompacted: false,
+      }),
+    );
     process.env.NEXTCLI_COMPACTION = "checkpoint";
     resetCompactionMode();
     clearSessionCheckpointState();
@@ -200,5 +212,49 @@ describe("checkpoint compaction in the agent loop", () => {
       { calls: 2, kind: DecisionKind.Blocked },
       { calls: 3, kind: DecisionKind.Compact },
     ]);
+  });
+
+  describe("when the provider finds a request too long", () => {
+    const tooLong = () => {
+      vi.mocked(llmApi.chatCompletionStream).mockImplementation(
+        async function* () {
+          modelCalls++;
+          throw new Error(
+            "This model's maximum context length is 8000 tokens. Please reduce the length of the messages.",
+          );
+        },
+      );
+    };
+    const run = (abortController = new AbortController()) =>
+      streamChatResponse(
+        convertToUnifiedHistory([{ role: "user", content: "Hello" }]),
+        model,
+        llmApi,
+        abortController,
+      );
+
+    it("ends the turn quietly when Escape stops the compaction", async () => {
+      tooLong();
+      vi.mocked(handleOverflowCompaction).mockImplementation(
+        async (chatHistory, options) => {
+          // Escape while the summary streams
+          options.abortController?.abort();
+          return { chatHistory, wasCompacted: false };
+        },
+      );
+
+      await expect(run()).resolves.toBe("");
+      expect(handleOverflowCompaction).toHaveBeenCalledTimes(1);
+      expect(modelCalls).toBe(1);
+    });
+
+    it("never compacts in legacy mode: the provider's error ends the run", async () => {
+      delete process.env.NEXTCLI_COMPACTION;
+      resetCompactionMode();
+      tooLong();
+
+      await expect(run()).rejects.toThrow("Context length exceeded");
+      expect(handleOverflowCompaction).not.toHaveBeenCalled();
+    });
   });
 });

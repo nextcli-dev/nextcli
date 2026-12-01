@@ -507,6 +507,14 @@ async function runAgentLoop(
           return compacted.wasCompacted;
         },
         sendAgain: () => respond(tools, !!summary?.thinkingOff),
+        signal: abortController.signal,
+        // An empty answer: the turn ends below, as on Escape during a call
+        cancelled: {
+          content: "",
+          finalContent: "",
+          toolCalls: [],
+          shouldContinue: false,
+        },
       });
 
       if (isCompacting) {
