@@ -108,6 +108,38 @@ describe("the --max-cost reserve", () => {
   });
 });
 
+describe("a call beside the run's own (a background summary)", () => {
+  beforeEach(() => {
+    resetAgentLoopLimits();
+  });
+
+  it("is allowed while the cost left keeps the next call's reserve with it added", () => {
+    configureAgentLoopLimits({ maxCost: "1.00" } as any);
+    spend(0);
+    const budget = new AgentLoopBudget(() => 0.01);
+    budget.nextTurn();
+    const summary = { tokens: 50_000, cost: 0.1 };
+
+    expect(budget.allowsBackgroundCall(summary)).toBe(true);
+    // $0.15 left: more than the 10% floor, less than twice the call
+    spend(0.85);
+    expect(budget.allowsBackgroundCall(summary)).toBe(false);
+  });
+
+  it("is never made when the run's next call is its last, and counts no turn", () => {
+    configureAgentLoopLimits({ maxTurns: "3" });
+    spend(0);
+    const budget = new AgentLoopBudget();
+    budget.nextTurn();
+
+    expect(budget.allowsBackgroundCall({ tokens: 1, cost: 0 })).toBe(true);
+    expect(budget.allowsBackgroundCall({ tokens: 1, cost: 0 })).toBe(true);
+    // Turn 2 of 3: the call after it is the last
+    budget.nextTurn();
+    expect(budget.allowsBackgroundCall({ tokens: 1, cost: 0 })).toBe(false);
+  });
+});
+
 describe("--max-time", () => {
   // When the limits were set, in milliseconds since the epoch
   let setAt: number;

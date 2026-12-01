@@ -374,17 +374,21 @@ export function currentTraceChain(): TraceChain {
 /**
  * Runs each call of an agent loop in a trace chain. A loop started inside
  * another one (a subagent) gets its own, which ends with it; a compaction
- * stays in its caller's. Tracing off: the loop runs as it is.
+ * stays in its caller's, unless it runs beside the caller's calls (a
+ * checkpoint prepared in the background). Tracing off: the loop runs as it is.
  */
 export function withTraceChain<A extends unknown[], R>(
   loop: (...args: A) => Promise<R>,
   isCompacting: (...args: A) => boolean,
+  runsBeside?: (...args: A) => boolean,
 ): (...args: A) => Promise<R> {
   return (...args) => {
     if (!traceEnabled()) {
       return loop(...args);
     }
-    const nested = !!chains.getStore() && !isCompacting(...args);
+    const nested =
+      runsBeside?.(...args) === true ||
+      (!!chains.getStore() && !isCompacting(...args));
     const chain = nested ? {} : currentTraceChain();
     return chains.run(chain, () => loop(...args));
   };

@@ -14,6 +14,11 @@ export interface SummaryRequest extends Prefix {
   thinkingOff?: boolean;
   /** The run that compacts, whose limits a second summary call must fit */
   runBudget?: AgentLoopBudget;
+  /**
+   * A checkpoint prepared in the background, beside the turn's own calls:
+   * its id, for the trace. Its calls are a trace chain of their own.
+   */
+  preparation?: string;
 }
 
 interface SummaryResponse {

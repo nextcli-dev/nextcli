@@ -5,6 +5,7 @@ import express, { Request, Response } from "express";
 import { ToolPermissionServiceState } from "src/services/ToolPermissionService.js";
 import { prependPrompt } from "src/util/promptProcessor.js";
 
+import { keepPreparationsAcrossTurns } from "../checkpoint/preparation.js";
 import { processCommandFlags } from "../flags/flagProcessor.js";
 import { setAgentId } from "../index.js";
 import { toolPermissionManager } from "../permissions/permissionManager.js";
@@ -102,6 +103,8 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
     // Tool calls are approved through POST /permission
     approvalsAvailable: true,
   });
+  // As in the TUI: a prepared checkpoint summary waits for the next message
+  keepPreparationsAcrossTurns();
 
   // Get initialized services from the service container
   const [configState, modelState, permissionsState, agentFileState] =

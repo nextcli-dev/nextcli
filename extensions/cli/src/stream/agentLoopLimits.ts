@@ -381,6 +381,27 @@ export class AgentLoopBudget {
     return true;
   }
 
+  /**
+   * Whether the run can make a call beside its own, using about `call` (a
+   * checkpoint summary prepared in the background): the tokens and dollars
+   * left must keep the reserve the run's next call keeps with this call
+   * added, and that next call must not be the run's last. It counts no
+   * turn: a summary call is a run of its own, as a compaction's is.
+   */
+  allowsBackgroundCall(call: UsageSnapshot): boolean {
+    const reserve = {
+      tokens: (this.lastCall?.tokens ?? 0) + call.tokens,
+      cost: (this.lastCall?.cost ?? 0) + call.cost,
+    };
+    return !checkAgentLoopLimits(
+      this.limits,
+      this.turn + 1,
+      this.usageAtStart,
+      reserve,
+      this.estimateFinalCallCost,
+    );
+  }
+
   /** Dollars left under --max-cost, or undefined without a cost limit */
   costLeft(): number | undefined {
     if (!this.limits.maxCostUsd || !this.usageAtStart) {

@@ -23,6 +23,7 @@ import {
 } from "../util/tokenizer.js";
 
 import { isCheckpointMode } from "./mode.js";
+import type { CheckpointPreparation } from "./preparation.js";
 
 /**
  * What checkpoint compaction remembers about one conversation: the provider's
@@ -37,6 +38,8 @@ export interface CheckpointState {
    * run that answers it keeps what that compaction recorded
    */
   turnBegun?: boolean;
+  /** A checkpoint summary being made in the background, at most one */
+  preparation?: CheckpointPreparation;
 }
 
 export function createCheckpointState(): CheckpointState {
@@ -52,6 +55,7 @@ export function sessionCheckpointState(): CheckpointState {
 
 /** /clear and /resume: the state belongs to a different history */
 export function clearSessionCheckpointState(): void {
+  session.preparation?.cancel();
   session = createCheckpointState();
 }
 

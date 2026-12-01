@@ -1,0 +1,400 @@
+import { ModelConfig } from "@nextcli/config-yaml";
+import { FAILURE_COOLDOWN_CALLS } from "@nextcli/context";
+import { BaseLlmApi } from "@nextcli/openai-adapters";
+import type { ChatHistoryItem } from "core/index.js";
+import type { ChatCompletionChunk } from "openai/resources/chat/completions.mjs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { trackSessionUsage } from "../session.js";
+import type { AgentLoopBudget } from "../stream/agentLoopLimits.js";
+import { handleAutoCompaction } from "../stream/streamChatResponse.autoCompaction.js";
+import { countTotalInputTokens } from "../util/tokenizer.js";
+
+import { resetCompactionMode } from "./mode.js";
+import {
+  DropReason,
+  keepPreparationsAcrossTurns,
+  maybePrepare,
+  resetPreparationLifetime,
+  startCheckpointLoop,
+} from "./preparation.js";
+import {
+  type CheckpointState,
+  clearSessionCheckpointState,
+  createCheckpointState,
+  recordAnchor,
+  sessionCheckpointState,
+} from "./state.js";
+
+const trace = vi.hoisted(() => ({
+  events: [] as { name: string; attrs: Record<string, unknown> }[],
+}));
+
+vi.mock("../trace/trace.js", () => ({
+  traceEnabled: () => true,
+  withTraceChain: (loop: unknown) => loop,
+  currentTraceChain: () => ({}),
+  traceEvent: (name: string, attrs: Record<string, unknown>) => {
+    if (name === "context.compaction") {
+      trace.events.push({ name, attrs });
+    }
+  },
+}));
+
+vi.mock("../services/index.js", () => ({
+  services: {
+    mcp: { getState: vi.fn(() => ({ tools: [] })) },
+    systemMessage: {
+      getSystemMessage: vi.fn(() => Promise.resolve("System prompt")),
+    },
+    toolPermissions: {
+      getState: vi.fn(() => ({ currentMode: "enabled" })),
+      isHeadless: vi.fn(() => true),
+    },
+    chatHistory: { isReady: vi.fn(() => false) },
+  },
+}));
+
+vi.mock("../stream/handleToolCalls.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../stream/handleToolCalls.js")>()),
+  getRequestTools: vi.fn(async () => []),
+}));
+
+vi.mock("../session.js", () => ({
+  updateSessionHistory: vi.fn(),
+  trackSessionUsage: vi.fn(),
+  getSessionUsage: vi.fn(() => ({
+    promptTokens: 0,
+    completionTokens: 0,
+    totalCost: 0,
+  })),
+}));
+
+vi.mock("../util/logger.js", () => ({
+  logger: {
+    trace: vi.fn(),
+    verbose: vi.fn(),
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+  },
+}));
+
+const user = (content: string): ChatHistoryItem => ({
+  message: { role: "user", content },
+  contextItems: [],
+});
+const assistant = (content: string): ChatHistoryItem => ({
+  message: { role: "assistant", content },
+  contextItems: [],
+});
+const words = (word: string, n: number) => ` ${word}`.repeat(n);
+
+// threshold 14,400 and prepareAt 11,520; tail 2,880
+const model = {
+  name: "small",
+  provider: "openai",
+  model: "gpt-4o",
+  defaultCompletionOptions: { contextLength: 20_000, maxTokens: 2_000 },
+} as ModelConfig;
+const shape = { model, systemMessage: "System prompt", tools: [] };
+
+const chunk = (content: string): ChatCompletionChunk => ({
+  id: "1",
+  object: "chat.completion.chunk",
+  created: 0,
+  model: "gpt-4o",
+  choices: [{ index: 0, delta: { content }, finish_reason: null }],
+});
+
+const SUMMARY = "## Goal\nFix the TASK_MARKER bug. PREPARED_SUMMARY";
+
+// The request the agent just sent: its tool calls run next
+const history = [
+  user("Fix the TASK_MARKER bug"),
+  assistant(words("reasoning", 6_000)),
+  user("the NEXT_ASK"),
+  assistant(words("done", 600)),
+  user("go on"),
+];
+// What the tools added by the time the next check runs
+const grown = [...history, assistant("NEW_STEP after the tools ran")];
+
+/** The provider counted this many tokens for the request of `items` */
+function measured(
+  state: CheckpointState,
+  items: ChatHistoryItem[],
+  n: number,
+  prefix: { systemMessage?: string } = {},
+) {
+  const request = { ...shape, ...prefix, chatHistory: items };
+  const estimate = countTotalInputTokens(request);
+  recordAnchor(state, { ...request, estimate, promptTokens: n });
+}
+
+function summaryProvider(answer = SUMMARY): BaseLlmApi {
+  return {
+    chatCompletionStream: vi.fn().mockImplementation(async function* () {
+      yield chunk(answer);
+    }),
+  } as unknown as BaseLlmApi;
+}
+
+const calls = (llmApi: BaseLlmApi) =>
+  vi.mocked(llmApi.chatCompletionStream).mock.calls.length;
+
+const unused = () =>
+  trace.events
+    .filter((e) => e.attrs.outcome === "prepared-unused")
+    .map((e) => e.attrs.reason);
+
+describe("checkpoint preparation", () => {
+  let state: CheckpointState;
+
+  beforeEach(() => {
+    process.env.NEXTCLI_COMPACTION = "checkpoint";
+    resetCompactionMode();
+    trace.events = [];
+    state = createCheckpointState();
+    vi.mocked(trackSessionUsage).mockClear();
+  });
+
+  afterEach(() => {
+    delete process.env.NEXTCLI_COMPACTION;
+    resetCompactionMode();
+    resetPreparationLifetime();
+    clearSessionCheckpointState();
+  });
+
+  const prepare = (llmApi: BaseLlmApi, extra = {}) =>
+    maybePrepare({ ...shape, state, chatHistory: history, llmApi, ...extra });
+
+  const commit = (llmApi: BaseLlmApi, items = grown, extra = {}) => {
+    measured(state, items, 15_000, extra);
+    return handleAutoCompaction(items, model, llmApi, {
+      isHeadless: true,
+      ...shape,
+      checkpoint: state,
+      ...extra,
+    });
+  };
+
+  it("summarizes past prepareAt while tools run, and commits at the threshold with no model call", async () => {
+    measured(state, history, 12_000);
+    const llmApi = summaryProvider();
+
+    prepare(llmApi);
+    expect(state.preparation).toBeDefined();
+    await state.preparation!.result;
+
+    // The summary request: the folded start of the request just sent, then
+    // the instruction
+    const body = vi.mocked(llmApi.chatCompletionStream).mock
+      .calls[0][0] as unknown as {
+      messages: { role: string; content: unknown }[];
+    };
+    expect(JSON.stringify(body.messages[1])).toContain("TASK_MARKER");
+    expect(String(body.messages.at(-1)?.content)).toContain(
+      "Write a checkpoint",
+    );
+
+    const result = await commit(llmApi);
+
+    expect(calls(llmApi)).toBe(1);
+    expect(result.wasCompacted).toBe(true);
+    expect(String(result.chatHistory[0].message.content)).toContain(
+      "PREPARED_SUMMARY",
+    );
+    // The tail since the cut, with what the tools added
+    expect(result.chatHistory.at(-1)).toBe(grown.at(-1));
+    expect(trace.events.at(-1)?.attrs).toMatchObject({
+      trigger: "prepared",
+      outcome: "compacted",
+      ready: true,
+    });
+    // It counts toward the turn's compactions
+    expect(state.engine.turnCompactions).toBe(1);
+    expect(state.preparation).toBeUndefined();
+  });
+
+  it.each([
+    [
+      "an edit inside what it summarizes",
+      () => [history[0], assistant("edited"), ...grown.slice(2)],
+      {},
+    ],
+    [
+      "a new system prompt (a mode switch)",
+      () => grown,
+      { systemMessage: "Plan mode" },
+    ],
+  ])(
+    "drops a summary gone stale after %s and compacts now instead",
+    async (_, items, extra) => {
+      measured(state, history, 12_000);
+      const llmApi = summaryProvider();
+      prepare(llmApi);
+      await state.preparation!.result;
+
+      const result = await commit(llmApi, items(), extra);
+
+      expect(result.wasCompacted).toBe(true);
+      // The synchronous summary call
+      expect(calls(llmApi)).toBe(2);
+      expect(unused()).toEqual([DropReason.Stale]);
+      expect(trace.events.at(-1)?.attrs).toMatchObject({ trigger: "auto" });
+    },
+  );
+
+  it("stops with Escape, prices the stopped call, and leaves the history alone", async () => {
+    measured(state, history, 12_000);
+    const llmApi = {
+      chatCompletionStream: vi.fn().mockImplementation(async function* (
+        _body: unknown,
+        signal: AbortSignal,
+      ) {
+        await new Promise((_, reject) =>
+          signal.addEventListener("abort", () =>
+            reject(Object.assign(new Error("aborted"), { name: "AbortError" })),
+          ),
+        );
+      }),
+    } as unknown as BaseLlmApi;
+    const turn = new AbortController();
+
+    prepare(llmApi, { signal: turn.signal });
+    const running = state.preparation!.result;
+    turn.abort();
+    await running;
+
+    expect(state.preparation).toBeUndefined();
+    expect(unused()).toEqual([DropReason.Cancelled]);
+    // Priced from the request's estimate, never $0
+    expect(vi.mocked(trackSessionUsage).mock.calls.at(-1)?.[0]).toBeGreaterThan(
+      0,
+    );
+  });
+
+  it("doesn't start when the run's limits leave no room for it, nor below prepareAt", () => {
+    const llmApi = summaryProvider();
+    measured(state, history, 12_000);
+    prepare(llmApi, {
+      budget: {
+        allowsBackgroundCall: () => false,
+      } as unknown as AgentLoopBudget,
+    });
+    expect(state.preparation).toBeUndefined();
+
+    measured(state, history, 9_000);
+    prepare(llmApi);
+    expect(state.preparation).toBeUndefined();
+    expect(calls(llmApi)).toBe(0);
+  });
+
+  it("runs one at a time", async () => {
+    measured(state, history, 12_000);
+    const llmApi = summaryProvider();
+    prepare(llmApi);
+    const first = state.preparation;
+    prepare(llmApi);
+    await first!.result;
+
+    expect(state.preparation).toBe(first);
+    expect(calls(llmApi)).toBe(1);
+  });
+
+  it("pauses after a summary that failed, as after a failed compaction", async () => {
+    measured(state, history, 12_000);
+    const llmApi = summaryProvider("");
+    prepare(llmApi);
+    await state.preparation!.result;
+
+    expect(state.preparation).toBeUndefined();
+    expect(state.engine.cooldown).toBe(FAILURE_COOLDOWN_CALLS);
+    expect(unused()).toEqual([DropReason.Failed]);
+  });
+
+  it("leaves the turn to the pause when the summary it waits for fails", async () => {
+    measured(state, history, 12_000);
+    const llmApi = summaryProvider("");
+    prepare(llmApi);
+
+    // Over the threshold while it still runs: the commit waits, then decides
+    // again without it
+    const result = await commit(llmApi);
+
+    expect(result.wasCompacted).toBe(false);
+    // No compaction of its own: the decision after the failure is blocked
+    expect(
+      trace.events.some(
+        (e) => e.attrs.trigger === "auto" && e.attrs.outcome !== "blocked",
+      ),
+    ).toBe(false);
+    expect(trace.events.at(-1)?.attrs).toMatchObject({
+      outcome: "blocked",
+      reason: "cooldown",
+    });
+    expect(state.engine.cooldown).toBe(FAILURE_COOLDOWN_CALLS);
+  });
+
+  describe("across a run's end", () => {
+    const run = (llmApi: BaseLlmApi) => {
+      const loop = startCheckpointLoop({
+        mainSession: true,
+        isCompacting: false,
+        signal: new AbortController().signal,
+        budget: undefined as unknown as AgentLoopBudget,
+      });
+      loop.responded({ ...shape, chatHistory: history, llmApi }, 0);
+      loop.end();
+    };
+
+    it("prepares in the TUI for the next message, which commits it without a model call", async () => {
+      keepPreparationsAcrossTurns();
+      clearSessionCheckpointState();
+      measured(sessionCheckpointState(), history, 12_000);
+      const llmApi = summaryProvider();
+
+      run(llmApi);
+      await sessionCheckpointState().preparation!.result;
+      // The next message, sent over the threshold
+      measured(sessionCheckpointState(), grown, 15_000);
+      const result = await handleAutoCompaction(grown, model, llmApi, {
+        isHeadless: false,
+        ...shape,
+        followedBy: [user("the next message")],
+        beginsTurn: true,
+      });
+
+      expect(result.wasCompacted).toBe(true);
+      expect(calls(llmApi)).toBe(1);
+    });
+
+    it("drops it on /clear in the TUI, and at the end of a headless run", async () => {
+      keepPreparationsAcrossTurns();
+      clearSessionCheckpointState();
+      measured(sessionCheckpointState(), history, 12_000);
+      run(summaryProvider());
+      clearSessionCheckpointState();
+      expect(unused()).toEqual([DropReason.Cancelled]);
+
+      resetPreparationLifetime();
+      measured(sessionCheckpointState(), history, 12_000);
+      const llmApi = summaryProvider();
+      const loop = startCheckpointLoop({
+        mainSession: true,
+        isCompacting: false,
+        signal: new AbortController().signal,
+        budget: undefined as unknown as AgentLoopBudget,
+      });
+      // A response with tool calls: prepared while they run
+      loop.responded({ ...shape, chatHistory: history, llmApi }, 1);
+      expect(sessionCheckpointState().preparation).toBeDefined();
+      loop.end();
+
+      expect(sessionCheckpointState().preparation).toBeUndefined();
+      expect(unused()).toEqual([DropReason.Cancelled, DropReason.RunEnded]);
+    });
+  });
+});
