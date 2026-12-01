@@ -74,6 +74,13 @@ describe("anchoredTokens", () => {
       prefixKey: "p1",
       history: [history[0], reply("other")],
     });
+    // A checkpoint replaced the first item only: the same length and the
+    // same last item, and a larger estimate
+    estimated({
+      estimate: 11_000,
+      prefixKey: "p1",
+      history: [user("[Checkpoint] summary"), history[1]],
+    });
     // The estimate shrank
     estimated({ estimate: 9_000, prefixKey: "p1", history });
   });

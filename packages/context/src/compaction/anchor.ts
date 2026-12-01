@@ -1,5 +1,5 @@
 import type { JournalSourceItem } from "../items.js";
-import { itemKey } from "./keys.js";
+import { historyKey } from "./keys.js";
 
 /** A ratio of measured to estimated above this is taken as this */
 export const MAX_ANCHOR_RATIO = 1.5;
@@ -18,8 +18,8 @@ export interface UsageAnchor {
   prefixKey: string;
   /** How many history items the request sent */
   length: number;
-  /** The key of the last of them */
-  lastKey?: string;
+  /** The key of all of them (`historyKey`) */
+  key: string;
 }
 
 export enum TokenSource {
@@ -44,7 +44,7 @@ export function makeAnchor(input: {
     estimate: input.estimate,
     prefixKey: input.prefixKey,
     length: history.length,
-    lastKey: history.length ? itemKey(history[history.length - 1]) : undefined,
+    key: historyKey(history, history.length),
   };
 }
 
@@ -92,10 +92,7 @@ export function anchoredTokens(
   ) {
     return estimated;
   }
-  if (
-    anchor.length > 0 &&
-    itemKey(now.history[anchor.length - 1]) !== anchor.lastKey
-  ) {
+  if (historyKey(now.history, anchor.length) !== anchor.key) {
     return estimated;
   }
   return {
