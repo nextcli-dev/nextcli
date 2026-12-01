@@ -111,6 +111,15 @@ describe("collectFacts", () => {
     expect(facts.lastError).toBe("E042");
   });
 
+  it("ignores tools named like an object's built-in properties", () => {
+    const items = [
+      user("task"),
+      step("constructor", { file_path: "a.ts" }, "ok"),
+      step("toString", { file_path: "b.ts" }, "ok"),
+    ];
+    expect(collectFacts(items, { editTools }).editedFiles).toEqual([]);
+  });
+
   it("caps a long first message and names no files without edit tools", () => {
     const facts = collectFacts([
       user("y".repeat(5_000)),

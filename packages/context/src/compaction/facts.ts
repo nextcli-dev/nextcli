@@ -106,7 +106,10 @@ export function collectFacts(
         lastError = undefined;
         errorTool = undefined;
       }
-      const keys = run.name ? editTools[run.name] : undefined;
+      const keys =
+        run.name && Object.hasOwn(editTools, run.name)
+          ? editTools[run.name]
+          : undefined;
       if (!keys || (run.status !== undefined && run.status !== "done")) {
         continue;
       }
