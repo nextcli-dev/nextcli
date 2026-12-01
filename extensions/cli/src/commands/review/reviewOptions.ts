@@ -20,6 +20,8 @@ const REVIEW_ROOT_OPTIONS = new Set([
   "readonly",
   "exclude",
   "ask",
+  // Workers always confine reads to their worktree
+  "confineReads",
   "maxTurns",
   "maxSessionTokens",
   "maxCost",

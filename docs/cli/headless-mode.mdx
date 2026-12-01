@@ -89,6 +89,8 @@ For untrusted input, such as a pull request in CI, add `--readonly` ([plan mode]
 - `Bash` runs only read-only commands, even when `--allow` turns it on. `--allow "Bash(git log*)"` adds `git log`, but `--allow Bash` or `--allow "Bash(git *)"` still can't run `git push`, `cp` or `curl`.
 - `--allow Fetch` and `--allow "github_*"` work as in a normal run.
 
+Add `--confine-reads` too when the answer is published, such as a review comment on a pull request. `Read`, `List`, `Diff` and `Search` then open only paths inside the working directory: an absolute path, `..` or a symlink that leads out is refused, whatever `--allow` says. Without it, the input could ask the model to quote a file from elsewhere on the machine, such as a key or a config file, into its answer. Shell commands are not confined; with `--readonly`, `Bash` runs read-only commands only, but those can still read files outside.
+
 ### `--auto` is not "allow everything"
 
 `cn -p --auto` ([auto mode](/cli/modes/auto-mode)) allows writes, `Fetch` and MCP tools. But `Bash` stays read-only, and auto mode ignores `--allow`. To allow everything, use `--allow "*"` instead.
@@ -99,7 +101,7 @@ A headless run loads the folder's `.env` and `.continue/.env` only if you truste
 
 ### `cn review`
 
-`cn review` runs each check in its own headless worker. Workers get the same closed defaults plus `Edit`, `MultiEdit` and `Write`, so a worker can fix the files in its worktree. A write outside the worktree, through a symlink that leads out of it, or to its `.git` is refused. Reads are confined: `Read`, `List`, `Diff` and `Search` open only the worktree and the base commit's copy of the instructions, rules and skills. Without `--readonly`, a worker's read-only shell commands are not confined.
+`cn review` runs each check in its own headless worker. Workers get the same closed defaults plus `Edit`, `MultiEdit` and `Write`, so a worker can fix the files in its worktree. A write outside the worktree, through a symlink that leads out of it, or to its `.git` is refused. Reads are confined as with `--confine-reads`: `Read`, `List`, `Diff` and `Search` open only the worktree and the base commit's copy of the instructions, rules and skills. Without `--readonly`, a worker's read-only shell commands are not confined.
 
 These `cn` options apply to `cn review`:
 

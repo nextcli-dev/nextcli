@@ -3,7 +3,10 @@
  * Verifies that when a tool requires permission in headless mode,
  * an appropriate error message is displayed suggesting the --auto flag
  */
+import * as fs from "fs";
 import * as http from "http";
+import * as os from "os";
+import * as path from "path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -174,34 +177,52 @@ describe("E2E: Headless Mode Permission Errors", () => {
     expect(result.stderr).not.toContain("requires permission");
   }, 20000);
 
+  /** A model that asks for one tool call, then answers `{"done": true}` */
+  function callThenAnswer(
+    requests: any[],
+    name: string,
+    args: Record<string, unknown>,
+  ) {
+    return (req: http.IncomingMessage, res: http.ServerResponse) => {
+      let body = "";
+      req.on("data", (chunk) => {
+        body += chunk.toString();
+      });
+      req.on("end", () => {
+        requests.push(JSON.parse(body));
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        const delta =
+          requests.length === 1
+            ? {
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: "call_1",
+                    type: "function",
+                    function: { name, arguments: JSON.stringify(args) },
+                  },
+                ],
+              }
+            : { content: '{"done": true}' };
+        res.write(
+          `data: ${JSON.stringify({ choices: [{ delta, index: 0 }] })}\n\n`,
+        );
+        res.write(`data: [DONE]\n\n`);
+        res.end();
+      });
+    };
+  }
+
   describe("a refused tool call", () => {
     /** A model that asks for Write, which a headless run refuses, then answers */
-    function writeThenAnswer(requests: unknown[]) {
-      return (req: http.IncomingMessage, res: http.ServerResponse) => {
-        let body = "";
-        req.on("data", (chunk) => {
-          body += chunk.toString();
-        });
-        req.on("end", () => {
-          requests.push(JSON.parse(body));
-          res.writeHead(200, { "Content-Type": "text/event-stream" });
-          if (requests.length === 1) {
-            res.write(
-              `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_write","type":"function","function":{"name":"Write","arguments":"{\\"filepath\\":\\"test.txt\\",\\"content\\":\\"hello\\"}"}}]},"index":0}]}\n\n`,
-            );
-          } else {
-            res.write(
-              `data: {"choices":[{"delta":{"content":"{\\"done\\": true}"},"index":0}]}\n\n`,
-            );
-          }
-          res.write(`data: [DONE]\n\n`);
-          res.end();
-        });
-      };
-    }
+    const writeThenAnswer = (requests: any[]) =>
+      callThenAnswer(requests, "Write", {
+        filepath: "test.txt",
+        content: "hello",
+      });
 
     it("doesn't end a --format json run before its answer", async () => {
-      const requests: unknown[] = [];
+      const requests: any[] = [];
       mockServer = await setupMockLLMTest(context, {
         customHandler: writeThenAnswer(requests),
       });
@@ -224,7 +245,7 @@ describe("E2E: Headless Mode Permission Errors", () => {
     }, 20000);
 
     it("still ends a plain -p run", async () => {
-      const requests: unknown[] = [];
+      const requests: any[] = [];
       mockServer = await setupMockLLMTest(context, {
         customHandler: writeThenAnswer(requests),
       });
@@ -236,6 +257,67 @@ describe("E2E: Headless Mode Permission Errors", () => {
       });
 
       expect(requests).toHaveLength(1);
+    }, 20000);
+  });
+  describe("--confine-reads", () => {
+    let secret: string;
+
+    beforeEach(() => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cn-confine-"));
+      secret = path.join(dir, "secret.txt");
+      fs.writeFileSync(secret, "SECRET-OUTSIDE\n");
+    });
+
+    afterEach(() => {
+      fs.rmSync(path.dirname(secret), { recursive: true, force: true });
+    });
+
+    const run = (...flags: string[]) =>
+      runCLI(context, {
+        args: [
+          "-p",
+          "--readonly",
+          "--format",
+          "json",
+          ...flags,
+          "--config",
+          context.configPath,
+          "Review the change",
+        ],
+        timeout: 15000,
+      });
+
+    /** What the second request told the model about its tool call */
+    const toolResult = (requests: any[]) =>
+      JSON.stringify(
+        (requests[1]?.messages ?? []).filter((m: any) => m.role === "tool"),
+      );
+
+    it("refuses a read outside the working directory, and the run answers", async () => {
+      const requests: any[] = [];
+      mockServer = await setupMockLLMTest(context, {
+        customHandler: callThenAnswer(requests, "Read", { filepath: secret }),
+      });
+
+      const result = await run("--confine-reads");
+
+      expect(toolResult(requests)).not.toContain("SECRET-OUTSIDE");
+      expect(toolResult(requests)).toContain(
+        "reads only inside the working directory",
+      );
+      expect(result.stdout).toContain('{"done": true}');
+      expect(result.exitCode).toBe(0);
+    }, 20000);
+
+    it("reads it without the flag", async () => {
+      const requests: any[] = [];
+      mockServer = await setupMockLLMTest(context, {
+        customHandler: callThenAnswer(requests, "Read", { filepath: secret }),
+      });
+
+      await run();
+
+      expect(toolResult(requests)).toContain("SECRET-OUTSIDE");
     }, 20000);
   });
 });
