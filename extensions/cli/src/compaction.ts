@@ -1,4 +1,5 @@
 import { ModelConfig } from "@nextcli/config-yaml";
+import { compactionPolicy, type ThresholdStep } from "@nextcli/context";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
 import type { ChatHistoryItem } from "core/index.js";
 import { ChatCompletionTool } from "openai/resources.mjs";
@@ -26,10 +27,6 @@ import {
   historySentToModel,
   validateContextLength,
 } from "./util/tokenizer.js";
-
-// Buffer cap/ratio for auto-compaction threshold calculation
-export const AUTO_COMPACT_BUFFER_CAP = 15_000;
-export const AUTO_COMPACT_BUFFER_RATIO = 0.8;
 
 export interface CompactionResult {
   compactedHistory: ChatHistoryItem[];
@@ -473,33 +470,30 @@ export function getAutoCompactMessage(model: ModelConfig): string {
 }
 
 /**
- * The legacy auto-compaction threshold. The UI reads this; it does not throw.
- * `shouldAutoCompact` still throws when the threshold is not positive.
+ * The auto-compaction threshold, from the shared `compactionPolicy`. The UI
+ * reads this; it does not throw. `shouldAutoCompact` still throws when the
+ * threshold is not positive.
  */
 export function autoCompactThreshold(model: ModelConfig): {
   contextLimit: number;
   maxTokens: number;
   compactionBuffer: number;
   compactionThreshold: number;
+  /** Where the status bar turns amber */
+  prepareAt: number;
+  steps: ThresholdStep[];
 } {
-  const contextLimit = getModelContextLimit(model);
-  const maxTokens = getModelMaxTokens(model);
-  const ratioCompactionBuffer = Math.ceil(
-    (1 - AUTO_COMPACT_BUFFER_RATIO) * (contextLimit - maxTokens),
-  );
-  const safeCompactionBuffer = Math.max(maxTokens, ratioCompactionBuffer);
-  // At most half the room left after the reserve, so a small window with a
-  // large max_tokens (8K of 16K) still gets a positive threshold
-  const compactionBuffer = Math.min(
-    safeCompactionBuffer,
-    AUTO_COMPACT_BUFFER_CAP,
-    Math.floor((contextLimit - maxTokens) / 2),
-  );
+  const policy = compactionPolicy({
+    window: getModelContextLimit(model),
+    outputReserve: getModelMaxTokens(model),
+  });
   return {
-    contextLimit,
-    maxTokens,
-    compactionBuffer,
-    compactionThreshold: contextLimit - maxTokens - compactionBuffer,
+    contextLimit: policy.window,
+    maxTokens: policy.outputReserve,
+    compactionBuffer: policy.buffer,
+    compactionThreshold: policy.threshold,
+    prepareAt: policy.prepareAt,
+    steps: policy.steps,
   };
 }
 

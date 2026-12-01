@@ -1,30 +1,12 @@
 import { createHash } from "node:crypto";
 
-/**
- * The parts of a chat history item the journal reads. Structural, so the
- * package needs no core types: both hosts' items (core's ChatHistoryItem)
- * match it.
- */
-export interface JournalSourceItem {
-  message: {
-    role: string;
-    content?: unknown;
-    toolCalls?: {
-      id?: string;
-      function?: { name?: string; arguments?: string };
-    }[];
-    toolCallId?: string;
-  };
-  contextItems?: { name?: string; content?: string }[];
-  toolCallStates?: {
-    toolCallId?: string;
-    status?: string;
-    toolCall?: { function?: { name?: string; arguments?: string } };
-    output?: { name?: string; content?: string }[];
-  }[];
-  reasoning?: { text?: string };
-  conversationSummary?: string;
-}
+import {
+  contentText,
+  type JournalSourceItem,
+  settledLength,
+} from "../items.js";
+
+export { settledLength, type JournalSourceItem };
 
 /** A tool call in a stored item: what was asked and what came back */
 export interface StoredToolCall {
@@ -60,8 +42,6 @@ export type JournalLine =
   | { t: "fold"; from: number; n: number; ts: number }
   | { t: "summary"; i: number; text: string | null; ts: number };
 
-const UNFINISHED = new Set(["generating", "generated", "calling"]);
-
 const digest = (text: string) =>
   createHash("sha256").update(text).digest("base64url").slice(0, 22);
 
@@ -76,24 +56,6 @@ function imageDigests(content: unknown): string[] {
   return content
     .filter((part) => part?.type === "imageUrl")
     .map((part) => digest(String(part.imageUrl?.url ?? "")));
-}
-
-function contentText(content: unknown): string {
-  if (typeof content === "string") {
-    return content;
-  }
-  if (!Array.isArray(content)) {
-    return "";
-  }
-  return content
-    .map((part) =>
-      part?.type === "text" && typeof part.text === "string"
-        ? part.text
-        : part?.type === "imageUrl"
-          ? "[image]"
-          : "",
-    )
-    .join("");
 }
 
 /**
@@ -186,29 +148,6 @@ export function storedItem(item: JournalSourceItem): StoredItem {
     stored.summary = item.conversationSummary;
   }
   return stored;
-}
-
-/**
- * How many items of a history are settled. Everything before the last user
- * message is; from it on, items up to the first with a tool call still
- * `generating`, `generated` (awaiting approval) or `calling`. Decided per
- * turn, not per item: VS Code saves a finished call's tool item while its
- * sibling calls still run.
- */
-export function settledLength(history: JournalSourceItem[]): number {
-  let start = 0;
-  for (let i = history.length - 1; i >= 0; i--) {
-    if (history[i].message.role === "user") {
-      start = i;
-      break;
-    }
-  }
-  for (let i = start; i < history.length; i++) {
-    if (history[i].toolCallStates?.some((s) => UNFINISHED.has(s.status!))) {
-      return i;
-    }
-  }
-  return history.length;
 }
 
 /** The live view a journal's lines describe, replayed in order */

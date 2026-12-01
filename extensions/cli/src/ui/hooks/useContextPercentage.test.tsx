@@ -41,6 +41,8 @@ vi.mock("../../compaction.js", () => ({
     maxTokens: 64_000,
     compactionBuffer: 15_000,
     compactionThreshold: 121_000,
+    prepareAt: 96_800,
+    steps: [],
   }),
 }));
 

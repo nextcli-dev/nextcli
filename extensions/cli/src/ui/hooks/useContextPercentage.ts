@@ -151,8 +151,7 @@ export function useContextPercentage({
           window: threshold.contextLimit,
           percentage,
           nearThreshold:
-            threshold.compactionThreshold > 0 &&
-            used >= 0.8 * threshold.compactionThreshold,
+            threshold.compactionThreshold > 0 && used >= threshold.prepareAt,
         });
       })
       .catch(() => {
