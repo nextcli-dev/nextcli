@@ -138,6 +138,30 @@ describe("prepared checkpoints", () => {
     expect(isPreparedValid(prepared, items, "p2")).toBe(false);
   });
 
+  it("go stale when an item inside the summarized range changes", () => {
+    const prepared = prepareCheckpoint(items, 3, "p1", 1_000);
+    expect(isPreparedValid(prepared, items, "p1")).toBe(true);
+    // Only the middle item differs: the first and the last summarized match
+    expect(
+      isPreparedValid(
+        prepared,
+        [items[0], reply("rewritten"), ...items.slice(2)],
+        "p1",
+      ),
+    ).toBe(false);
+    expect(
+      isPreparedValid(
+        prepared,
+        [
+          items[0],
+          { ...items[1], conversationSummary: "s" },
+          ...items.slice(2),
+        ],
+        "p1",
+      ),
+    ).toBe(false);
+  });
+
   it("commit as the checkpoint followed by the verbatim tail", () => {
     const prepared = prepareCheckpoint(items, 2, "p1", 1_000);
     const grown = [...items, user("next")];

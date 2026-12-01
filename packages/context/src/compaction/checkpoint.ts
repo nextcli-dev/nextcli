@@ -1,5 +1,5 @@
 import { type JournalSourceItem, settledLength } from "../items.js";
-import { itemKey } from "./keys.js";
+import { historyKey } from "./keys.js";
 import type { CompactionPolicy } from "./policy.js";
 
 /** The verbatim tail kept after a cut, as a share of the threshold */
@@ -81,9 +81,8 @@ export function planCut(
 /** A summary being made (or made) for a cut, checked again at commit */
 export interface PreparedCheckpoint {
   cutIndex: number;
-  /** Keys of the first item and of the last summarized one */
-  firstKey: string;
-  cutKey: string;
+  /** The key of the items it summarizes, all of them */
+  summarizedKey: string;
   prefixKey: string;
   /** The input tokens when it was prepared */
   tokens: number;
@@ -103,8 +102,7 @@ export function prepareCheckpoint(
   }
   return {
     cutIndex,
-    firstKey: itemKey(items[0]),
-    cutKey: itemKey(items[cutIndex - 1]),
+    summarizedKey: historyKey(items, cutIndex),
     prefixKey,
     tokens,
   };
@@ -112,7 +110,7 @@ export function prepareCheckpoint(
 
 /**
  * Whether a preparation still describes this history: the same prefix, and
- * the summarized items unchanged at both ends. A rewind, an edit, a cleared
+ * every summarized item unchanged. A rewind, an edit, a cleared
  * session or a mode, model or config switch makes it stale. Items after the
  * cut may have changed or grown: they are kept verbatim.
  */
@@ -124,8 +122,7 @@ export function isPreparedValid(
   return (
     prepared.prefixKey === prefixKey &&
     items.length >= prepared.cutIndex &&
-    itemKey(items[0]) === prepared.firstKey &&
-    itemKey(items[prepared.cutIndex - 1]) === prepared.cutKey
+    historyKey(items, prepared.cutIndex) === prepared.summarizedKey
   );
 }
 

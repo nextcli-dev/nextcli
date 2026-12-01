@@ -48,3 +48,8 @@ export function itemKey(item: JournalSourceItem): string {
     ]),
   );
 }
+
+/** A key for the first `length` items: any change to any of them changes it */
+export function historyKey(items: JournalSourceItem[], length: number): string {
+  return hashText(items.slice(0, length).map(itemKey).join("\n"));
+}
