@@ -235,18 +235,18 @@ export function workspaceKey(workspace: string): string {
     : dir;
 }
 
-/**
- * A summary the item's text doesn't already hold: VS Code sets one on an
- * existing message, while cn's summary message is its content
- */
 /** The item a line adds: a put's, or the checkpoint a fold puts in place */
 function lineItem(line: JournalLine): StoredItem | undefined {
   if (line.t === "put") {
     return line.item;
   }
-  return line.t === "fold" && line.h ? line.item : undefined;
+  return line.t === "fold" ? line.checkpoint?.item : undefined;
 }
 
+/**
+ * A summary the item's text doesn't already hold: VS Code sets one on an
+ * existing message, while cn's summary message is its content
+ */
 function extraSummary(item: StoredItem): string | undefined {
   return item.summary && item.summary !== item.content
     ? item.summary
@@ -665,8 +665,16 @@ export class HistoryStore {
           // A checkpoint takes the folded items' place; the tail stays live
           live = [
             ...live.slice(0, line.from),
-            ...(line.item && line.h
-              ? [insertItem(line.item, line.h, line.ts, offset, length)]
+            ...(line.checkpoint
+              ? [
+                  insertItem(
+                    line.checkpoint.item,
+                    line.checkpoint.h,
+                    line.ts,
+                    offset,
+                    length,
+                  ),
+                ]
               : []),
             ...live.slice(line.n),
           ];

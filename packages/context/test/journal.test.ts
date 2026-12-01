@@ -142,8 +142,10 @@ describe("syncJournal", () => {
       t: "fold",
       from: 0,
       n: 2,
-      h: itemHash(checkpoint),
-      item: { summary: "Summary of the first two turns" },
+      checkpoint: {
+        h: itemHash(checkpoint),
+        item: { summary: "Summary of the first two turns" },
+      },
     });
     // The tail is never written again, and the replay is the history
     const replay = replayed();

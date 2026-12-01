@@ -40,16 +40,15 @@ export type JournalLine =
   | { t: "put"; i: number; h: string; ts: number; item: StoredItem }
   | { t: "cut"; n: number; ts: number }
   /**
-   * Live items [from, n) leave the context. With an item, it takes their
-   * place: a checkpoint followed by the verbatim tail, which stays live.
+   * Live items [from, n) leave the context. With a checkpoint, it takes their
+   * place, followed by the verbatim tail, which stays live.
    */
   | {
       t: "fold";
       from: number;
       n: number;
       ts: number;
-      h?: string;
-      item?: StoredItem;
+      checkpoint?: { h: string; item: StoredItem };
     }
   | { t: "summary"; i: number; text: string | null; ts: number };
 
@@ -183,12 +182,12 @@ export class JournalReplay {
         this.cutTo(line.n);
         break;
       case "fold":
-        if (line.item && line.h) {
-          this.live.splice(line.from, line.n - line.from, line.h);
+        if (line.checkpoint) {
+          this.live.splice(line.from, line.n - line.from, line.checkpoint.h);
           this.summaries.splice(
             line.from,
             line.n - line.from,
-            line.item.summary,
+            line.checkpoint.item.summary,
           );
         } else {
           this.live.splice(line.from, line.n - line.from);
@@ -252,8 +251,7 @@ export function diffLines(
           from: k,
           n: tail,
           ts: now,
-          h: hashes[k],
-          item: storedItem(settled[k]),
+          checkpoint: { h: hashes[k], item: storedItem(settled[k]) },
         });
         next = k + 1 + live.length - tail;
       }

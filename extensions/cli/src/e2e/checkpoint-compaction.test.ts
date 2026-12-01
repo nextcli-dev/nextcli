@@ -192,7 +192,7 @@ describe("E2E: checkpoint compaction", () => {
       .filter(Boolean)
       .map((line) => JSON.parse(line));
     const fold = lines.find((line) => line.t === "fold");
-    expect(fold.item.summary).toBe(SUMMARY);
+    expect(fold.checkpoint.item.summary).toBe(SUMMARY);
     const puts = (marker: string) =>
       lines.filter(
         (line) =>
