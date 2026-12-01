@@ -45,8 +45,12 @@ interface ToolRun {
   name?: string;
   args?: string;
   status?: string;
-  output: string;
+  /** Joined only for a failed call: the others' outputs are never read */
+  output?: { content?: string }[];
 }
+
+const outputText = (run: ToolRun) =>
+  (run.output ?? []).map((o) => o.content ?? "").join("\n");
 
 function toolRuns(item: JournalSourceItem): ToolRun[] {
   const states = item.toolCallStates ?? [];
@@ -55,13 +59,12 @@ function toolRuns(item: JournalSourceItem): ToolRun[] {
       name: s.toolCall?.function?.name,
       args: s.toolCall?.function?.arguments,
       status: s.status,
-      output: (s.output ?? []).map((o) => o.content ?? "").join("\n"),
+      output: s.output,
     }));
   }
   return (item.message.toolCalls ?? []).map((c) => ({
     name: c.function?.name,
     args: c.function?.arguments,
-    output: "",
   }));
 }
 
@@ -77,7 +80,8 @@ export function collectFacts(
 ): CheckpointFacts {
   const { editTools = {}, previous } = options;
   let task = previous?.task;
-  const files = [...(previous?.editedFiles ?? [])];
+  // Insertion order is edit order: a file edited again is deleted and added
+  const files = new Set(previous?.editedFiles);
   let lastError = previous?.lastError;
   let errorTool = lastError === undefined ? undefined : previous?.lastErrorTool;
 
@@ -93,7 +97,10 @@ export function collectFacts(
     }
     for (const run of toolRuns(item)) {
       if (run.status === "errored") {
-        lastError = cap(run.output.trim() || "(no output)", MAX_ERROR_CHARS);
+        lastError = cap(
+          outputText(run).trim() || "(no output)",
+          MAX_ERROR_CHARS,
+        );
         errorTool = run.name;
         continue;
       }
@@ -118,11 +125,8 @@ export function collectFacts(
         const value = args[key];
         if (typeof value === "string" && value) {
           // An edited file moves to the end, so the newest stay when capped
-          const at = files.indexOf(value);
-          if (at !== -1) {
-            files.splice(at, 1);
-          }
-          files.push(value);
+          files.delete(value);
+          files.add(value);
         }
       }
     }
@@ -130,7 +134,7 @@ export function collectFacts(
   return {
     task,
     // The newest files when there are too many: those are the ones in play
-    editedFiles: files.slice(-MAX_EDITED_FILES),
+    editedFiles: [...files].slice(-MAX_EDITED_FILES),
     lastError,
     lastErrorTool: lastError === undefined ? undefined : errorTool,
   };

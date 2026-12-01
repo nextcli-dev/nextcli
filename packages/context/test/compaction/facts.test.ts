@@ -100,6 +100,17 @@ describe("collectFacts", () => {
     expect(fixed.lastErrorTool).toBeUndefined();
   });
 
+  it("records a failed call's whole output, every part of it", () => {
+    const failed = step("Bash", { command: "npm test" }, "", "errored");
+    failed.toolCallStates![0].output = [
+      { name: "Bash", content: "FAIL a.test.ts" },
+      { name: "Bash", content: "E042: registry mismatch" },
+    ];
+    expect(collectFacts([user("task"), failed]).lastError).toBe(
+      "FAIL a.test.ts\nE042: registry mismatch",
+    );
+  });
+
   it("never clears an error from a tool it can't name", () => {
     const unnamed = {
       message: { role: "assistant" as const, content: "" },
