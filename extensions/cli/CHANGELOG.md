@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.22.1](https://github.com/nextcli-dev/nextcli/compare/cli-v0.22.0...cli-v0.22.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **ci:** pin the model catalog in tests so syncs don't fail CI ([#256](https://github.com/nextcli-dev/nextcli/issues/256)) ([8d4c7c3](https://github.com/nextcli-dev/nextcli/commit/8d4c7c37e2d1edf98f795dbc360983f92434d207))
+* **cli:** cn review keeps the operator's limits and the base commit's instructions ([#255](https://github.com/nextcli-dev/nextcli/issues/255)) ([a66e5a0](https://github.com/nextcli-dev/nextcli/commit/a66e5a03720db4eeeab59a8e2ef55039fe79a94f))
+
 ## [0.22.0](https://github.com/nextcli-dev/nextcli/compare/cli-v0.21.0...cli-v0.22.0) (2026-11-30)
 
 
