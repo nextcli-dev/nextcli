@@ -1,0 +1,258 @@
+import { promises as fs } from "fs";
+import * as http from "http";
+import path from "path";
+
+import {
+  cleanupTestContext,
+  createTestContext,
+  runCLI,
+} from "../test-helpers/cli-helpers.js";
+import {
+  cleanupMockLLMServer,
+  setupMockLLMTest,
+  type MockLLMServer,
+} from "../test-helpers/mock-llm-server.js";
+
+interface Message {
+  role: string;
+  content?: unknown;
+  tool_calls?: unknown[];
+}
+
+const SUMMARY = "## Goal\nRead the three logs. CHECKPOINT_SUMMARY";
+
+function sse(res: http.ServerResponse, delta: object, promptTokens: number) {
+  res.writeHead(200, { "Content-Type": "text/event-stream" });
+  res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta }] })}\n\n`);
+  res.write(
+    `data: ${JSON.stringify({
+      usage: { prompt_tokens: promptTokens, completion_tokens: 5 },
+    })}\n\n`,
+  );
+  res.write(`data: [DONE]\n\n`);
+  res.end();
+}
+
+const readCall = (n: number, file: string) => ({
+  tool_calls: [
+    {
+      index: 0,
+      id: `call_${n}`,
+      type: "function",
+      function: { name: "Read", arguments: JSON.stringify({ filepath: file }) },
+    },
+  ],
+});
+
+const isSummaryRequest = (messages: Message[]) =>
+  String(messages.at(-1)?.content ?? "").includes("Write a checkpoint");
+
+// Checkpoint compaction through the built cn: a small window, three large
+// tool results, and a mock provider that records every request
+describe("E2E: checkpoint compaction", () => {
+  let context: any;
+  let mockServer: MockLLMServer;
+  let requests: Message[][];
+
+  beforeEach(async () => {
+    context = await createTestContext();
+    requests = [];
+    for (const name of ["a", "b", "c"]) {
+      await fs.writeFile(
+        path.join(context.testDir, `${name}.log`),
+        `${name.toUpperCase()}_LOG_START\n${` line ${name}`.repeat(700)}\n`,
+      );
+    }
+  });
+
+  afterEach(async () => {
+    if (mockServer) {
+      await cleanupMockLLMServer(mockServer);
+    }
+    await cleanupTestContext(context);
+  });
+
+  /** A config with an 8K window and a 1K answer reserve: threshold 5,600 */
+  async function smallWindow() {
+    const config = await fs.readFile(context.configPath, "utf-8");
+    await fs.writeFile(
+      context.configPath,
+      `${config}    defaultCompletionOptions:\n      contextLength: 8000\n      maxTokens: 1000\n`,
+    );
+  }
+
+  async function run() {
+    const traceDir = path.join(context.testDir, "traces");
+    const result = await runCLI(context, {
+      args: [
+        "-p",
+        "--auto",
+        "--config",
+        context.configPath,
+        "Read a.log, b.log and c.log",
+      ],
+      timeout: 60000,
+      env: {
+        NEXTCLI_COMPACTION: "checkpoint",
+        NEXTCLI_TRACE: "basic",
+        NEXTCLI_TRACE_DIR: traceDir,
+      },
+    });
+    const [file] = (await fs.readdir(traceDir)).filter((name) =>
+      name.endsWith(".jsonl"),
+    );
+    const events = (await fs.readFile(path.join(traceDir, file!), "utf-8"))
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    return { result, events };
+  }
+
+  it("folds the older messages into a checkpoint and keeps the newest step verbatim", async () => {
+    mockServer = await setupMockLLMTest(context, {
+      customHandler: (req, res) => {
+        let body = "";
+        req.on("data", (data) => (body += data));
+        req.on("end", () => {
+          const { messages } = JSON.parse(body) as { messages: Message[] };
+          requests.push(messages);
+          if (isSummaryRequest(messages)) {
+            sse(res, { content: SUMMARY }, 4_000);
+            return;
+          }
+          const reads = messages.filter((m) => m.role === "tool").length;
+          const done = messages.some((m) =>
+            String(m.content ?? "").includes("[Checkpoint]"),
+          );
+          // The provider's count runs above cn's estimate, as on Qwen
+          const promptTokens = 1_500 + reads * 2_000;
+          if (done) {
+            sse(res, { content: "All three logs read. DONE" }, 3_000);
+          } else {
+            sse(res, readCall(reads + 1, `${"abc"[reads]}.log`), promptTokens);
+          }
+        });
+      },
+    });
+    await smallWindow();
+
+    const { result, events } = await run();
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("DONE");
+
+    const summaryAt = requests.findIndex(isSummaryRequest);
+    expect(summaryAt).toBeGreaterThan(0);
+    const summaryRequest = requests[summaryAt];
+    const before = requests[summaryAt - 1];
+    const after = requests[summaryAt + 1];
+
+    // The summary request is (a start of) the previous request plus the
+    // instruction, so the provider reads it from its cache
+    const folded = summaryRequest.slice(0, -1);
+    expect(folded).toEqual(before.slice(0, folded.length));
+    expect(JSON.stringify(folded)).toContain("A_LOG_START");
+
+    // The next request: the system prompt, the checkpoint, then the newest
+    // step verbatim, which the summary request didn't carry
+    expect(after[1].role).toBe("user");
+    expect(String(after[1].content)).toContain("[Checkpoint]");
+    expect(String(after[1].content)).toContain("CHECKPOINT_SUMMARY");
+    expect(String(after[1].content)).toContain("Read a.log, b.log and c.log");
+    const kept = after.slice(2);
+    expect(kept.map((m) => m.role)).toEqual(["assistant", "tool"]);
+    expect(JSON.stringify(kept)).toContain("C_LOG_START");
+    expect(JSON.stringify(folded)).not.toContain("C_LOG_START");
+    expect(JSON.stringify(after)).not.toContain("A_LOG_START");
+    // No "continue from the summary" turn: the model goes on from the tail
+    expect(JSON.stringify(after)).not.toContain("Continue from where");
+
+    const compaction = events.find(
+      (e) => e.name === "context.compaction" && e.attrs.outcome === "compacted",
+    );
+    expect(compaction.attrs).toMatchObject({
+      mode: "checkpoint",
+      trigger: "auto",
+      foldedMessages: expect.any(Number),
+      keptMessages: expect.any(Number),
+    });
+    const summaryCalls = events.filter(
+      (e) => e.name === "llm.request" && e.attrs.purpose === "summary",
+    );
+    expect(summaryCalls).toHaveLength(1);
+
+    // The session transcript holds each folded message once and the
+    // checkpoint in their place
+    const sessionsDir = path.join(context.testDir, ".continue", "sessions");
+    const [journal] = (await fs.readdir(sessionsDir)).filter((name) =>
+      name.endsWith(".jsonl"),
+    );
+    const lines = (await fs.readFile(path.join(sessionsDir, journal!), "utf-8"))
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    const fold = lines.find((line) => line.t === "fold");
+    expect(fold.item.summary).toBe(SUMMARY);
+    const puts = (marker: string) =>
+      lines.filter(
+        (line) =>
+          line.t === "put" && JSON.stringify(line.item).includes(marker),
+      );
+    // Folded (recall reads it back) and kept, each written once
+    expect(puts("A_LOG_START")).toHaveLength(1);
+    expect(puts("C_LOG_START")).toHaveLength(1);
+  }, 70000);
+
+  it("compacts and sends again once when the provider rejects a request as too long", async () => {
+    let rejected = false;
+    mockServer = await setupMockLLMTest(context, {
+      customHandler: (req, res) => {
+        let body = "";
+        req.on("data", (data) => (body += data));
+        req.on("end", () => {
+          const { messages } = JSON.parse(body) as { messages: Message[] };
+          requests.push(messages);
+          if (isSummaryRequest(messages)) {
+            sse(res, { content: SUMMARY }, 2_000);
+            return;
+          }
+          const reads = messages.filter((m) => m.role === "tool").length;
+          // After two reads the provider counts more than the window holds,
+          // though cn's estimate still fits
+          if (reads === 2 && !rejected) {
+            rejected = true;
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(
+              JSON.stringify({
+                error: {
+                  message:
+                    "This model's maximum context length is 8000 tokens. Please reduce the length of the messages.",
+                  type: "invalid_request_error",
+                  code: "context_length_exceeded",
+                },
+              }),
+            );
+            return;
+          }
+          if (reads >= 2) {
+            sse(res, { content: "Both logs read. DONE" }, 3_000);
+          } else {
+            sse(res, readCall(reads + 1, `${"ab"[reads]}.log`), 1_000);
+          }
+        });
+      },
+    });
+    await smallWindow();
+
+    const { result } = await run();
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("DONE");
+    const summaryAt = requests.findIndex(isSummaryRequest);
+    expect(summaryAt).toBeGreaterThan(0);
+    // The request sent again after the summary starts with the checkpoint
+    const resent = requests[summaryAt + 1];
+    expect(String(resent[1].content)).toContain("[Checkpoint]");
+    expect(requests.filter(isSummaryRequest)).toHaveLength(1);
+  }, 70000);
+});

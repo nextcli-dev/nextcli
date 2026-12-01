@@ -5,11 +5,24 @@ import type { ChatHistoryItem } from "core/index.js";
 import { ChatCompletionTool } from "openai/resources.mjs";
 
 import {
+  checkpointItem,
+  checkpointOutputCap,
+  checkpointPrompt,
+  leaveOutOlderOutputs,
+  planCheckpoint,
+} from "./checkpoint/compact.js";
+import { compactionMode, isCheckpointMode } from "./checkpoint/mode.js";
+import {
+  type CheckpointState,
+  sessionCheckpointState,
+} from "./checkpoint/state.js";
+import {
   describeFit,
   fitHistory,
   REQUEST_SAFETY_BUFFER,
 } from "./fitHistory.js";
 import type { AgentLoopBudget } from "./stream/agentLoopLimits.js";
+import { ContextOverflowError } from "./stream/contextOverflowError.js";
 import {
   requestTools,
   streamChatResponse,
@@ -34,8 +47,10 @@ export interface CompactionResult {
   compactionContent: string;
   /** Earlier messages the summary request had no room for; not in the summary */
   omittedMessages: number;
-  /** Tool outputs cut to their start in the summary request */
+  /** Tool outputs cut to their start, or left out, in the summary request */
   shortenedOutputs: number;
+  /** Checkpoint mode: what the summary folded and what stayed verbatim */
+  checkpoint?: { foldedMessages: number; keptMessages: number };
 }
 
 export interface CompactionCallbacks {
@@ -63,6 +78,8 @@ export interface CompactionOptions {
    * fit. The compaction's own by default (the /compact command).
    */
   budget?: AgentLoopBudget;
+  /** Checkpoint mode: the conversation's anchor; the session's by default */
+  checkpoint?: CheckpointState;
 }
 
 // A summary shorter than this can't carry the work forward
@@ -238,6 +255,7 @@ export async function compactChatHistory(
       "context.compaction",
       {
         trigger: options?.trigger ?? "manual",
+        mode: compactionMode(),
         outcome,
         tokensBefore,
         ...(result && {
@@ -249,6 +267,7 @@ export async function compactChatHistory(
           }),
           omittedMessages: result.omittedMessages,
           shortenedOutputs: result.shortenedOutputs,
+          ...result.checkpoint,
         }),
       },
       { ts: startedAt, dur: Date.now() - startedAt },
@@ -262,25 +281,49 @@ export async function compactChatHistory(
     throw error;
   };
 
+  // Checkpoint mode summarizes the older part and keeps the newest messages
+  // verbatim; with nothing older to fold it summarizes everything, as legacy
+  const plan = isCheckpointMode()
+    ? planCheckpoint({
+        chatHistory,
+        model,
+        state: options?.checkpoint ?? sessionCheckpointState(),
+        tools: next.tools,
+      })
+    : undefined;
+  // What follows the summary in the next request: the kept messages, then
+  // the caller's
+  const after: NextRequest = plan
+    ? { ...next, followedBy: [...plan.tail, ...next.followedBy] }
+    : next;
+
   // The summary replaces the session, so it must fit the next request: that
   // request's room caps the summary's length
-  const room = roomForSummary(model, next);
+  const room = roomForSummary(model, after);
   if (room < MIN_SUMMARY_TOKENS) {
-    fail(noRoomForSummary(model, next, room));
+    fail(noRoomForSummary(model, after, room));
   }
+  // A checkpoint's summary is always capped at its budget
+  const cap = Math.min(
+    room,
+    MAX_CAPPED_SUMMARY_TOKENS,
+    checkpointOutputCap(plan, model),
+  );
   const { model: summaryModel, thinkingOff } =
-    room < getModelMaxTokens(model)
-      ? withAnswerCap(model, Math.min(room, MAX_CAPPED_SUMMARY_TOKENS))
+    cap < getModelMaxTokens(model)
+      ? withAnswerCap(model, cap)
       : { model, thinkingOff: false };
 
   // Create a prompt to summarize the conversation
-  const compactionPrompt: ChatHistoryItem = {
-    message: {
-      role: "user" as const,
-      content: COMPACTION_PROMPT,
-    },
-    contextItems: [],
-  };
+  const compactionPrompt: ChatHistoryItem = plan
+    ? checkpointPrompt(plan)
+    : {
+        message: {
+          role: "user" as const,
+          content: COMPACTION_PROMPT,
+        },
+        contextItems: [],
+      };
 
   // The same check the summary request passes, which carries the turn's
   // tools. The instruction is counted but never kept as a turn.
@@ -292,23 +335,29 @@ export async function compactChatHistory(
       tools: next.tools,
       safetyBuffer: REQUEST_SAFETY_BUFFER,
     });
-  const fitted = fitHistory(
-    historySentToModel(chatHistory),
-    (history) => validate(history).isValid,
-  );
-  if (!fitted.fits) {
-    fail(
-      summaryRequestTooLong(
-        fitted.history,
-        model,
-        validate(fitted.history).error,
-      ),
-    );
-  }
-  if (fitted.removed > 0 || fitted.shortened > 0) {
-    logger.warn(`Compaction input too long: ${describeFit(fitted)}`);
-  }
-  const historyForCompaction = [...fitted.history, compactionPrompt];
+  // Inside the call's try a plain throw is traced once, by its catch
+  const fitInput = (
+    input: ChatHistoryItem[],
+    tooLong: (message: string) => never = fail,
+  ) => {
+    const fitted = fitHistory(input, (history) => validate(history).isValid);
+    if (!fitted.fits) {
+      tooLong(
+        summaryRequestTooLong(
+          fitted.history,
+          model,
+          validate(fitted.history).error,
+        ),
+      );
+    }
+    if (fitted.removed > 0 || fitted.shortened > 0) {
+      logger.warn(`Compaction input too long: ${describeFit(fitted)}`);
+    }
+    return fitted;
+  };
+  const input = plan ? plan.folded : historySentToModel(chatHistory);
+  let fitted = fitInput(input);
+  let omittedOutputs = 0;
 
   // Stream the compaction response (the service drives updates; the text it
   // returns is the summary)
@@ -323,13 +372,13 @@ export async function compactChatHistory(
     },
   };
 
-  try {
-    // With the system message and tools it was fit to: this turn's, so it
-    // reads the conversation from the provider's cache, and not files the
-    // agent may have edited since. The summary is the text of the call it
-    // returns: a call whose answer it drops streamed text as well.
-    const compactionContent = await streamChatResponse(
-      historyForCompaction,
+  // With the system message and tools it was fit to: this turn's, so it
+  // reads the conversation from the provider's cache, and not files the
+  // agent may have edited since. The summary is the text of the call it
+  // returns: a call whose answer it drops streamed text as well.
+  const summarize = (history: ChatHistoryItem[]) =>
+    streamChatResponse(
+      [...history, compactionPrompt],
       summaryModel,
       llmApi,
       controller,
@@ -344,6 +393,30 @@ export async function compactChatHistory(
       },
     );
 
+  // Checkpoint mode, when the provider still finds the request too long: the
+  // older tool outputs left out, then the fit again, then one more call
+  const summarizeWithRetry = async () => {
+    try {
+      return await summarize(fitted.history);
+    } catch (error) {
+      const shrunk =
+        plan && error instanceof ContextOverflowError
+          ? leaveOutOlderOutputs(fitted.history)
+          : undefined;
+      if (!shrunk) {
+        throw error;
+      }
+      omittedOutputs = shrunk.omitted;
+      fitted = fitInput(shrunk.history, (message) => {
+        throw new Error(message);
+      });
+      return summarize(fitted.history);
+    }
+  };
+
+  try {
+    const compactionContent = await summarizeWithRetry();
+
     // An aborted stream returns its partial text: never keep it
     if (controller.signal.aborted) {
       const cancelled = new Error("Compaction cancelled");
@@ -352,20 +425,26 @@ export async function compactChatHistory(
     }
 
     // The system prompt isn't part of the history (role:"system" items are
-    // TUI notices), so the summary is the whole compacted history
-    const compactionMessage: ChatHistoryItem = {
-      message: {
-        role: "assistant",
-        content: compactionContent,
-      },
-      contextItems: [],
-      conversationSummary: compactionContent,
-    };
+    // TUI notices), so the summary is the whole compacted history, or, for a
+    // checkpoint, its first item
+    const compactionMessage: ChatHistoryItem = plan
+      ? checkpointItem(plan, compactionContent)
+      : {
+          message: {
+            role: "assistant",
+            content: compactionContent,
+          },
+          contextItems: [],
+          conversationSummary: compactionContent,
+        };
+    const compactedHistory = plan
+      ? [compactionMessage, ...plan.tail]
+      : [compactionMessage];
 
     // Catches a provider that ignores max_tokens, or estimate drift. Callers
     // write only what this returns.
     const nextCheck = validateContextLength({
-      chatHistory: [compactionMessage, ...next.followedBy],
+      chatHistory: [...compactedHistory, ...next.followedBy],
       model,
       systemMessage,
       tools: next.tools,
@@ -377,12 +456,18 @@ export async function compactChatHistory(
       );
     }
 
-    const result = {
-      compactedHistory: [compactionMessage],
+    const result: CompactionResult = {
+      compactedHistory,
       compactionContent,
       compactionIndex: 0,
       omittedMessages: fitted.removed,
-      shortenedOutputs: fitted.shortened,
+      shortenedOutputs: fitted.shortened + omittedOutputs,
+      ...(plan && {
+        checkpoint: {
+          foldedMessages: plan.folded.length,
+          keptMessages: plan.tail.length,
+        },
+      }),
     };
     traceCompaction("compacted", result);
     return result;
@@ -415,10 +500,18 @@ export function findCompactionIndex(
  * request (it is in neither the summary nor the session)
  */
 export function compactionDoneMessage(
-  result: Pick<CompactionResult, "omittedMessages" | "shortenedOutputs">,
+  result: Pick<
+    CompactionResult,
+    "omittedMessages" | "shortenedOutputs" | "checkpoint"
+  >,
   auto = false,
 ): string {
-  const done = `Chat history ${auto ? "auto-" : ""}compacted successfully.`;
+  const { checkpoint } = result;
+  const plural = (n: number, word: string) =>
+    `${n} ${word}${n === 1 ? "" : "s"}`;
+  const done = checkpoint
+    ? `Checkpoint: ${plural(checkpoint.foldedMessages, "earlier message")} summarized, the last ${plural(checkpoint.keptMessages, "message")} kept as they were.`
+    : `Chat history ${auto ? "auto-" : ""}compacted successfully.`;
   const lost = describeFit({
     removed: result.omittedMessages,
     shortened: result.shortenedOutputs,
@@ -497,6 +590,14 @@ export function autoCompactThreshold(model: ModelConfig): {
   };
 }
 
+/** The error for an output reserve that leaves the window no room for input */
+export function noInputRoomMessage(
+  maxTokens: number,
+  contextLimit: number,
+): string {
+  return `max_tokens (${maxTokens}) leaves no room for input in a ${contextLimit}-token context window. Lower maxTokens or raise contextLength in your configuration.`;
+}
+
 /**
  * Check if the chat history exceeds the auto-compact threshold.
  * Accounts for system message and tool definitions in the calculation.
@@ -516,9 +617,7 @@ export function shouldAutoCompact(params: AutoCompactParams): boolean {
     autoCompactThreshold(model);
 
   if (compactionThreshold <= 0) {
-    throw new Error(
-      `max_tokens (${maxTokens}) leaves no room for input in a ${contextLimit}-token context window. Lower maxTokens or raise contextLength in your configuration.`,
-    );
+    throw new Error(noInputRoomMessage(maxTokens, contextLimit));
   }
 
   const toolTokens = tools ? countToolDefinitionTokens(tools) : 0;

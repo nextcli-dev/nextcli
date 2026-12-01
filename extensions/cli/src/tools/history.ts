@@ -6,6 +6,7 @@ import {
   type HistoryOutline,
 } from "@nextcli/context/history-store";
 
+import { services } from "../services/index.js";
 import { getCurrentSession, getSessionDir } from "../session.js";
 
 import { formatToolArgument } from "./formatters.js";
@@ -64,8 +65,12 @@ export const searchHistoryTool: Tool = {
   },
   readonly: true,
   isBuiltIn: true,
-  // Other projects' transcripts would go to this model's provider
-  requiresHumanApproval: (args) => args.scope === "all",
+  // Other projects' transcripts would go to this model's provider. With
+  // nobody present (a review of an untrusted pull request) only this
+  // session's: a headless run refuses a call that needs approval.
+  requiresHumanApproval: (args) =>
+    args.scope === "all" ||
+    (args.scope === "workspace" && services.toolPermissions.isHeadless()),
   preprocess: async (args) => {
     const query = typeof args.query === "string" ? args.query.trim() : "";
     if (!query) {

@@ -122,6 +122,43 @@ describe.each(modes)("HistoryStore (fts: %s)", (fts) => {
     expect(byPath.basic).toBe(!fts);
   });
 
+  it("finds a checkpoint's folded turns and its verbatim tail once each", async () => {
+    const turns = [
+      user("Fix the config loader"),
+      read("src/config/loadConfig.ts", "throws ENOENT_CONFIG_MISSING"),
+      user("now the TAIL_MARKER tests"),
+      reply("tests pass"),
+    ];
+    save("s1", turns);
+    save("s1", [summary("Summary: loader fixed"), ...turns.slice(2)]);
+    const store = await open(fts);
+
+    const folded = await store.search({
+      text: "ENOENT_CONFIG_MISSING",
+      limit: 5,
+    });
+    expect(folded.hits.map((h) => [h.ord, h.state])).toEqual([[1, "folded"]]);
+    const tail = await store.search({ text: "TAIL_MARKER", limit: 5 });
+    expect(tail.hits.map((h) => [h.ord, h.state])).toEqual([[2, "live"]]);
+
+    const { items } = await store.read("s1", 0, 10);
+    expect(items.map((i) => [i.ord, i.state])).toEqual([
+      [0, "folded"],
+      [1, "folded"],
+      [2, "live"],
+      [3, "live"],
+      [4, "live"],
+    ]);
+    expect(items[4].text).toContain("Summary: loader fixed");
+
+    const outline = await store.outline("s1");
+    expect(outline.items.map((i) => [i.ord, i.kind, i.state])).toEqual([
+      [0, "user", "folded"],
+      [2, "user", "live"],
+      [4, "summary", "live"],
+    ]);
+  });
+
   it("leaves undone turns out of the results", async () => {
     save("s1", [user("first"), reply("keep this answer")]);
     save("s1", [user("first"), reply("keep this answer"), user("undone ask")]);

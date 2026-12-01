@@ -1,0 +1,488 @@
+import { ModelConfig } from "@nextcli/config-yaml";
+import {
+  DecisionReason,
+  MAX_COMPACTIONS_PER_TURN,
+  onCompacted,
+} from "@nextcli/context";
+import { BaseLlmApi } from "@nextcli/openai-adapters";
+import type { ChatHistoryItem } from "core/index.js";
+import type { ChatCompletionChunk } from "openai/resources/chat/completions.mjs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { compactChatHistory, compactionDoneMessage } from "../compaction.js";
+import { handleAutoCompaction } from "../stream/streamChatResponse.autoCompaction.js";
+import { countTotalInputTokens } from "../util/tokenizer.js";
+
+import {
+  CompactionMode,
+  parseCompactionMode,
+  resetCompactionMode,
+} from "./mode.js";
+import {
+  type CheckpointState,
+  createCheckpointState,
+  policyFor,
+  recordAnchor,
+  requestTokens,
+} from "./state.js";
+
+const trace = vi.hoisted(() => ({
+  events: [] as { name: string; attrs: Record<string, unknown> }[],
+}));
+
+vi.mock("../trace/trace.js", () => ({
+  traceEnabled: () => true,
+  withTraceChain: (loop: unknown) => loop,
+  currentTraceChain: () => ({}),
+  traceEvent: (name: string, attrs: Record<string, unknown>) => {
+    if (name === "context.compaction") {
+      trace.events.push({ name, attrs });
+    }
+  },
+}));
+
+vi.mock("../services/index.js", () => ({
+  services: {
+    mcp: { getState: vi.fn(() => ({ tools: [] })) },
+    systemMessage: {
+      getSystemMessage: vi.fn(() => Promise.resolve("System prompt")),
+    },
+    toolPermissions: {
+      getState: vi.fn(() => ({ currentMode: "enabled" })),
+      isHeadless: vi.fn(() => true),
+    },
+    chatHistory: { isReady: vi.fn(() => false) },
+  },
+}));
+
+vi.mock("../stream/handleToolCalls.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../stream/handleToolCalls.js")>()),
+  getRequestTools: vi.fn(async () => []),
+}));
+
+vi.mock("../session.js", () => ({
+  updateSessionHistory: vi.fn(),
+  trackSessionUsage: vi.fn(),
+  getSessionUsage: vi.fn(() => ({
+    promptTokens: 0,
+    completionTokens: 0,
+    totalCost: 0,
+  })),
+}));
+
+vi.mock("../util/logger.js", () => ({
+  logger: {
+    trace: vi.fn(),
+    verbose: vi.fn(),
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+  },
+}));
+
+const user = (content: string): ChatHistoryItem => ({
+  message: { role: "user", content },
+  contextItems: [],
+});
+const assistant = (content: string): ChatHistoryItem => ({
+  message: { role: "assistant", content },
+  contextItems: [],
+});
+let callIds = 0;
+/** An assistant step whose tool ran, with its output on the item (cn) */
+const step = (
+  name: string,
+  args: Record<string, unknown>,
+  output: string,
+  status = "done",
+): ChatHistoryItem => {
+  const id = `call-${name}-${++callIds}`;
+  return {
+    message: {
+      role: "assistant",
+      content: "",
+      toolCalls: [
+        {
+          id,
+          type: "function",
+          function: { name, arguments: JSON.stringify(args) },
+        },
+      ],
+    },
+    contextItems: [],
+    toolCallStates: [
+      {
+        toolCallId: id,
+        toolCall: {
+          id,
+          type: "function",
+          function: { name, arguments: JSON.stringify(args) },
+        },
+        status,
+        parsedArgs: args,
+        output: [{ name, description: "", content: output }],
+      },
+    ],
+  } as unknown as ChatHistoryItem;
+};
+
+const words = (word: string, n: number) => ` ${word}`.repeat(n);
+
+// threshold 14,400 (20,000 − 2,000 reserve − 3,600 buffer), tail 2,880,
+// summary budget 1,440 and its output cap 1,800
+const model = {
+  name: "small",
+  provider: "openai",
+  model: "gpt-4o",
+  defaultCompletionOptions: { contextLength: 20_000, maxTokens: 2_000 },
+} as ModelConfig;
+
+const chunk = (content: string): ChatCompletionChunk => ({
+  id: "1",
+  object: "chat.completion.chunk",
+  created: 0,
+  model: "gpt-4o",
+  choices: [{ index: 0, delta: { content }, finish_reason: null }],
+});
+
+type StreamBody = {
+  messages: { role: string; content: unknown }[];
+  max_tokens?: number;
+};
+
+/** What each request to the provider sent, as text per message */
+function sent(llmApi: BaseLlmApi): StreamBody[] {
+  return vi
+    .mocked(llmApi.chatCompletionStream)
+    .mock.calls.map(([body]) => body as unknown as StreamBody);
+}
+const text = (body: StreamBody) => JSON.stringify(body.messages);
+
+describe("parseCompactionMode", () => {
+  it("reads checkpoint and legacy, in any case, and takes anything else as legacy", () => {
+    expect(parseCompactionMode("checkpoint")).toBe(CompactionMode.Checkpoint);
+    expect(parseCompactionMode(" Checkpoint ")).toBe(CompactionMode.Checkpoint);
+    expect(parseCompactionMode("legacy")).toBe(CompactionMode.Legacy);
+    expect(parseCompactionMode(undefined)).toBe(CompactionMode.Legacy);
+    expect(parseCompactionMode("")).toBe(CompactionMode.Legacy);
+    expect(parseCompactionMode("checkpoints")).toBe(CompactionMode.Legacy);
+  });
+});
+
+describe("checkpoint compaction", () => {
+  let llmApi: BaseLlmApi;
+  let summary: string;
+  const task = user("Fix the TASK_MARKER bug in src/a.ts");
+  const edit = step(
+    "Edit",
+    { file_path: "src/a.ts", old_string: "a", new_string: "b" },
+    words("edited", 3_000),
+  );
+  const earlyReply = assistant(words("reasoning", 3_000));
+  const nextAsk = user("now the NEXT_ASK part");
+  const lastReply = assistant(words("done", 400));
+  const history = [task, edit, earlyReply, nextAsk, lastReply];
+
+  beforeEach(() => {
+    process.env.NEXTCLI_COMPACTION = "checkpoint";
+    resetCompactionMode();
+    trace.events = [];
+    summary = "## Goal\nFix the bug";
+    llmApi = {
+      chatCompletionStream: vi.fn().mockImplementation(async function* () {
+        yield chunk(summary);
+      }),
+    } as unknown as BaseLlmApi;
+  });
+
+  afterEach(() => {
+    delete process.env.NEXTCLI_COMPACTION;
+    resetCompactionMode();
+  });
+
+  it("summarizes the older messages and keeps the newest verbatim after a user checkpoint", async () => {
+    const result = await compactChatHistory(history, model, llmApi, {
+      checkpoint: createCheckpointState(),
+    });
+
+    const [checkpoint, ...tail] = result.compactedHistory;
+    expect(tail).toEqual([nextAsk, lastReply]);
+    // The same objects: the kept messages are not copied or changed
+    expect(tail[0]).toBe(nextAsk);
+    expect(checkpoint.message.role).toBe("user");
+    expect(checkpoint.conversationSummary).toBe(summary);
+    const content = checkpoint.message.content as string;
+    expect(content).toContain("[Checkpoint] 3 earlier messages were folded");
+    // The exact facts survive the summary
+    expect(content).toContain("Fix the TASK_MARKER bug in src/a.ts");
+    expect(content).toContain('"src/a.ts"');
+    expect(content).toContain(summary);
+    expect(result.checkpoint).toEqual({ foldedMessages: 3, keptMessages: 2 });
+    expect(compactionDoneMessage(result, true)).toBe(
+      "Checkpoint: 3 earlier messages summarized, the last 2 messages kept as they were.",
+    );
+    expect(trace.events.at(-1)?.attrs).toMatchObject({
+      mode: "checkpoint",
+      outcome: "compacted",
+      foldedMessages: 3,
+      keptMessages: 2,
+    });
+  });
+
+  it("asks for the summary with only the folded messages, the checkpoint instruction and a capped output", async () => {
+    await compactChatHistory(history, model, llmApi, {
+      checkpoint: createCheckpointState(),
+    });
+
+    const [request] = sent(llmApi);
+    // The kept messages are not part of the summary request
+    expect(text(request)).toContain("TASK_MARKER");
+    expect(text(request)).not.toContain("NEXT_ASK");
+    const last = request.messages.at(-1)!;
+    expect(last.role).toBe("user");
+    expect(String(last.content)).toContain("Write a checkpoint");
+    // The summary budget (10% of the threshold) with a quarter on top
+    expect(request.max_tokens).toBe(1_800);
+  });
+
+  it("replaces an earlier checkpoint, carrying its facts, when it compacts again", async () => {
+    const first = await compactChatHistory(history, model, llmApi, {
+      checkpoint: createCheckpointState(),
+    });
+    summary = "## Goal\nFix the bug, second pass";
+    const longer = [
+      ...first.compactedHistory,
+      assistant(words("more", 3_000)),
+      user("the LAST_ASK"),
+      assistant("ok"),
+    ];
+
+    const second = await compactChatHistory(longer, model, llmApi, {
+      checkpoint: createCheckpointState(),
+    });
+
+    expect(String(sent(llmApi)[1].messages.at(-1)!.content)).toContain(
+      "Write a new checkpoint that replaces it",
+    );
+    const content = second.compactedHistory[0].message.content as string;
+    // The task came from the first checkpoint's facts, not a message
+    expect(content).toContain("Fix the TASK_MARKER bug in src/a.ts");
+    expect(content).toContain('"src/a.ts"');
+    // The earlier checkpoint is replaced, not counted as a folded message
+    expect(content).toContain("[Checkpoint] 3 earlier messages were folded");
+    expect(
+      second.compactedHistory.filter((i) => i.conversationSummary),
+    ).toHaveLength(1);
+  });
+
+  it("summarizes everything, as legacy, when there is nothing older to fold", async () => {
+    const legacySummary = {
+      ...assistant("Earlier summary"),
+      conversationSummary: "Earlier summary",
+    };
+
+    const result = await compactChatHistory(
+      [legacySummary, user("Continue")],
+      model,
+      llmApi,
+      { checkpoint: createCheckpointState() },
+    );
+
+    expect(result.compactedHistory).toHaveLength(1);
+    expect(result.compactedHistory[0].message.role).toBe("assistant");
+    expect(result.checkpoint).toBeUndefined();
+  });
+
+  it("leaves older tool outputs out and asks once more when the provider finds the summary request too long", async () => {
+    let calls = 0;
+    vi.mocked(llmApi.chatCompletionStream).mockImplementation(
+      async function* () {
+        calls++;
+        if (calls === 1) {
+          throw new Error(
+            "This model's maximum context length is 20000 tokens",
+          );
+        }
+        yield chunk(summary);
+      },
+    );
+    const steps = [
+      task,
+      step("Read", { path: "a" }, `FIRST_OUTPUT${words("a", 1_500)}`),
+      step("Read", { path: "b" }, `SECOND_OUTPUT${words("b", 1_500)}`),
+      step("Read", { path: "c" }, `THIRD_OUTPUT${words("c", 1_500)}`),
+      step("Read", { path: "d" }, `FOURTH_OUTPUT${words("d", 1_500)}`),
+      user("the next ask"),
+      assistant("ok"),
+    ];
+
+    const result = await compactChatHistory(steps, model, llmApi, {
+      checkpoint: createCheckpointState(),
+    });
+
+    const [, retry] = sent(llmApi);
+    expect(text(retry)).not.toContain("FIRST_OUTPUT");
+    expect(text(retry)).toContain("output left out of this summary request");
+    // The two newest folded outputs stay whole; the fourth is in the tail,
+    // never part of the summary request
+    expect(text(retry)).toContain("SECOND_OUTPUT");
+    expect(text(retry)).toContain("THIRD_OUTPUT");
+    expect(text(retry)).not.toContain("FOURTH_OUTPUT");
+    expect(result.shortenedOutputs).toBeGreaterThan(0);
+    expect(compactionDoneMessage(result)).toContain(
+      "To fit the summary request",
+    );
+  });
+
+  it("fails with the conversation unchanged when the provider rejects the request again", async () => {
+    vi.mocked(llmApi.chatCompletionStream).mockImplementation(
+      async function* () {
+        throw new Error("This model's maximum context length is 20000 tokens");
+      },
+    );
+    const steps = [
+      task,
+      step("Read", { path: "a" }, words("a", 1_500)),
+      step("Read", { path: "b" }, words("b", 1_500)),
+      step("Read", { path: "c" }, words("c", 1_500)),
+      step("Read", { path: "d" }, words("d", 1_500)),
+      user("the next ask"),
+      assistant("ok"),
+    ];
+    const before = structuredClone(steps);
+
+    await expect(
+      compactChatHistory(steps, model, llmApi, {
+        checkpoint: createCheckpointState(),
+      }),
+    ).rejects.toThrow("Context length exceeded");
+    expect(sent(llmApi)).toHaveLength(2);
+    expect(steps).toEqual(before);
+    expect(trace.events.at(-1)?.attrs).toMatchObject({ outcome: "failed" });
+  });
+});
+
+describe("the checkpoint trigger", () => {
+  let llmApi: BaseLlmApi;
+  let state: CheckpointState;
+  const policy = policyFor(model);
+  // Under the 14,400 threshold by cn's estimate
+  const history = [
+    user("Fix the TASK_MARKER bug"),
+    assistant(words("reasoning", 9_000)),
+    user("the NEXT_ASK"),
+    assistant(words("done", 1_000)),
+    user("go on"),
+  ];
+  const shape = { model, systemMessage: "System prompt", tools: [] };
+  const estimate = countTotalInputTokens({ ...shape, chatHistory: history });
+
+  beforeEach(() => {
+    process.env.NEXTCLI_COMPACTION = "checkpoint";
+    resetCompactionMode();
+    trace.events = [];
+    state = createCheckpointState();
+    llmApi = {
+      chatCompletionStream: vi.fn().mockImplementation(async function* () {
+        yield chunk("## Goal\nThe summary");
+      }),
+    } as unknown as BaseLlmApi;
+  });
+
+  afterEach(() => {
+    delete process.env.NEXTCLI_COMPACTION;
+    resetCompactionMode();
+  });
+
+  const compact = () =>
+    handleAutoCompaction(history, model, llmApi, {
+      isHeadless: true,
+      ...shape,
+      checkpoint: state,
+    });
+
+  it("stays below the threshold by cn's estimate", () => {
+    expect(estimate).toBeLessThan(policy.threshold);
+    expect(estimate * 1.5).toBeGreaterThan(policy.threshold);
+  });
+
+  it("compacts when the provider's count is over the threshold though the estimate is under it", async () => {
+    // The provider counted half again what cn estimated for the same request
+    recordAnchor(state, {
+      ...shape,
+      chatHistory: history.slice(0, 4),
+      estimate: estimate - 10,
+      promptTokens: Math.ceil((estimate - 10) * 1.5),
+    });
+    expect(
+      requestTokens(state, { ...shape, chatHistory: history }).tokens,
+    ).toBeGreaterThanOrEqual(policy.threshold);
+
+    const result = await compact();
+
+    expect(result.wasCompacted).toBe(true);
+    expect(result.keptMessages).toBeGreaterThan(0);
+    expect(result.chatHistory.at(-1)).toBe(history.at(-1));
+  });
+
+  it("does nothing by the estimate alone, with no measured count", async () => {
+    const result = await compact();
+
+    expect(result.wasCompacted).toBe(false);
+    expect(llmApi.chatCompletionStream).not.toHaveBeenCalled();
+  });
+
+  it("stops after three compactions in a turn and leaves the history as it is", async () => {
+    for (let i = 0; i < MAX_COMPACTIONS_PER_TURN; i++) {
+      state.engine = onCompacted(state.engine, 1_000, policy);
+    }
+
+    const result = await handleAutoCompaction(history, model, llmApi, {
+      isHeadless: true,
+      ...shape,
+      checkpoint: state,
+      force: true,
+    });
+
+    expect(result).toMatchObject({ wasCompacted: false, chatHistory: history });
+    expect(llmApi.chatCompletionStream).not.toHaveBeenCalled();
+    expect(trace.events.at(-1)?.attrs).toMatchObject({
+      mode: "checkpoint",
+      outcome: "blocked",
+      reason: DecisionReason.TurnLimit,
+    });
+  });
+
+  it("pauses for three calls after a failed compaction", async () => {
+    vi.mocked(llmApi.chatCompletionStream).mockImplementation(
+      async function* () {
+        yield chunk("");
+      },
+    );
+
+    const failed = await handleAutoCompaction(history, model, llmApi, {
+      isHeadless: true,
+      ...shape,
+      checkpoint: state,
+      force: true,
+    });
+    expect(failed.wasCompacted).toBe(false);
+    const calls = vi.mocked(llmApi.chatCompletionStream).mock.calls.length;
+
+    const next = await handleAutoCompaction(history, model, llmApi, {
+      isHeadless: true,
+      ...shape,
+      checkpoint: state,
+      force: true,
+    });
+    expect(next.wasCompacted).toBe(false);
+    expect(vi.mocked(llmApi.chatCompletionStream).mock.calls.length).toBe(
+      calls,
+    );
+    expect(trace.events.at(-1)?.attrs).toMatchObject({
+      outcome: "blocked",
+      reason: DecisionReason.Cooldown,
+    });
+  });
+});

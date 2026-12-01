@@ -200,6 +200,42 @@ describe("summarizeTrace", () => {
     });
   });
 
+  it("takes summary calls by their purpose tag, not a subagent's call made meanwhile", () => {
+    fs.writeFileSync(
+      path.join(dir, "eval-t1-run1.jsonl"),
+      [
+        line("llm.request", { usage: { prompt_tokens: 100 } }, 1),
+        // A subagent's call inside the compaction's time window
+        line("llm.request", { usage: { prompt_tokens: 50 }, costUsd: 1 }, 10),
+        line(
+          "llm.request",
+          { usage: { prompt_tokens: 90 }, purpose: "summary", costUsd: 2 },
+          11,
+        ),
+        JSON.stringify({
+          ts: 9,
+          dur: 5,
+          name: "context.compaction",
+          attrs: { outcome: "compacted", foldedMessages: 12 },
+        }),
+        // A check the engine's limits stopped: no compaction ran
+        JSON.stringify({
+          ts: 20,
+          name: "context.compaction",
+          attrs: { outcome: "blocked", reason: "cooldown" },
+        }),
+      ].join("\n") + "\n",
+    );
+
+    expect(summarizeTrace(dir, "eval-t1", dir)).toMatchObject({
+      compactions: 1,
+      compactionsBlocked: 1,
+      foldedMessages: 12,
+      compactionRequests: 1,
+      compactionCostUsd: 2,
+    });
+  });
+
   it("skips a request file cut short by a killed run", () => {
     request("eval-t1", 1, ["call_1"]);
     fs.writeFileSync(

@@ -119,6 +119,62 @@ describe("syncJournal", () => {
     expect(replayed().live).toHaveLength(2);
   });
 
+  it("folds only what a checkpoint summarizes and keeps its verbatim tail once", () => {
+    const turns = [
+      user("Fix src/auth.ts"),
+      reply("ENOENT in loadConfig"),
+      user("keep the API"),
+      reply("done"),
+    ];
+    syncJournal(journal, turns);
+    const checkpoint = summary("Summary of the first two turns");
+    syncJournal(journal, [checkpoint, ...turns.slice(2)]);
+
+    expect(lines().map((l) => l.t)).toEqual([
+      "head",
+      "put",
+      "put",
+      "put",
+      "put",
+      "fold",
+    ]);
+    expect(lines()[5]).toMatchObject({
+      t: "fold",
+      from: 0,
+      n: 2,
+      h: itemHash(checkpoint),
+      item: { summary: "Summary of the first two turns" },
+    });
+    // The tail is never written again, and the replay is the history
+    const replay = replayed();
+    expect(replay.live).toEqual([checkpoint, ...turns.slice(2)].map(itemHash));
+    expect(replay.summaries[0]).toBe("Summary of the first two turns");
+
+    // A new turn after it is a plain put; a second checkpoint folds again
+    syncJournal(journal, [checkpoint, ...turns.slice(2), user("next")]);
+    expect(lines().at(-1)).toMatchObject({ t: "put", i: 3 });
+    const second = summary("Summary up to keep the API");
+    syncJournal(journal, [second, turns[3], user("next")]);
+    expect(lines().at(-1)).toMatchObject({ t: "fold", from: 0, n: 2 });
+    expect(replayed().live).toEqual(
+      [second, turns[3], user("next")].map(itemHash),
+    );
+  });
+
+  it("puts what follows a checkpoint's tail", () => {
+    const turns = [user("a"), reply("b"), user("c"), reply("d")];
+    syncJournal(journal, turns);
+    const checkpoint = summary("Summary of a and b");
+    syncJournal(journal, [checkpoint, ...turns.slice(2), user("e")]);
+    expect(lines().slice(5)).toMatchObject([
+      { t: "fold", from: 0, n: 2 },
+      { t: "put", i: 3, item: { content: "e" } },
+    ]);
+    expect(replayed().live).toEqual(
+      [checkpoint, ...turns.slice(2), user("e")].map(itemHash),
+    );
+  });
+
   it("records an undo as a cut and a redo as the same items again", () => {
     const turns = [user("a"), reply("b"), user("c"), reply("d")];
     syncJournal(journal, turns);

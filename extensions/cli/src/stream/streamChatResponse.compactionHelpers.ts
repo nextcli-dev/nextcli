@@ -3,7 +3,10 @@ import { BaseLlmApi } from "@nextcli/openai-adapters";
 import type { ChatHistoryItem } from "core/index.js";
 import type { ChatCompletionTool } from "openai/resources/chat/completions.mjs";
 
+import { isCheckpointMode } from "../checkpoint/mode.js";
+import type { CheckpointState } from "../checkpoint/state.js";
 import { services } from "../services/index.js";
+import { updateSessionHistory } from "../session.js";
 import { ToolCall } from "../tools/index.js";
 import { logger } from "../util/logger.js";
 import { validateContextLength } from "../util/tokenizer.js";
@@ -28,12 +31,15 @@ export interface CompactionHelperOptions {
   abortController?: AbortController;
   /** The run's limits, which a second summary call must fit */
   budget?: AgentLoopBudget;
+  /** Checkpoint mode: the run's anchor and engine state */
+  checkpoint?: CheckpointState;
 }
 
 /**
  * What follows the summary in the next request: the user turn that
- * commitCompacted appends. Not built with resumeAfterCompaction, which
- * writes to the history service.
+ * commitCompacted appends after a summary of everything. A checkpoint gets
+ * none, so sizing it for one leaves a little room. Not built with
+ * resumeAfterCompaction, which writes to the history service.
  */
 const NEXT_AFTER_SUMMARY: ChatHistoryItem[] = [
   {
@@ -53,7 +59,9 @@ function historyService() {
 
 /**
  * Makes a compacted history the conversation: writes it to the history
- * service when there is one, then adds the user turn the next call answers.
+ * service when there is one, then, after a summary of everything, adds the
+ * user turn the next call answers. A checkpoint that kept the newest
+ * messages verbatim needs none: the model goes on from them.
  * The notices the compaction added to the service (starting, done), the
  * system items past `noticesFrom`, follow the summary; requests leave them
  * out. Earlier notices go with the turns the summary replaced.
@@ -61,10 +69,18 @@ function historyService() {
 function commitCompacted(
   compacted: ChatHistoryItem[],
   noticesFrom: number,
+  /** A checkpoint kept the newest messages after its summary */
+  keptTail = false,
 ): ChatHistoryItem[] {
   const chatHistorySvc = historyService();
   let base = compacted;
   if (chatHistorySvc) {
+    // A headless run saves the session only at the end of a turn, so the
+    // messages a checkpoint folds mid-turn would never reach the transcript
+    // the recall tools read. Save them first; the fold then follows them.
+    if (keptTail && chatHistorySvc.isRemoteMode()) {
+      updateSessionHistory(chatHistorySvc.getHistory());
+    }
     const notices = chatHistorySvc
       .getHistory()
       .slice(noticesFrom)
@@ -72,7 +88,7 @@ function commitCompacted(
     chatHistorySvc.setHistory([...compacted, ...notices]);
     base = chatHistorySvc.getHistory();
   }
-  return resumeAfterCompaction(base);
+  return keptTail ? base : resumeAfterCompaction(base);
 }
 
 /** Where the notices a compaction is about to add will start */
@@ -104,24 +120,32 @@ export async function handlePreApiCompaction(
   }
 
   const noticesFrom = historyLength();
-  const { wasCompacted, chatHistory: preCompactHistory } =
-    await handleAutoCompaction(chatHistory, model, llmApi, {
-      isHeadless,
-      callbacks: {
-        onSystemMessage: callbacks?.onSystemMessage,
-        onContent: callbacks?.onContent,
-      },
-      systemMessage,
-      tools,
-      abortController,
-      budget,
-      followedBy: NEXT_AFTER_SUMMARY,
-    });
+  const {
+    wasCompacted,
+    chatHistory: preCompactHistory,
+    keptMessages,
+  } = await handleAutoCompaction(chatHistory, model, llmApi, {
+    isHeadless,
+    callbacks: {
+      onSystemMessage: callbacks?.onSystemMessage,
+      onContent: callbacks?.onContent,
+    },
+    systemMessage,
+    tools,
+    abortController,
+    budget,
+    followedBy: NEXT_AFTER_SUMMARY,
+    checkpoint: options.checkpoint,
+  });
 
   if (wasCompacted) {
     logger.debug("Pre-API compaction occurred, updating chat history");
     return {
-      chatHistory: commitCompacted(preCompactHistory, noticesFrom),
+      chatHistory: commitCompacted(
+        preCompactHistory,
+        noticesFrom,
+        !!keptMessages,
+      ),
       wasCompacted: true,
     };
   }
@@ -149,8 +173,10 @@ export async function handlePostToolValidation(
     budget,
   } = options;
 
-  // Never compact inside a compaction
-  if (isCompacting || toolCalls.length === 0) {
+  // Never compact inside a compaction. Checkpoint mode counts the provider's
+  // tokens in the normal check that follows, which compacts well before the
+  // window is full.
+  if (isCompacting || toolCalls.length === 0 || isCheckpointMode()) {
     return { chatHistory, wasCompacted: false };
   }
 
@@ -185,6 +211,7 @@ export async function handlePostToolValidation(
       wasCompacted,
       chatHistory: compactedHistory,
       error,
+      keptMessages,
     } = await handleAutoCompaction(chatHistory, model, llmApi, {
       isHeadless,
       callbacks: {
@@ -196,6 +223,7 @@ export async function handlePostToolValidation(
       abortController,
       budget,
       followedBy: NEXT_AFTER_SUMMARY,
+      checkpoint: options.checkpoint,
     });
 
     // Escape during the compaction: the turn stops, nothing to fix
@@ -214,7 +242,11 @@ export async function handlePostToolValidation(
     // compactChatHistory already checked that this request fits
     logger.info("Compacted after tool overflow");
     return {
-      chatHistory: commitCompacted(compactedHistory, noticesFrom),
+      chatHistory: commitCompacted(
+        compactedHistory,
+        noticesFrom,
+        !!keptMessages,
+      ),
       wasCompacted: true,
     };
   }
@@ -256,26 +288,77 @@ export async function handleNormalAutoCompaction(
   }
 
   const noticesFrom = historyLength();
-  const { wasCompacted, chatHistory: updatedChatHistory } =
-    await handleAutoCompaction(chatHistory, model, llmApi, {
-      isHeadless,
-      callbacks: {
-        onSystemMessage: callbacks?.onSystemMessage,
-        onContent: callbacks?.onContent,
-      },
-      systemMessage,
-      tools,
-      abortController,
-      budget,
-      followedBy: NEXT_AFTER_SUMMARY,
-    });
+  const {
+    wasCompacted,
+    chatHistory: updatedChatHistory,
+    keptMessages,
+  } = await handleAutoCompaction(chatHistory, model, llmApi, {
+    isHeadless,
+    callbacks: {
+      onSystemMessage: callbacks?.onSystemMessage,
+      onContent: callbacks?.onContent,
+    },
+    systemMessage,
+    tools,
+    abortController,
+    budget,
+    followedBy: NEXT_AFTER_SUMMARY,
+    checkpoint: options.checkpoint,
+  });
 
   if (wasCompacted) {
     return {
-      chatHistory: commitCompacted(updatedChatHistory, noticesFrom),
+      chatHistory: commitCompacted(
+        updatedChatHistory,
+        noticesFrom,
+        !!keptMessages,
+      ),
       wasCompacted: true,
     };
   }
 
   return { chatHistory, wasCompacted: false };
+}
+
+/**
+ * Checkpoint mode, after the provider rejected a request as too long: the
+ * count said it fit, so compact now whatever it says (the engine's per-turn
+ * limits still apply). The caller sends the request once more.
+ */
+export async function handleOverflowCompaction(
+  chatHistory: ChatHistoryItem[],
+  options: CompactionHelperOptions,
+): Promise<{ chatHistory: ChatHistoryItem[]; wasCompacted: boolean }> {
+  if (options.isCompacting) {
+    return { chatHistory, wasCompacted: false };
+  }
+  const noticesFrom = historyLength();
+  const {
+    wasCompacted,
+    chatHistory: compacted,
+    keptMessages,
+  } = await handleAutoCompaction(
+    historyService()?.getHistory() ?? chatHistory,
+    options.model,
+    options.llmApi,
+    {
+      isHeadless: options.isHeadless,
+      callbacks: {
+        onSystemMessage: options.callbacks?.onSystemMessage,
+        onContent: options.callbacks?.onContent,
+      },
+      systemMessage: options.systemMessage,
+      tools: options.tools,
+      abortController: options.abortController,
+      budget: options.budget,
+      checkpoint: options.checkpoint,
+      force: true,
+    },
+  );
+  return wasCompacted
+    ? {
+        chatHistory: commitCompacted(compacted, noticesFrom, !!keptMessages),
+        wasCompacted,
+      }
+    : { chatHistory, wasCompacted: false };
 }

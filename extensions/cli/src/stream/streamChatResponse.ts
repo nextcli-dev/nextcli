@@ -4,6 +4,12 @@ import type { ChatHistoryItem, Reasoning } from "core/index.js";
 import type { ChatCompletionTool } from "openai/resources.mjs";
 
 import {
+  type CheckpointState,
+  countCheckpointCall,
+  recordKeptCall,
+  startCheckpointRun,
+} from "../checkpoint/state.js";
+import {
   describeFit,
   fitHistory,
   REQUEST_SAFETY_BUFFER,
@@ -26,28 +32,29 @@ import {
   validateContextLength,
 } from "../util/tokenizer.js";
 
-import { AgentLoopLimitError } from "./agentLoopLimitError.js";
+import { AgentLoopBudget, LimitWrapUp } from "./agentLoopLimits.js";
 import {
-  AgentLoopBudget,
-  LimitWrapUp,
-  wrapUpMessage,
-} from "./agentLoopLimits.js";
+  ContextOverflowError,
+  retryAfterOverflow,
+} from "./contextOverflowError.js";
 import { handleToolCalls } from "./handleToolCalls.js";
 import { ReasoningAccumulator } from "./reasoning.js";
 import { trackStreamAttempts } from "./streamAttempts.js";
 import { processChunk } from "./streamChatResponse.chunk.js";
 import {
   handleNormalAutoCompaction,
+  handleOverflowCompaction,
   handlePostToolValidation,
   handlePreApiCompaction,
 } from "./streamChatResponse.compactionHelpers.js";
 import {
-  addUserMessage,
+  applyTurnLimit,
   compiledRequest,
   estimateFinalCallCost,
   finalAnswerMaxTokens,
   recordFailedCall,
   recordStreamTelemetry,
+  refreshChatHistoryFromService,
   reportsUsage,
   trackFirstTokenTime,
   updateFinalResponse,
@@ -83,46 +90,6 @@ function handleContentDisplay(
   }
 }
 
-// Helper function to refresh chat history from service
-function refreshChatHistoryFromService(
-  chatHistory: ChatHistoryItem[],
-  isCompacting: boolean,
-): ChatHistoryItem[] {
-  const chatHistorySvc = services.chatHistory;
-  if (
-    typeof chatHistorySvc?.isReady === "function" &&
-    chatHistorySvc.isReady()
-  ) {
-    try {
-      // use chat history from params when isCompacting is true
-      // otherwise use the full history
-      if (!isCompacting) {
-        return chatHistorySvc.getHistory();
-      }
-    } catch {}
-  }
-  return chatHistory;
-}
-
-// Starts one model call. A run already past its turn, token or cost limit
-// throws instead of calling; past its --max-time deadline it still makes the
-// final call.
-function applyTurnLimit(
-  budget: AgentLoopBudget,
-  chatHistory: ChatHistoryItem[],
-): { wrapUp: LimitWrapUp | undefined; chatHistory: ChatHistoryItem[] } {
-  const wrapUp = budget.nextTurn();
-  if (wrapUp?.stop) {
-    throw new AgentLoopLimitError(wrapUp);
-  }
-  return {
-    wrapUp,
-    chatHistory: wrapUp
-      ? addUserMessage(chatHistory, wrapUpMessage(wrapUp))
-      : chatHistory,
-  };
-}
-
 // Shows and stores the answer of a run's last call. Tool calls in it are
 // dropped, not run.
 async function saveFinalAnswer(
@@ -151,6 +118,11 @@ interface ProcessStreamingResponseOptions {
    * and drop the conversation.
    */
   isCompacting?: boolean;
+  /**
+   * Checkpoint compaction's state for this conversation: a kept call records
+   * the provider's count of its request in it
+   */
+  checkpoint?: CheckpointState;
 }
 
 // Process a single streaming response and return whether we need to continue
@@ -323,6 +295,10 @@ export async function processStreamingResponse(
       },
     });
 
+    // The provider's count of a request the conversation keeps, for the
+    // checkpoint trigger
+    recordKeptCall(options, fitted, fullUsage, validation.inputTokens);
+
     // Enhance fullUsage with model and cost for saving to session
     if (fullUsage) {
       fullUsage.model = model.model;
@@ -351,7 +327,7 @@ export async function processStreamingResponse(
     // Handle context length errors with helpful message
     if (isContextLengthError(error)) {
       logger.debug(`Context length exceeded: ${error}`);
-      throw new Error(`Context length exceeded: ${error}`);
+      throw new ContextOverflowError(error);
     }
 
     throw error;
@@ -436,6 +412,11 @@ async function runAgentLoop(
     given: summary,
   });
 
+  // Checkpoint compaction: the session's state, or a subagent's own
+  const checkpoint = isCompacting
+    ? undefined
+    : startCheckpointRun(services.chatHistory?.isReady?.() === true);
+
   // Aborted on exit, so an interrupted turn never starts another tool (#12701)
   const unregisterAbort = registerAbortController(abortController);
   try {
@@ -451,8 +432,10 @@ async function runAgentLoop(
       ({ wrapUp, chatHistory } = applyTurnLimit(budget, chatHistory));
 
       const { systemMessage, tools } = await prefix();
+      countCheckpointCall(checkpoint);
 
-      // A compaction below leaves a history that ends with a user turn
+      // A compaction below leaves a history that ends with a user turn, or,
+      // a checkpoint, with the messages it kept
       const compaction = {
         model,
         llmApi,
@@ -463,6 +446,7 @@ async function runAgentLoop(
         tools,
         abortController,
         budget,
+        checkpoint,
       };
 
       // Pre-API auto-compaction checkpoint (now includes tools). Not before
@@ -501,16 +485,29 @@ async function runAgentLoop(
               : undefined,
             thinkingOff,
             isCompacting,
+            checkpoint,
           }),
         );
       // A run's last call has no tools and no thinking: it is the last call
       // the limits allow, so it must answer. A summary's first call keeps the
       // turn's tools and, unless its budget doesn't fit the output cap, its
       // thinking, so it reads the conversation from the provider's cache.
-      let response = await respond(
-        wrapUp ? [] : tools,
-        !!wrapUp || !!summary?.thinkingOff,
-      );
+      // Checkpoint mode: when the provider counts more than the window
+      // holds, compact once and send again
+      let response = await retryAfterOverflow({
+        send: () =>
+          respond(wrapUp ? [] : tools, !!wrapUp || !!summary?.thinkingOff),
+        retryable: !!checkpoint && !wrapUp,
+        compact: async () => {
+          const compacted = await handleOverflowCompaction(
+            chatHistory,
+            compaction,
+          );
+          chatHistory = compacted.chatHistory;
+          return compacted.wasCompacted;
+        },
+        sendAgain: () => respond(tools, !!summary?.thinkingOff),
+      });
 
       if (isCompacting) {
         response = await settleSummary(response, {

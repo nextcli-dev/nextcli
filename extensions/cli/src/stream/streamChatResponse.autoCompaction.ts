@@ -1,9 +1,24 @@
 import { ModelConfig } from "@nextcli/config-yaml";
+import {
+  decide,
+  DecisionKind,
+  DecisionReason,
+  onCompacted,
+  onFailed,
+  Preparation,
+} from "@nextcli/context";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
 import type { ChatHistoryItem } from "core/index.js";
 import type { ChatCompletionTool } from "openai/resources/chat/completions.mjs";
 import React from "react";
 
+import { isCheckpointMode } from "../checkpoint/mode.js";
+import {
+  type CheckpointState,
+  policyFor,
+  requestTokens,
+  sessionCheckpointState,
+} from "../checkpoint/state.js";
 import {
   compactChatHistory,
   type CompactionResult,
@@ -12,9 +27,11 @@ import {
   currentSystemMessage,
   getAutoCompactMessage,
   isCompactionAborted,
+  noInputRoomMessage,
   shouldAutoCompact,
 } from "../compaction.js";
 import { safeStderr } from "../init.js";
+import { traceEnabled, traceEvent } from "../trace/trace.js";
 import { formatError } from "../util/formatError.js";
 import { logger } from "../util/logger.js";
 
@@ -45,6 +62,13 @@ interface AutoCompactionOptions {
   followedBy?: ChatHistoryItem[];
   /** The run's limits, which a second summary call must fit */
   budget?: AgentLoopBudget;
+  /** Checkpoint mode: the run's anchor and engine state; the session's by default */
+  checkpoint?: CheckpointState;
+  /**
+   * Checkpoint mode: compact whatever the count says (the provider rejected
+   * the request as too long). The engine's limits still apply.
+   */
+  force?: boolean;
 }
 
 /**
@@ -140,6 +164,56 @@ function handleCompactionError(
 }
 
 /**
+ * Checkpoint mode's trigger: the provider's count of the next request
+ * against the threshold, with the engine's limits (three compactions a turn,
+ * a pause after a failure, none after one that didn't free enough). A
+ * blocked compaction leaves the request to its own fit check.
+ */
+function checkpointShouldCompact(
+  state: CheckpointState,
+  request: Parameters<typeof requestTokens>[1],
+  force = false,
+): boolean {
+  const policy = policyFor(request.model);
+  const counted = requestTokens(state, request);
+  // A forced compaction counts as over the threshold
+  const tokens = force
+    ? Math.max(counted.tokens, policy.threshold)
+    : counted.tokens;
+  const decision = decide(state.engine, {
+    tokens,
+    policy,
+    preparation: Preparation.None,
+    canPrepare: false,
+  });
+  if (decision.reason === DecisionReason.InvalidPolicy) {
+    throw new Error(noInputRoomMessage(policy.outputReserve, policy.window));
+  }
+  if (decision.kind === DecisionKind.Blocked && traceEnabled()) {
+    traceEvent(
+      "context.compaction",
+      {
+        trigger: "auto",
+        mode: "checkpoint",
+        outcome: "blocked",
+        reason: decision.reason,
+        tokensBefore: tokens,
+        source: counted.source,
+      },
+      { ts: Date.now() },
+    );
+  }
+  logger.debug("Checkpoint compaction check", {
+    tokens,
+    source: counted.source,
+    threshold: policy.threshold,
+    decision: decision.kind,
+    reason: decision.reason,
+  });
+  return decision.kind === DecisionKind.Compact;
+}
+
+/**
  * Unified auto-compaction handler for all modes (streaming, TUI, headless)
  * @param chatHistory Current chat history
  * @param model Model configuration
@@ -159,6 +233,8 @@ export async function handleAutoCompaction(
   /** What didn't fit the summary request, when compacted */
   omittedMessages?: number;
   shortenedOutputs?: number;
+  /** A checkpoint: the newest messages it kept verbatim after its summary */
+  keptMessages?: number;
   /** Why it didn't compact, when it tried and failed */
   error?: Error;
 }> {
@@ -178,7 +254,20 @@ export async function handleAutoCompaction(
   // and history alone would come in under the threshold.
   const systemMessage = options.systemMessage ?? (await currentSystemMessage());
   const tools = options.tools ?? (await currentRequestTools(model));
-  if (!shouldAutoCompact({ chatHistory, model, systemMessage, tools })) {
+  const checkpoint = isCheckpointMode()
+    ? (options.checkpoint ?? sessionCheckpointState())
+    : undefined;
+  if (checkpoint) {
+    const request = {
+      chatHistory: [...chatHistory, ...(followedBy ?? [])],
+      model,
+      systemMessage,
+      tools,
+    };
+    if (!checkpointShouldCompact(checkpoint, request, options.force)) {
+      return { chatHistory, compactionIndex: null, wasCompacted: false };
+    }
+  } else if (!shouldAutoCompact({ chatHistory, model, systemMessage, tools })) {
     return { chatHistory, compactionIndex: null, wasCompacted: false };
   }
 
@@ -204,7 +293,22 @@ export async function handleAutoCompaction(
       abortController,
       budget: options.budget,
       trigger: "auto",
+      checkpoint,
     });
+
+    if (checkpoint) {
+      const after = requestTokens(checkpoint, {
+        chatHistory: [...result.compactedHistory, ...(followedBy ?? [])],
+        model,
+        systemMessage,
+        tools,
+      });
+      checkpoint.engine = onCompacted(
+        checkpoint.engine,
+        after.tokens,
+        policyFor(model),
+      );
+    }
 
     // Callers write the result through the history service once this
     // returns; a subagent's compaction must not reach the main session's file
@@ -218,12 +322,16 @@ export async function handleAutoCompaction(
       wasCompacted: true,
       omittedMessages: result.omittedMessages,
       shortenedOutputs: result.shortenedOutputs,
+      keptMessages: result.checkpoint?.keptMessages,
     };
   } catch (error: any) {
     // Cancelled by the user: nothing to report, the history is unchanged
     if (isCompactionAborted(error)) {
       logger.info("Auto-compaction cancelled");
       return { chatHistory, compactionIndex: null, wasCompacted: false };
+    }
+    if (checkpoint) {
+      checkpoint.engine = onFailed(checkpoint.engine);
     }
     // Handle error notification
     handleCompactionError(error, isHeadless, callbacks);

@@ -239,6 +239,14 @@ export function workspaceKey(workspace: string): string {
  * A summary the item's text doesn't already hold: VS Code sets one on an
  * existing message, while cn's summary message is its content
  */
+/** The item a line adds: a put's, or the checkpoint a fold puts in place */
+function lineItem(line: JournalLine): StoredItem | undefined {
+  if (line.t === "put") {
+    return line.item;
+  }
+  return line.t === "fold" && line.h ? line.item : undefined;
+}
+
 function extraSummary(item: StoredItem): string | undefined {
   return item.summary && item.summary !== item.content
     ? item.summary
@@ -528,10 +536,11 @@ export class HistoryStore {
     const { redact } = this.options;
     const texts: BatchTexts = new Map();
     for (const { line, offset } of lines) {
-      if (line.t === "put") {
-        const summary = extraSummary(line.item);
+      const item = lineItem(line);
+      if (item) {
+        const summary = extraSummary(item);
         texts.set(offset, {
-          text: redact(itemText(line.item)),
+          text: redact(itemText(item)),
           summary: summary === undefined ? undefined : redact(summary),
         });
       } else if (line.t === "summary" && line.text) {
@@ -600,6 +609,35 @@ export class HistoryStore {
     let nonce = row?.nonce ?? null;
     let workspace: string | null = null;
     let ord = firstOrd;
+    const insertItem = (
+      item: StoredItem,
+      h: string,
+      ts: number,
+      offset: number,
+      length: number,
+    ): number => {
+      const id = Number(
+        tx.run(
+          "INSERT INTO messages (session_id, ord, role, tool, state, h, ts, byte_offset, byte_len, summary) VALUES (?, ?, ?, ?, 'live', ?, ?, ?, ?, ?)",
+          sessionId,
+          ord++,
+          item.role,
+          item.toolCalls?.[0]?.name ?? null,
+          h,
+          ts,
+          offset,
+          length,
+          // cn's compaction summary, or a message VS Code summarized
+          item.summary ? 1 : 0,
+        ).lastID,
+      );
+      const { text, summary } = texts.get(offset)!;
+      this.insertChunks(tx, id, 0, SUMMARY_CHUNK, text);
+      if (summary) {
+        this.insertChunks(tx, id, SUMMARY_CHUNK, MAX_CHUNKS, summary);
+      }
+      return id;
+    };
     const mark = (ids: number[], state: HistoryState) => {
       for (const id of ids) {
         tx.run("UPDATE messages SET state = ? WHERE id = ?", state, id);
@@ -615,27 +653,7 @@ export class HistoryStore {
           // A put at i replaces the live items from i on
           mark(live.slice(line.i), "cut");
           live = live.slice(0, line.i);
-          const id = Number(
-            tx.run(
-              "INSERT INTO messages (session_id, ord, role, tool, state, h, ts, byte_offset, byte_len, summary) VALUES (?, ?, ?, ?, 'live', ?, ?, ?, ?, ?)",
-              sessionId,
-              ord++,
-              line.item.role,
-              line.item.toolCalls?.[0]?.name ?? null,
-              line.h,
-              line.ts,
-              offset,
-              length,
-              // cn's compaction summary, or a message VS Code summarized
-              line.item.summary ? 1 : 0,
-            ).lastID,
-          );
-          const { text, summary } = texts.get(offset)!;
-          this.insertChunks(tx, id, 0, SUMMARY_CHUNK, text);
-          if (summary) {
-            this.insertChunks(tx, id, SUMMARY_CHUNK, MAX_CHUNKS, summary);
-          }
-          live.push(id);
+          live.push(insertItem(line.item, line.h, line.ts, offset, length));
           break;
         }
         case "cut":
@@ -644,7 +662,14 @@ export class HistoryStore {
           break;
         case "fold":
           mark(live.slice(line.from, line.n), "folded");
-          live = [...live.slice(0, line.from), ...live.slice(line.n)];
+          // A checkpoint takes the folded items' place; the tail stays live
+          live = [
+            ...live.slice(0, line.from),
+            ...(line.item && line.h
+              ? [insertItem(line.item, line.h, line.ts, offset, length)]
+              : []),
+            ...live.slice(line.n),
+          ];
           break;
         case "summary": {
           // VS Code set or removed a summary on an existing message
@@ -929,12 +954,12 @@ export class HistoryStore {
         pending = true;
         break;
       }
-      if (line.t !== "put") {
+      // A put, or a fold that carries a checkpoint
+      const item = lineItem(line);
+      if (!item) {
         continue;
       }
-      let text = this.options.redact(
-        `${line.item.role}: ${itemText(line.item)}`,
-      );
+      let text = this.options.redact(`${item.role}: ${itemText(item)}`);
       const summary = (
         await this.db.all<{ text: string }[]>(
           `SELECT text FROM ${this.text} WHERE rowid >= ? AND rowid < ? ORDER BY rowid`,
