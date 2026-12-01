@@ -12,6 +12,7 @@ The `cn` CLI. Read the [root AGENTS.md](../../AGENTS.md) first for goals, rules 
 - `src/context/`: the context-window snapshot behind `/context`, the status bar and the trace.
 - `src/permissions/`: tool policies, with defaults and `--readonly` (plan mode) in `defaultPolicies.ts`.
 - `src/services/`: config, models, MCP, permissions and the rest, wired through `ServiceContainer.ts`.
+- `stubs/jsdom.js`: `build.mjs` aliases `jsdom` to this linkedom wrapper, so the bundle has no jsdom; core's `Fetch` page reading (Readability, favicons) runs on it. The build fails if jsdom gets back in. The extension keeps jsdom.
 - `src/systemMessage.ts`: builds the system prompt. It loads the first of `AGENTS.md`, `AGENT.md`, `CLAUDE.md` or `CODEX.md` from `projectConfigDir()` (`src/projectConfigDir.ts`): the working directory, or in a `cn review` worker the base commit's copies (`src/commands/review/baseConfig.ts`), as for rules and skills.
 
 ## Build and test
