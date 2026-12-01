@@ -16,6 +16,8 @@ export interface CheckpointFacts {
   editedFiles: string[];
   /** The output of the last failed tool call, if nothing fixed it after */
   lastError?: string;
+  /** The tool that call was to, so a later checkpoint can still clear it */
+  lastErrorTool?: string;
 }
 
 export interface FactOptions {
@@ -77,7 +79,7 @@ export function collectFacts(
   let task = previous?.task;
   const files = [...(previous?.editedFiles ?? [])];
   let lastError = previous?.lastError;
-  let errorTool: string | undefined;
+  let errorTool = lastError === undefined ? undefined : previous?.lastErrorTool;
 
   for (const item of items) {
     if (isCheckpoint(item)) {
@@ -95,7 +97,12 @@ export function collectFacts(
         errorTool = run.name;
         continue;
       }
-      if (run.status === "done" && lastError && run.name === errorTool) {
+      if (
+        run.status === "done" &&
+        lastError !== undefined &&
+        errorTool !== undefined &&
+        run.name === errorTool
+      ) {
         lastError = undefined;
         errorTool = undefined;
       }
@@ -117,12 +124,14 @@ export function collectFacts(
     // The newest files when there are too many: those are the ones in play
     editedFiles: files.slice(-MAX_EDITED_FILES),
     lastError,
+    lastErrorTool: lastError === undefined ? undefined : errorTool,
   };
 }
 
 const TASK_LABEL = "Task (the first message, verbatim):";
 const FILES_LABEL = "Files edited:";
 const ERROR_LABEL = "Last unresolved error:";
+const ERROR_TOOL_LABEL = "Failed tool:";
 
 /**
  * The facts as text the model reads and `readFacts` parses back. Each is
@@ -136,6 +145,9 @@ export function renderFacts(facts: CheckpointFacts): string {
   lines.push(`${FILES_LABEL} ${JSON.stringify(facts.editedFiles)}`);
   if (facts.lastError !== undefined) {
     lines.push(`${ERROR_LABEL} ${JSON.stringify(facts.lastError)}`);
+    if (facts.lastErrorTool !== undefined) {
+      lines.push(`${ERROR_TOOL_LABEL} ${JSON.stringify(facts.lastErrorTool)}`);
+    }
   }
   return lines.join("\n");
 }
@@ -160,11 +172,17 @@ export function readFacts(text: string): CheckpointFacts {
   const task = factLine(text, TASK_LABEL);
   const files = factLine(text, FILES_LABEL);
   const error = factLine(text, ERROR_LABEL);
+  const errorTool = factLine(text, ERROR_TOOL_LABEL);
+  const lastError = typeof error === "string" ? error : undefined;
   return {
     task: typeof task === "string" ? task : undefined,
     editedFiles: Array.isArray(files)
       ? files.filter((f): f is string => typeof f === "string")
       : [],
-    lastError: typeof error === "string" ? error : undefined,
+    lastError,
+    lastErrorTool:
+      lastError !== undefined && typeof errorTool === "string"
+        ? errorTool
+        : undefined,
   };
 }

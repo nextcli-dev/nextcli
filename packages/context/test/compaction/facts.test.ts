@@ -37,6 +37,7 @@ describe("collectFacts", () => {
       task: "Rename `userId` to `accountId`. Keep vendor/legacy.ts unchanged.",
       editedFiles: ["src/a.ts", "NOTES.md"],
       lastError: "E042: registry mismatch",
+      lastErrorTool: "Bash",
     });
   });
 
@@ -71,6 +72,45 @@ describe("collectFacts", () => {
     });
   });
 
+  it("clears an error carried from the previous checkpoint once the same tool succeeds", () => {
+    const failed = collectFacts(
+      [user("task"), step("Bash", { command: "npm test" }, "E042", "errored")],
+      { editTools },
+    );
+    const previous = readFacts(
+      checkpointMessage({
+        summary: "s",
+        facts: failed,
+        folded: 2,
+        recall: false,
+      }),
+    );
+    expect(previous.lastErrorTool).toBe("Bash");
+
+    const otherTool = collectFacts(
+      [checkpoint("s"), step("Read", { filepath: "a.ts" }, "ok")],
+      { editTools, previous },
+    );
+    expect(otherTool.lastError).toBe("E042");
+    const fixed = collectFacts(
+      [checkpoint("s"), step("Bash", { command: "npm test" }, "pass")],
+      { editTools, previous },
+    );
+    expect(fixed.lastError).toBeUndefined();
+    expect(fixed.lastErrorTool).toBeUndefined();
+  });
+
+  it("never clears an error from a tool it can't name", () => {
+    const unnamed = {
+      message: { role: "assistant" as const, content: "" },
+      toolCallStates: [{ toolCallId: "x", status: "done", output: [] }],
+    };
+    const facts = collectFacts([unnamed], {
+      previous: { editedFiles: [], lastError: "E042" },
+    });
+    expect(facts.lastError).toBe("E042");
+  });
+
   it("caps a long first message and names no files without edit tools", () => {
     const facts = collectFacts([
       user("y".repeat(5_000)),
@@ -86,6 +126,7 @@ describe("checkpointMessage and readFacts", () => {
     task: 'Fix it.\n>>> print("x")\nFiles edited: ["fake"]',
     editedFiles: ["src/a, b.ts", "NOTES.md"],
     lastError: "E042",
+    lastErrorTool: "Bash",
   };
 
   it("round-trips the exact facts, whatever text they hold", () => {
