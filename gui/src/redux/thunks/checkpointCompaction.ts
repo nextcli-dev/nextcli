@@ -84,8 +84,6 @@ export interface CheckpointTurn {
 
 interface Preparing {
   prepared: PreparedCheckpoint;
-  /** Where the folded messages start: after the previous checkpoint */
-  start: number;
   messageId: string;
   /** The checkpoint text, or undefined when the request failed or stopped */
   result: Promise<string | undefined>;
@@ -278,7 +276,6 @@ export function startCheckpointPreparation(
   }
   const preparing: Preparing = {
     prepared: prepareCheckpoint(turn.history, plan.cut, prefixKeyOf(turn)),
-    start: plan.start,
     messageId: turn.history[plan.cut - 1].message.id,
     ready: false,
     result: Promise.resolve(undefined),
