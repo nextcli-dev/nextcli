@@ -339,9 +339,12 @@ export interface CheckpointRun {
    */
   responded(request: RequestShape, toolCalls: number): void;
   /**
-   * The run ended. The TUI and cn serve keep the preparation, or start one,
-   * for the next message, and the end of the turn no longer stops it (the
-   * TUI aborts a finished turn's signal); any other run drops its own.
+   * The run ended. The TUI and cn serve keep the preparation for the next
+   * message, and the end of the turn doesn't stop it (the TUI aborts a
+   * finished turn's signal). They start one only after a run that ended on
+   * a final answer: not after a failed call (its provider would get the
+   * summary next), nor from a request a checkpoint replaced since. Any other
+   * run drops its own.
    */
   end(): void;
 }
@@ -370,7 +373,8 @@ export function startCheckpointLoop(input: {
     state,
     nextCall: () => countCheckpointCall(state),
     responded: (request, toolCalls) => {
-      last = request;
+      // A final answer's request: the one to prepare from between messages
+      last = toolCalls === 0 ? request : undefined;
       if (state && toolCalls > 0) {
         const { signal, budget } = input;
         maybePrepare({ ...request, state, signal, budget });

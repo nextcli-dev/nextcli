@@ -1,5 +1,5 @@
 import { ModelConfig } from "@nextcli/config-yaml";
-import { FAILURE_COOLDOWN_CALLS } from "@nextcli/context";
+import { FAILURE_COOLDOWN_CALLS, onFailed } from "@nextcli/context";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
 import type { ChatHistoryItem } from "core/index.js";
 import type { ChatCompletionChunk } from "openai/resources/chat/completions.mjs";
@@ -483,6 +483,59 @@ describe("checkpoint preparation", () => {
       });
 
       expect(result.wasCompacted).toBe(true);
+      expect(calls(llmApi)).toBe(1);
+    });
+
+    it("starts none in the TUI after a call that failed", () => {
+      keepPreparationsAcrossTurns();
+      clearSessionCheckpointState();
+      measured(sessionCheckpointState(), history, 12_000);
+      const llmApi = summaryProvider();
+      const loop = loopOf();
+      // A compaction failed earlier in the turn: its pause keeps the tools'
+      // step from preparing
+      state = sessionCheckpointState();
+      state.engine = onFailed(state.engine);
+      loop.responded({ ...shape, chatHistory: history, llmApi }, 1);
+      expect(state.preparation).toBeUndefined();
+
+      // The calls after it end the pause; the last one fails (a 5xx, a 429)
+      for (let i = 0; i < FAILURE_COOLDOWN_CALLS; i++) {
+        loop.nextCall();
+      }
+      loop.end();
+
+      expect(state.preparation).toBeUndefined();
+      expect(calls(llmApi)).toBe(0);
+    });
+
+    it("starts none in the TUI from a request a checkpoint replaced (a limit's final answer)", async () => {
+      keepPreparationsAcrossTurns();
+      clearSessionCheckpointState();
+      state = sessionCheckpointState();
+      const count = (items: ChatHistoryItem[]) =>
+        countTotalInputTokens({ ...shape, chatHistory: items });
+      // Past prepareAt by the estimate alone
+      const long = [
+        history[0],
+        assistant(words("reasoning", 11_000)),
+        ...history.slice(2),
+      ];
+      measured(state, long, count(long));
+      const llmApi = summaryProvider();
+      const loop = loopOf();
+      loop.responded({ ...shape, chatHistory: long, llmApi }, 1);
+      await state.preparation!.result;
+      const { chatHistory: after } = await commit(llmApi, [
+        ...long,
+        assistant("NEW_STEP"),
+      ]);
+
+      // The run's last call, at its limit, answered without tools
+      measured(state, after, count(after));
+      loop.end();
+
+      expect(state.preparation).toBeUndefined();
       expect(calls(llmApi)).toBe(1);
     });
 
