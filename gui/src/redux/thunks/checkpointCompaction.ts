@@ -164,9 +164,9 @@ export function recordCheckpointAnchor(
 
 function sizeOf(item: ChatHistoryItem): number {
   const outputs = (item.toolCallStates ?? []).flatMap((s) =>
-    (s.output ?? []).map((o) => o.content ?? ""),
+    (s.output ?? []).map((o) => o.content),
   );
-  const context = (item.contextItems ?? []).map((c) => c.content ?? "");
+  const context = item.contextItems.map((c) => c.content);
   return [contentText(item.message.content), ...outputs, ...context].reduce(
     (sum, text) => sum + text.length,
     0,
