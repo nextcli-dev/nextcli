@@ -35,6 +35,7 @@ import {
   isCompactionAborted,
   noInputRoomMessage,
   shouldAutoCompact,
+  SummaryTooBigError,
 } from "../compaction.js";
 import { safeStderr } from "../init.js";
 import { traceEnabled, traceEvent } from "../trace/trace.js";
@@ -364,7 +365,7 @@ export async function handleAutoCompaction(
       try {
         result = await compact(prepared);
       } catch (error) {
-        if (isCompactionAborted(error)) {
+        if (!(error instanceof SummaryTooBigError)) {
           throw error;
         }
         tracePreparationUnused(prepared.id, DropReason.TooBig);

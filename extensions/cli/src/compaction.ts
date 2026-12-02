@@ -88,6 +88,9 @@ export interface CompactionOptions {
   };
 }
 
+/** A summary that, with what follows it, doesn't fit the request after it */
+export class SummaryTooBigError extends Error {}
+
 /** The system prompt for the current mode */
 export async function currentSystemMessage(): Promise<string> {
   // Imported here: services import this module
@@ -172,8 +175,8 @@ export async function compactChatHistory(
       { ts: startedAt, dur: Date.now() - startedAt },
     );
   };
+  const { prepared } = options ?? {};
   try {
-    const { prepared } = options ?? {};
     // Checkpoint mode summarizes the older part and keeps the newest messages
     // verbatim; with nothing older to fold it summarizes everything, as
     // legacy. A summary prepared earlier keeps everything after its cut,
@@ -238,7 +241,7 @@ export async function compactChatHistory(
       safetyBuffer: REQUEST_SAFETY_BUFFER,
     });
     if (!nextCheck.isValid) {
-      throw new Error(
+      throw new SummaryTooBigError(
         `The summary (${countChatHistoryTokens([compactionMessage], model).toLocaleString()} tokens) doesn't fit the request after it (${nextCheck.error}), so the conversation was left as it is.`,
       );
     }
@@ -259,12 +262,26 @@ export async function compactChatHistory(
     traceCompaction("compacted", result);
     return result;
   } catch (error) {
-    traceCompaction(isCompactionAborted(error) ? "cancelled" : "failed");
-    if (!isCompactionAborted(error)) {
-      logger.error("Compaction failed", error);
-      callbacks?.onError?.(error as Error);
+    // A prepared summary too big to commit isn't a failed compaction: the
+    // caller traces it as unused and compacts now
+    if (!(prepared && error instanceof SummaryTooBigError)) {
+      reportFailure(error, traceCompaction, callbacks);
     }
     throw error;
+  }
+}
+
+/** Traces a compaction that didn't commit, and reports it unless cancelled */
+function reportFailure(
+  error: unknown,
+  trace: (outcome: "failed" | "cancelled") => void,
+  callbacks?: CompactionCallbacks,
+): void {
+  const cancelled = isCompactionAborted(error);
+  trace(cancelled ? "cancelled" : "failed");
+  if (!cancelled) {
+    logger.error("Compaction failed", error);
+    callbacks?.onError?.(error as Error);
   }
 }
 

@@ -12,6 +12,7 @@ import {
   resetAgentLoopLimits,
 } from "../stream/agentLoopLimits.js";
 import { handleAutoCompaction } from "../stream/streamChatResponse.autoCompaction.js";
+import { logger } from "../util/logger.js";
 import { countTotalInputTokens } from "../util/tokenizer.js";
 
 import { resetCompactionMode } from "./mode.js";
@@ -318,6 +319,31 @@ describe("checkpoint preparation", () => {
       trigger: "auto",
       outcome: "compacted",
     });
+  });
+
+  it("compacts now when the prepared checkpoint doesn't fit, without counting a failed compaction", async () => {
+    measured(state, history, 12_000);
+    const llmApi = summaryProvider();
+    // A provider that ignored the summary's output cap
+    vi.mocked(llmApi.chatCompletionStream).mockImplementationOnce(
+      async function* () {
+        yield chunk(words("long", 20_000));
+      } as never,
+    );
+    prepare(llmApi);
+    await state.preparation!.result;
+    vi.mocked(logger.error).mockClear();
+
+    const result = await commit(llmApi);
+
+    expect(result.wasCompacted).toBe(true);
+    expect(unused()).toEqual([DropReason.TooBig]);
+    expect(trace.events.map((e) => e.attrs.outcome)).not.toContain("failed");
+    expect(trace.events.at(-1)?.attrs).toMatchObject({
+      trigger: "auto",
+      outcome: "compacted",
+    });
+    expect(logger.error).not.toHaveBeenCalled();
   });
 
   it("stops with Escape, prices the stopped call, and leaves the history alone", async () => {
