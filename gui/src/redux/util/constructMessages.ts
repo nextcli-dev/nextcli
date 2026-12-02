@@ -208,7 +208,8 @@ export function constructMessages(
     rulePolicies,
   });
 
-  // Append conversation summary to system message if it exists
+  // The conversation summary, if any: a leading user message in checkpoint
+  // mode, otherwise appended to the system message
   let finalSystemMessage = systemMessage;
   const systemParts = [...ruleParts];
   if (summaryContent && checkpoint) {

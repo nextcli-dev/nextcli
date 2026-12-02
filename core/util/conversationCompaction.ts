@@ -3,9 +3,10 @@ import { stripImages } from "./messageContent";
 
 export interface CompactionParams {
   /**
-   * The conversation to summarize, built by the GUI with constructMessages:
-   * attached context, tool results and any earlier summary, without the
-   * agent prompt, rules or tools
+   * The conversation to summarize. Legacy: built by the GUI with
+   * constructMessages (attached context, tool results and any earlier
+   * summary, without the agent prompt, rules or tools). Checkpoint: see
+   * `checkpoint`.
    */
   messages: ChatMessage[];
   currentModel: ILLM;
