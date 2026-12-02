@@ -109,15 +109,43 @@ export function preparationStatus(state: CheckpointState): Preparation {
 }
 
 /**
+ * Drops the preparation when the history it summarizes or the request's
+ * prefix changed since it started (an undo, an edit, a model or mode
+ * switch, a manual /compact)
+ */
+function dropStale(
+  state: CheckpointState,
+  request: Pick<
+    PrepareRequest,
+    "chatHistory" | "model" | "systemMessage" | "tools"
+  >,
+): void {
+  const preparation = state.preparation;
+  if (!preparation) {
+    return;
+  }
+  const sent = historySentToModel(request.chatHistory);
+  const key = prefixKey(request.model, request.systemMessage, request.tools);
+  if (!isPreparedValid(preparation.prepared, sent, key)) {
+    dropPreparation(state, DropReason.Stale);
+  }
+}
+
+/**
  * Starts preparing a checkpoint when the request just sent is past
  * `prepareAt` (or already over the threshold, so the commit doesn't wait),
- * none is running, the engine's limits allow a compaction and the run's
- * limits leave room for the call. Not awaited: the summary is made while
- * the tools run, from the prefix the provider cached moments earlier.
+ * none is running for this history, the engine's limits allow a compaction
+ * and the run's limits leave room for the call. Not awaited: the summary is
+ * made while the tools run, from the prefix the provider cached moments
+ * earlier.
  */
 export function maybePrepare(request: PrepareRequest): void {
   const { state, model, chatHistory, systemMessage, tools } = request;
-  if (state.preparation || !isCheckpointMode()) {
+  if (!isCheckpointMode()) {
+    return;
+  }
+  dropStale(state, request);
+  if (state.preparation) {
     return;
   }
   const policy = policyFor(model);
@@ -217,10 +245,10 @@ function start(request: PrepareRequest, plan: CheckpointPlan): void {
 }
 
 /**
- * The preparation to commit for this request: awaited while it still runs
- * (Escape stops the wait and the preparation), then checked against the
- * history and prefix it was made for. Undefined when there is none, or it
- * failed or went stale; the caller then compacts as usual.
+ * The preparation to commit for this request: checked against the history
+ * and prefix it was made for, then awaited while it still runs (Escape
+ * stops the wait and the preparation). Undefined when there is none, or it
+ * went stale or failed; the caller then compacts as usual.
  */
 export async function awaitPreparation(
   state: CheckpointState,
@@ -242,6 +270,7 @@ export async function awaitPreparation(
     }
   | undefined
 > {
+  dropStale(state, request);
   const preparation = state.preparation;
   if (!preparation) {
     return undefined;
@@ -258,12 +287,6 @@ export async function awaitPreparation(
   }
   // Failed or stopped: it dropped itself
   if (!summary || state.preparation !== preparation) {
-    return undefined;
-  }
-  const sent = historySentToModel(request.chatHistory);
-  const key = prefixKey(request.model, request.systemMessage, request.tools);
-  if (!isPreparedValid(preparation.prepared, sent, key)) {
-    dropPreparation(state, DropReason.Stale);
     return undefined;
   }
   state.preparation = undefined;

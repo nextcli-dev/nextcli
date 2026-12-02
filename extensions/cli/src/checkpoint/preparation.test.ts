@@ -146,17 +146,21 @@ function summaryProvider(answer = SUMMARY): BaseLlmApi {
 }
 
 /** A summary call that only ends when it is aborted */
-function stalledProvider(): BaseLlmApi {
+function stalledProvider(started = () => {}): BaseLlmApi {
   return {
     chatCompletionStream: vi.fn().mockImplementation(async function* (
       _body: unknown,
       signal: AbortSignal,
     ) {
-      await new Promise((_, reject) =>
-        signal.addEventListener("abort", () =>
-          reject(Object.assign(new Error("aborted"), { name: "AbortError" })),
-        ),
-      );
+      started();
+      await new Promise((_, reject) => {
+        const abort = () =>
+          reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+        if (signal.aborted) {
+          abort();
+        }
+        signal.addEventListener("abort", abort);
+      });
     }),
   } as unknown as BaseLlmApi;
 }
@@ -267,6 +271,54 @@ describe("checkpoint preparation", () => {
       expect(trace.events.at(-1)?.attrs).toMatchObject({ trigger: "auto" });
     },
   );
+
+  it("starts again from the new history once the one it has went stale", async () => {
+    measured(state, history, 12_000);
+    const llmApi = summaryProvider();
+    prepare(llmApi);
+    const first = state.preparation!;
+    await first.result;
+
+    // An undo or edit, still short of the threshold
+    const edited = [
+      history[0],
+      assistant(words("revised", 6_000)),
+      ...history.slice(2),
+    ];
+    measured(state, edited, 12_000);
+    prepare(llmApi, { chatHistory: edited });
+
+    expect(unused()).toEqual([DropReason.Stale]);
+    expect(state.preparation).toBeDefined();
+    expect(state.preparation).not.toBe(first);
+    await state.preparation!.result;
+    expect(calls(llmApi)).toBe(2);
+  });
+
+  it("doesn't wait for a stale one still running at the threshold", async () => {
+    measured(state, history, 12_000);
+    const llmApi = summaryProvider();
+    let started = () => {};
+    const inFlight = new Promise<void>((resolve) => (started = resolve));
+    vi.mocked(llmApi.chatCompletionStream).mockImplementationOnce(
+      stalledProvider(started).chatCompletionStream,
+    );
+    prepare(llmApi);
+    await inFlight;
+
+    const result = await commit(llmApi, [
+      history[0],
+      assistant("edited"),
+      ...grown.slice(2),
+    ]);
+
+    expect(result.wasCompacted).toBe(true);
+    expect(unused()).toEqual([DropReason.Stale]);
+    expect(trace.events.at(-1)?.attrs).toMatchObject({
+      trigger: "auto",
+      outcome: "compacted",
+    });
+  });
 
   it("stops with Escape, prices the stopped call, and leaves the history alone", async () => {
     measured(state, history, 12_000);
