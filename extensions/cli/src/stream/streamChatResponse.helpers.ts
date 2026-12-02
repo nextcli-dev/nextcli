@@ -57,6 +57,7 @@ import {
   type AgentLoopBudget,
   type LimitWrapUp,
   type PriceSource,
+  recordBackgroundUsage,
   recordPriceSource,
   wrapUpMessage,
 } from "./agentLoopLimits.js";
@@ -766,6 +767,12 @@ export function recordStreamTelemetry(options: {
 
   telemetryService.recordCost(cost, model.model);
   trackSessionUsage(cost, usage);
+  if (options.call.preparation) {
+    recordBackgroundUsage({
+      tokens: usage.promptTokens + usage.completionTokens,
+      cost,
+    });
+  }
 
   telemetryService.recordResponseTime(
     totalDuration,

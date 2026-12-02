@@ -103,6 +103,25 @@ describe("trackStreamAttempts", () => {
     expect(recorded.fullUsage).toBeUndefined();
   });
 
+  it("marks a discarded attempt of a background summary with its preparation", () => {
+    const attempts = trackStreamAttempts({
+      requestStartTime: 1000,
+      model: { model: "deepseek-v4.1-flash" },
+      abortSignal: new AbortController().signal,
+      estimateInputTokens: () => 12_000,
+      preparation: "p1",
+    });
+
+    attempts.onDiscardedAttempt!(
+      [contentChunk("partial")] as any,
+      new Error("provider stream failed"),
+    );
+
+    expect(
+      vi.mocked(recordStreamTelemetry).mock.calls[0][0].call.preparation,
+    ).toBe("p1");
+  });
+
   it("writes the request context on a discarded attempt", () => {
     const context = {
       window: 2000,

@@ -158,6 +158,25 @@ export function takeUsageSnapshot(): UsageSnapshot {
   };
 }
 
+// What the calls made beside the conversation's own (a checkpoint summary
+// prepared in the background) used, which the session's usage includes
+const background: UsageSnapshot = { tokens: 0, cost: 0 };
+
+/** A background call's usage, once the session's usage counts it */
+export function recordBackgroundUsage(usage: UsageSnapshot): void {
+  background.tokens += usage.tokens;
+  background.cost += usage.cost;
+}
+
+/** The session's usage less what background calls used */
+function foregroundUsage(): UsageSnapshot {
+  const usage = takeUsageSnapshot();
+  return {
+    tokens: usage.tokens - background.tokens,
+    cost: usage.cost - background.cost,
+  };
+}
+
 export interface LimitWrapUp {
   limit: AgentLoopLimitKind;
   /** The limit in words, for the message that asks for a final answer */
@@ -413,14 +432,18 @@ export class AgentLoopBudget {
     );
   }
 
-  /** Runs one model call and remembers what it used */
+  /**
+   * Runs one model call and remembers what it used, without a background
+   * call that settled meanwhile: the reserve kept for the next call is
+   * twice this one
+   */
   async measure<T>(call: () => Promise<T>): Promise<T> {
     if (!this.tracksUsage) {
       return call();
     }
-    const before = takeUsageSnapshot();
+    const before = foregroundUsage();
     const result = await call();
-    const after = takeUsageSnapshot();
+    const after = foregroundUsage();
     this.lastCall = {
       tokens: after.tokens - before.tokens,
       cost: after.cost - before.cost,

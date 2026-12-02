@@ -193,6 +193,7 @@ export async function processStreamingResponse(
     abortSignal: abortController.signal,
     estimateInputTokens: () =>
       countTotalInputTokens({ chatHistory, systemMessage, tools, model }),
+    preparation: options.preparation,
   });
 
   let callEnd: CallEnd = {};
