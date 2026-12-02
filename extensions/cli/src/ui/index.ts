@@ -1,6 +1,7 @@
 import { render, RenderOptions } from "ink";
 import React from "react";
 
+import { keepPreparationsAcrossTurns } from "../checkpoint/preparation.js";
 import { enableSigintHandler, setTUIUnmount } from "../index.js";
 import { PermissionMode } from "../permissions/types.js";
 import { initializeServices } from "../services/index.js";
@@ -44,6 +45,8 @@ export async function startTUIChat(
     skipOnboarding,
     customStdin,
   } = options;
+  // A checkpoint summary prepared in the background waits for the next message
+  keepPreparationsAcrossTurns();
 
   // Critical safeguard: Prevent TUI initialization in headless mode
   if (isHeadlessMode()) {

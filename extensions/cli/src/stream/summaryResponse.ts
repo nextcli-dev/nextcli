@@ -14,6 +14,11 @@ export interface SummaryRequest extends Prefix {
   thinkingOff?: boolean;
   /** The run that compacts, whose limits a second summary call must fit */
   runBudget?: AgentLoopBudget;
+  /**
+   * A checkpoint prepared in the background, beside the turn's own calls:
+   * its id, for the trace. Its calls are a trace chain of their own.
+   */
+  preparation?: string;
 }
 
 interface SummaryResponse {
@@ -44,7 +49,8 @@ function summaryProblem(response: SummaryResponse): string | undefined {
  * thinking, so it reads the conversation from the provider's cache. One that
  * can't be stored is asked for once more without tools or thinking, which
  * misses the cache: only when the compacting run's limits leave room for
- * that call, which then counts as one of its calls. A summary still not
+ * that call, which then counts as one of its calls (not for a summary
+ * prepared in the background, whose calls are its own). A summary still not
  * usable throws, so neither a stub nor nothing replaces the conversation.
  */
 export async function settleSummary<R extends SummaryResponse>(
@@ -75,10 +81,15 @@ export async function settleSummary<R extends SummaryResponse>(
       model,
     });
     const outputTokens = getModelMaxTokens(model);
-    const allowed = (summary?.runBudget ?? options.budget).allowsExtraCall({
+    const budget = summary?.runBudget ?? options.budget;
+    const call = {
       tokens: promptTokens + outputTokens,
       cost: estimateFinalAnswerCost(model, promptTokens, outputTokens),
-    });
+    };
+    // A background summary's call counts no turn of the run beside it
+    const allowed = summary?.preparation
+      ? budget.allowsBackgroundCall(call)
+      : budget.allowsExtraCall(call);
     if (!allowed) {
       throw new Error(
         `${problem}, and the run's limits leave no room to ask again without tools, so the conversation was left as it is.`,

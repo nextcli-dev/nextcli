@@ -236,6 +236,53 @@ describe("summarizeTrace", () => {
     });
   });
 
+  it("counts checkpoints prepared in the background: committed, ready, unused and what the unused cost", () => {
+    fs.writeFileSync(
+      path.join(dir, "eval-t1-run1.jsonl"),
+      [
+        line("llm.request", { usage: { prompt_tokens: 100 }, costUsd: 1 }, 1),
+        // Two background summaries: one committed, one never used
+        line(
+          "llm.request",
+          { purpose: "summary", preparation: "a", costUsd: 2 },
+          2,
+        ),
+        line(
+          "llm.request",
+          { purpose: "summary", preparation: "b", costUsd: 3 },
+          3,
+        ),
+        line(
+          "context.compaction",
+          {
+            outcome: "compacted",
+            trigger: "prepared",
+            preparation: "a",
+            ready: true,
+            waitedMs: 0,
+          },
+          4,
+        ),
+        line(
+          "context.compaction",
+          { outcome: "prepared-unused", reason: "run-ended", preparation: "b" },
+          5,
+        ),
+      ].join("\n") + "\n",
+    );
+
+    expect(summarizeTrace(dir, "eval-t1", dir)).toMatchObject({
+      compactions: 1,
+      preparedCommits: 1,
+      preparedReady: 1,
+      preparedUnused: 1,
+      preparedUnusedCostUsd: 3,
+      compactionRequests: 2,
+      compactionCostUsd: 5,
+      costUsd: 6,
+    });
+  });
+
   it("skips a request file cut short by a killed run", () => {
     request("eval-t1", 1, ["call_1"]);
     fs.writeFileSync(

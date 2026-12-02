@@ -5,7 +5,6 @@ import {
   DecisionReason,
   onCompacted,
   onFailed,
-  Preparation,
 } from "@nextcli/context";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
 import type { ChatHistoryItem } from "core/index.js";
@@ -13,6 +12,12 @@ import type { ChatCompletionTool } from "openai/resources/chat/completions.mjs";
 import React from "react";
 
 import { isCheckpointMode } from "../checkpoint/mode.js";
+import {
+  awaitPreparation,
+  DropReason,
+  preparationStatus,
+  tracePreparationUnused,
+} from "../checkpoint/preparation.js";
 import {
   beginCheckpointTurn,
   type CheckpointState,
@@ -30,6 +35,7 @@ import {
   isCompactionAborted,
   noInputRoomMessage,
   shouldAutoCompact,
+  SummaryTooBigError,
 } from "../compaction.js";
 import { safeStderr } from "../init.js";
 import { traceEnabled, traceEvent } from "../trace/trace.js";
@@ -173,14 +179,15 @@ function handleCompactionError(
 /**
  * Checkpoint mode's trigger: the provider's count of the next request
  * against the threshold, with the engine's limits (three compactions a turn,
- * a pause after a failure, none after one that didn't free enough). A
- * blocked compaction leaves the request to its own fit check.
+ * a pause after a failure, none after one that didn't free enough), and
+ * whether a summary is being prepared. A blocked compaction leaves the
+ * request to its own fit check.
  */
-function checkpointShouldCompact(
+function checkpointDecision(
   state: CheckpointState,
   request: Parameters<typeof requestTokens>[1],
   force = false,
-): boolean {
+): DecisionKind {
   const policy = policyFor(request.model);
   const counted = requestTokens(state, request);
   // A forced compaction counts as over the threshold
@@ -190,7 +197,7 @@ function checkpointShouldCompact(
   const decision = decide(state.engine, {
     tokens,
     policy,
-    preparation: Preparation.None,
+    preparation: preparationStatus(state),
     canPrepare: false,
   });
   if (decision.reason === DecisionReason.InvalidPolicy) {
@@ -217,7 +224,47 @@ function checkpointShouldCompact(
     decision: decision.kind,
     reason: decision.reason,
   });
-  return decision.kind === DecisionKind.Compact;
+  return decision.kind;
+}
+
+type Prepared = Awaited<ReturnType<typeof awaitPreparation>>;
+
+/**
+ * Whether checkpoint mode compacts now, with the prepared summary to commit
+ * when one is ready and still fits the history: awaited while it runs
+ * (Escape stops the wait, and nothing changes). One that failed (the engine
+ * then pauses) or went stale is decided on again without it.
+ */
+async function checkpointGate(
+  state: CheckpointState,
+  input: {
+    chatHistory: ChatHistoryItem[];
+    followedBy?: ChatHistoryItem[];
+    model: ModelConfig;
+    systemMessage: string;
+    tools: ChatCompletionTool[];
+    force?: boolean;
+    signal?: AbortSignal;
+  },
+): Promise<{ compact: boolean; prepared?: Prepared }> {
+  const { followedBy, force, signal, ...request } = input;
+  const next = {
+    ...request,
+    chatHistory: [...request.chatHistory, ...(followedBy ?? [])],
+  };
+  let kind = checkpointDecision(state, next, force);
+  if (kind !== DecisionKind.CommitPrepared) {
+    return { compact: kind === DecisionKind.Compact };
+  }
+  const prepared = await awaitPreparation(state, { ...request, signal });
+  if (signal?.aborted) {
+    return { compact: false };
+  }
+  if (prepared) {
+    return { compact: true, prepared };
+  }
+  kind = checkpointDecision(state, next, force);
+  return { compact: kind === DecisionKind.Compact };
 }
 
 /**
@@ -267,16 +314,21 @@ export async function handleAutoCompaction(
   if (checkpoint && options.beginsTurn) {
     beginCheckpointTurn(checkpoint);
   }
+  let prepared: Prepared;
   if (checkpoint) {
-    const request = {
-      chatHistory: [...chatHistory, ...(followedBy ?? [])],
+    const gate = await checkpointGate(checkpoint, {
+      chatHistory,
+      followedBy,
       model,
       systemMessage,
       tools,
-    };
-    if (!checkpointShouldCompact(checkpoint, request, options.force)) {
+      force: options.force,
+      signal: abortController?.signal,
+    });
+    if (!gate.compact) {
       return { chatHistory, compactionIndex: null, wasCompacted: false };
     }
+    prepared = gate.prepared;
   } else if (!shouldAutoCompact({ chatHistory, model, systemMessage, tools })) {
     return { chatHistory, compactionIndex: null, wasCompacted: false };
   }
@@ -289,22 +341,37 @@ export async function handleAutoCompaction(
   notifyCompactionStart(getAutoCompactMessage(model), isHeadless, callbacks);
 
   try {
-    // Compact the history
-    const result = await compactChatHistory(chatHistory, model, llmApi, {
-      callbacks: isHeadless
-        ? undefined
-        : {
-            onStreamContent: callbacks?.onContent,
-            onStreamComplete: () => {},
-          },
-      systemMessage,
-      tools,
-      followedBy,
-      abortController,
-      budget: options.budget,
-      trigger: "auto",
-      checkpoint,
-    });
+    const compact = (use?: typeof prepared) =>
+      compactChatHistory(chatHistory, model, llmApi, {
+        callbacks: isHeadless
+          ? undefined
+          : {
+              onStreamContent: callbacks?.onContent,
+              onStreamComplete: () => {},
+            },
+        systemMessage,
+        tools,
+        followedBy,
+        abortController,
+        budget: options.budget,
+        trigger: use ? "prepared" : "auto",
+        checkpoint,
+        prepared: use,
+      });
+    // A prepared summary commits without a model call. One whose checkpoint
+    // doesn't fit the next request is dropped for a compaction now.
+    let result: Awaited<ReturnType<typeof compact>> | undefined;
+    if (prepared) {
+      try {
+        result = await compact(prepared);
+      } catch (error) {
+        if (!(error instanceof SummaryTooBigError)) {
+          throw error;
+        }
+        tracePreparationUnused(prepared.id, DropReason.TooBig);
+      }
+    }
+    result ??= await compact();
 
     if (checkpoint) {
       const after = requestTokens(checkpoint, {

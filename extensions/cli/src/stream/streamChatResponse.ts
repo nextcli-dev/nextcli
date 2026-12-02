@@ -3,12 +3,8 @@ import { BaseLlmApi } from "@nextcli/openai-adapters";
 import type { ChatHistoryItem, Reasoning } from "core/index.js";
 import type { ChatCompletionTool } from "openai/resources.mjs";
 
-import {
-  type CheckpointState,
-  countCheckpointCall,
-  recordKeptCall,
-  startCheckpointRun,
-} from "../checkpoint/state.js";
+import { startCheckpointLoop } from "../checkpoint/preparation.js";
+import { type CheckpointState, recordKeptCall } from "../checkpoint/state.js";
 import {
   describeFit,
   fitHistory,
@@ -37,6 +33,7 @@ import {
   ContextOverflowError,
   retryAfterOverflow,
 } from "./contextOverflowError.js";
+import { handleContentDisplay, saveFinalAnswer } from "./finalAnswer.js";
 import { handleToolCalls } from "./handleToolCalls.js";
 import { ReasoningAccumulator } from "./reasoning.js";
 import { trackStreamAttempts } from "./streamAttempts.js";
@@ -52,6 +49,7 @@ import {
   compiledRequest,
   estimateFinalCallCost,
   finalAnswerMaxTokens,
+  priceAbortedPreparation,
   recordFailedCall,
   recordStreamTelemetry,
   refreshChatHistoryFromService,
@@ -73,31 +71,6 @@ import {
   TurnState,
 } from "./turnContinuation.js";
 import { turnPrefix } from "./turnPrefix.js";
-
-function handleContentDisplay(
-  content: string,
-  callbacks: StreamCallbacks | undefined,
-  isHeadless: boolean,
-): void {
-  // Add newline after content if needed
-  if (!callbacks?.onContent && !isHeadless && content) {
-    logger.info("");
-  }
-
-  // Notify content complete
-  if (content && callbacks?.onContentComplete) {
-    callbacks.onContentComplete(content);
-  }
-}
-
-// Shows and stores the answer of a run's last call. Tool calls in it are
-// dropped, not run.
-async function saveFinalAnswer(
-  options: Omit<Parameters<typeof handleToolCalls>[0], "toolCalls">,
-): Promise<void> {
-  handleContentDisplay(options.content, options.callbacks, options.isHeadless);
-  await handleToolCalls({ ...options, toolCalls: [] });
-}
 
 interface ProcessStreamingResponseOptions {
   chatHistory: ChatHistoryItem[];
@@ -123,6 +96,8 @@ interface ProcessStreamingResponseOptions {
    * the provider's count of its request in it
    */
   checkpoint?: CheckpointState;
+  /** The background preparation this summary call makes, for the trace */
+  preparation?: string;
 }
 
 // Process a single streaming response and return whether we need to continue
@@ -218,6 +193,7 @@ export async function processStreamingResponse(
     abortSignal: abortController.signal,
     estimateInputTokens: () =>
       countTotalInputTokens({ chatHistory, systemMessage, tools, model }),
+    preparation: options.preparation,
   });
 
   let callEnd: CallEnd = {};
@@ -292,6 +268,7 @@ export async function processStreamingResponse(
         reasoningChars: reasoning.chars(),
         toolCalls: [...toolCallsMap.values()].map((call) => call.name),
         aborted: abortController.signal.aborted || undefined,
+        preparation: options.preparation,
       },
     });
 
@@ -309,7 +286,16 @@ export async function processStreamingResponse(
       error.name === "AbortError" || abortController?.signal.aborted;
     if (!attempts.recorded(error)) {
       const failure = { model, requestStartTime, error, aborted };
-      recordFailedCall({ ...failure, ...attempts.traced() });
+      if (aborted && options.preparation) {
+        priceAbortedPreparation({
+          ...failure,
+          ...attempts.traced(),
+          inputTokens: validation.inputTokens ?? 0,
+          preparation: options.preparation,
+        });
+      } else {
+        recordFailedCall({ ...failure, ...attempts.traced() });
+      }
     }
 
     if (aborted) {
@@ -413,9 +399,12 @@ async function runAgentLoop(
   });
 
   // Checkpoint compaction: the session's state, or a subagent's own
-  const checkpoint = isCompacting
-    ? undefined
-    : startCheckpointRun(services.chatHistory?.isReady?.() === true);
+  const checkpointRun = startCheckpointLoop({
+    mainSession: services.chatHistory?.isReady?.() === true,
+    isCompacting,
+    signal: abortController.signal,
+    budget,
+  });
 
   // Aborted on exit, so an interrupted turn never starts another tool (#12701)
   const unregisterAbort = registerAbortController(abortController);
@@ -423,7 +412,6 @@ async function runAgentLoop(
     while (true) {
       // If ChatHistoryService is available, refresh local chatHistory view
       chatHistory = refreshChatHistoryFromService(chatHistory, isCompacting);
-      logger.debug("Starting conversation iteration");
 
       // At a limit, the next call is the last one and has no tools. A run
       // already over its turn, token or cost limit throws instead of spending
@@ -432,7 +420,7 @@ async function runAgentLoop(
       ({ wrapUp, chatHistory } = applyTurnLimit(budget, chatHistory));
 
       const { systemMessage, tools } = await prefix();
-      countCheckpointCall(checkpoint);
+      checkpointRun.nextCall();
 
       // A compaction below leaves a history that ends with a user turn, or,
       // a checkpoint, with the messages it kept
@@ -446,7 +434,7 @@ async function runAgentLoop(
         tools,
         abortController,
         budget,
-        checkpoint,
+        checkpoint: checkpointRun.state,
       };
 
       // Pre-API auto-compaction checkpoint (now includes tools). Not before
@@ -457,11 +445,6 @@ async function runAgentLoop(
         chatHistory = (await handlePreApiCompaction(chatHistory, compaction))
           .chatHistory;
       }
-
-      logger.debug("Tools prepared", {
-        toolCount: tools.length,
-        toolNames: tools.map((t) => t.function.name),
-      });
 
       // Get response from LLM
       const respond = (callTools: ChatCompletionTool[], thinkingOff = false) =>
@@ -485,7 +468,8 @@ async function runAgentLoop(
               : undefined,
             thinkingOff,
             isCompacting,
-            checkpoint,
+            checkpoint: checkpointRun.state,
+            preparation: summary?.preparation,
           }),
         );
       // A run's last call has no tools and no thinking: it is the last call
@@ -497,7 +481,7 @@ async function runAgentLoop(
       let response = await retryAfterOverflow({
         send: () =>
           respond(wrapUp ? [] : tools, !!wrapUp || !!summary?.thinkingOff),
-        retryable: !!checkpoint && !wrapUp,
+        retryable: !!checkpointRun.state && !wrapUp,
         compact: async () => {
           const compacted = await handleOverflowCompaction(
             chatHistory,
@@ -571,6 +555,12 @@ async function runAgentLoop(
       // Handle content display
       handleContentDisplay(content, callbacks, isHeadless);
 
+      // Checkpoint mode: the summary is prepared while the tools run
+      checkpointRun.responded(
+        { chatHistory, model, llmApi, systemMessage, tools },
+        toolCalls.length,
+      );
+
       // Handle tool calls and check for early return. This updates history via ChatHistoryService.
       const shouldReturn = await handleToolCalls({
         toolCalls,
@@ -623,6 +613,7 @@ async function runAgentLoop(
     // Otherwise, return the full response
     return isHeadless ? finalResponse : fullResponse;
   } finally {
+    checkpointRun.end();
     unregisterAbort();
   }
 }
@@ -631,4 +622,5 @@ async function runAgentLoop(
 export const streamChatResponse = withTraceChain(
   runAgentLoop,
   (...args) => args[5] === true,
+  (...args) => args[7]?.preparation !== undefined,
 );

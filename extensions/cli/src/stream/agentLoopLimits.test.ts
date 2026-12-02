@@ -15,9 +15,13 @@ import {
   FINAL_ANSWER_TOKENS,
   FINAL_PROMPT_GROWTH,
   finalAnswerMaxTokens,
+  recordStreamTelemetry,
 } from "./streamChatResponse.helpers.js";
 
-vi.mock("../session.js", () => ({ getSessionUsage: vi.fn() }));
+vi.mock("../session.js", () => ({
+  getSessionUsage: vi.fn(),
+  trackSessionUsage: vi.fn(),
+}));
 
 // oneprovider charges $1.32 per million input tokens and $3.96 per million
 // output tokens for deepseek-v4-pro. A reasoning model: it spends output
@@ -105,6 +109,70 @@ describe("the --max-cost reserve", () => {
         () => 0.01,
       ),
     ).toMatchObject({ limit: "cost", stop: true });
+  });
+});
+
+describe("a call beside the run's own (a background summary)", () => {
+  beforeEach(() => {
+    resetAgentLoopLimits();
+  });
+
+  it("is allowed while the cost left keeps the next call's reserve with it added", () => {
+    configureAgentLoopLimits({ maxCost: "1.00" } as any);
+    spend(0);
+    const budget = new AgentLoopBudget(() => 0.01);
+    budget.nextTurn();
+    const summary = { tokens: 50_000, cost: 0.1 };
+
+    expect(budget.allowsBackgroundCall(summary)).toBe(true);
+    // $0.15 left: more than the 10% floor, less than twice the call
+    spend(0.85);
+    expect(budget.allowsBackgroundCall(summary)).toBe(false);
+  });
+
+  it("isn't counted as part of the run's call it overlaps", async () => {
+    configureAgentLoopLimits({ maxSessionTokens: "100000" });
+    const tokens = (n: number) =>
+      vi.mocked(getSessionUsage).mockReturnValue({
+        promptTokens: n,
+        completionTokens: 0,
+        totalCost: 0,
+      } as any);
+    tokens(0);
+    const budget = new AgentLoopBudget();
+    budget.nextTurn();
+
+    // The run's own call used 1,000 tokens; a background summary of 40,000
+    // settled while it ran
+    await budget.measure(async () => {
+      recordStreamTelemetry({
+        requestStartTime: 0,
+        responseEndTime: 1,
+        inputTokens: 0,
+        outputTokens: 0,
+        model: deepseek,
+        fullUsage: { prompt_tokens: 40_000, completion_tokens: 0 },
+        skipLastUsage: true,
+        call: { preparation: "p1" },
+      });
+      tokens(41_000);
+    });
+
+    // 59,000 left: twice the run's own call fits, twice both wouldn't
+    expect(budget.nextTurn()).toBeUndefined();
+  });
+
+  it("is never made when the run's next call is its last, and counts no turn", () => {
+    configureAgentLoopLimits({ maxTurns: "3" });
+    spend(0);
+    const budget = new AgentLoopBudget();
+    budget.nextTurn();
+
+    expect(budget.allowsBackgroundCall({ tokens: 1, cost: 0 })).toBe(true);
+    expect(budget.allowsBackgroundCall({ tokens: 1, cost: 0 })).toBe(true);
+    // Turn 2 of 3: the call after it is the last
+    budget.nextTurn();
+    expect(budget.allowsBackgroundCall({ tokens: 1, cost: 0 })).toBe(false);
   });
 });
 

@@ -69,7 +69,7 @@ node eval/context/report.mjs eval/context/results/legacy/results.jsonl \
   eval/context/results/checkpoint/results.jsonl > eval/context/results/compare.md
 ```
 
-The report then has a table per window and label. `NEXTCLI_COMPACTION=checkpoint` turns on checkpoint compaction (see the CLI docs' Compaction section). A summary call is counted by its `purpose: "summary"` trace tag; traces from before the tag fall back to the calls inside a compaction's time window. A check the checkpoint engine's limits stopped is a `blocked` compaction event, counted as `compactionsBlocked`, not as a compaction.
+The report then has a table per window and label. `NEXTCLI_COMPACTION=checkpoint` turns on checkpoint compaction (see the CLI docs' Compaction section). A summary call is counted by its `purpose: "summary"` trace tag; traces from before the tag fall back to the calls inside a compaction's time window. A check the checkpoint engine's limits stopped is a `blocked` compaction event, counted as `compactionsBlocked`, not as a compaction. A summary prepared in the background shows as `preparedCommits` when used (`preparedReady` of them were done before they were needed), or `preparedUnused` with the cost of its calls in `preparedUnusedCostUsd`: the flip rule wants at least 80% of commits ready and unused preparations at no more than 5% of the run's cost.
 
 ## Smoke test without a provider
 

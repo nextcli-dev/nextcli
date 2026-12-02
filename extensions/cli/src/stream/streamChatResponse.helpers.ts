@@ -57,6 +57,7 @@ import {
   type AgentLoopBudget,
   type LimitWrapUp,
   type PriceSource,
+  recordBackgroundUsage,
   recordPriceSource,
   wrapUpMessage,
 } from "./agentLoopLimits.js";
@@ -705,6 +706,8 @@ export function recordStreamTelemetry(options: {
     /** Why the attempt failed, from describeError */
     error?: string;
     status?: number;
+    /** A checkpoint preparation's summary call: its id */
+    preparation?: string;
   };
 }): number {
   const {
@@ -764,6 +767,12 @@ export function recordStreamTelemetry(options: {
 
   telemetryService.recordCost(cost, model.model);
   trackSessionUsage(cost, usage);
+  if (options.call.preparation) {
+    recordBackgroundUsage({
+      tokens: usage.promptTokens + usage.completionTokens,
+      cost,
+    });
+  }
 
   telemetryService.recordResponseTime(
     totalDuration,
@@ -803,6 +812,32 @@ export function recordStreamTelemetry(options: {
   );
 
   return cost;
+}
+
+/**
+ * A checkpoint preparation stopped before any chunk came back. Its prompt
+ * was sent, so it is priced from the request's estimate, never $0: the
+ * --max-cost check and the eval's cost of unused preparations count it.
+ */
+export function priceAbortedPreparation(options: {
+  model: any;
+  requestStartTime: number;
+  inputTokens: number;
+  preparation: string;
+  context?: ContextSnapshot;
+  prefix?: RequestPrefix;
+}): void {
+  recordStreamTelemetry({
+    requestStartTime: options.requestStartTime,
+    responseEndTime: Date.now(),
+    inputTokens: options.inputTokens,
+    outputTokens: 0,
+    model: options.model,
+    context: options.context,
+    prefix: options.prefix,
+    skipLastUsage: true,
+    call: { aborted: true, preparation: options.preparation },
+  });
 }
 
 /** One record per model call attempt: a cn.log line at verbose, and the trace */

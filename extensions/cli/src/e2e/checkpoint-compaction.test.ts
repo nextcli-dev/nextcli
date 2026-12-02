@@ -108,7 +108,7 @@ describe("E2E: checkpoint compaction", () => {
     return { result, events };
   }
 
-  it("folds the older messages into a checkpoint and keeps the newest step verbatim", async () => {
+  it("prepares the checkpoint while a tool runs and commits it with the steps since its cut verbatim", async () => {
     mockServer = await setupMockLLMTest(context, {
       customHandler: (req, res) => {
         let body = "";
@@ -153,14 +153,21 @@ describe("E2E: checkpoint compaction", () => {
     expect(folded).toEqual(before.slice(0, folded.length));
     expect(JSON.stringify(folded)).toContain("A_LOG_START");
 
-    // The next request: the system prompt, the checkpoint, then the newest
-    // step verbatim, which the summary request didn't carry
+    // Prepared past prepareAt while c.log was read: the next request is the
+    // system prompt, the checkpoint, then every step since the cut verbatim,
+    // the one the tool added since included
     expect(after[1].role).toBe("user");
     expect(String(after[1].content)).toContain("[Checkpoint]");
     expect(String(after[1].content)).toContain("CHECKPOINT_SUMMARY");
     expect(String(after[1].content)).toContain("Read a.log, b.log and c.log");
     const kept = after.slice(2);
-    expect(kept.map((m) => m.role)).toEqual(["assistant", "tool"]);
+    expect(kept.map((m) => m.role)).toEqual([
+      "assistant",
+      "tool",
+      "assistant",
+      "tool",
+    ]);
+    expect(JSON.stringify(kept)).toContain("B_LOG_START");
     expect(JSON.stringify(kept)).toContain("C_LOG_START");
     expect(JSON.stringify(folded)).not.toContain("C_LOG_START");
     expect(JSON.stringify(after)).not.toContain("A_LOG_START");
@@ -172,7 +179,7 @@ describe("E2E: checkpoint compaction", () => {
     );
     expect(compaction.attrs).toMatchObject({
       mode: "checkpoint",
-      trigger: "auto",
+      trigger: "prepared",
       foldedMessages: expect.any(Number),
       keptMessages: expect.any(Number),
     });
@@ -180,6 +187,11 @@ describe("E2E: checkpoint compaction", () => {
       (e) => e.name === "llm.request" && e.attrs.purpose === "summary",
     );
     expect(summaryCalls).toHaveLength(1);
+    // The background call and the commit name the same preparation
+    expect(summaryCalls[0].attrs.preparation).toBe(
+      compaction.attrs.preparation,
+    );
+    expect(compaction.attrs.preparation).toEqual(expect.any(String));
 
     // The session transcript holds each folded message once and the
     // checkpoint in their place

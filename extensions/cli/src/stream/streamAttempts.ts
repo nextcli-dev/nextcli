@@ -72,6 +72,8 @@ export function trackStreamAttempts(options: {
   prefix?: RequestPrefix;
   abortSignal: AbortSignal;
   estimateInputTokens: () => number;
+  /** A checkpoint preparation's summary call: its id */
+  preparation?: string;
 }): StreamAttemptHooks<ChatCompletionChunk> & {
   firstTokenAt: () => number | undefined;
   /**
@@ -133,6 +135,7 @@ export function trackStreamAttempts(options: {
           ttftMs,
           discarded: true,
           aborted: options.abortSignal.aborted || undefined,
+          preparation: options.preparation,
           ...describeError(error),
         },
       });

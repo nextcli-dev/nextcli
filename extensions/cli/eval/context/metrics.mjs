@@ -176,11 +176,16 @@ export function analyzeToolCalls(traceDir, sessionId, workDir, compactions) {
 export function summarizeTrace(traceDir, sessionId, workDir, window) {
   const lines = readTrace(traceDir, sessionId);
   const llm = lines.filter((l) => l.name === "llm.request");
-  // A blocked event is a check the engine's limits stopped: no call ran
+  // A blocked event is a check the engine's limits stopped: no call ran. An
+  // unused preparation changed nothing either.
   const allCompactions = lines.filter((l) => l.name === "context.compaction");
   const compactions = allCompactions.filter(
-    (c) => c.attrs.outcome !== "blocked",
+    (c) => !["blocked", "prepared-unused"].includes(c.attrs.outcome),
   );
+  const unused = allCompactions.filter(
+    (c) => c.attrs.outcome === "prepared-unused",
+  );
+  const unusedIds = new Set(unused.map((c) => c.attrs.preparation));
   const sum = (items, pick) => items.reduce((total, i) => total + pick(i), 0);
   const inWindow = (call, c) =>
     call.ts >= c.ts && call.ts <= c.ts + (c.dur ?? 0);
@@ -230,6 +235,19 @@ export function summarizeTrace(traceDir, sessionId, workDir, window) {
     foldedMessages: sum(
       outcomes("compacted"),
       (c) => c.attrs.foldedMessages ?? 0,
+    ),
+    // Checkpoints prepared in the background: committed, committed without
+    // waiting for the summary, and never used (with what they cost)
+    preparedCommits: outcomes("compacted").filter(
+      (c) => c.attrs.trigger === "prepared",
+    ).length,
+    preparedReady: outcomes("compacted").filter(
+      (c) => c.attrs.trigger === "prepared" && c.attrs.ready === true,
+    ).length,
+    preparedUnused: unused.length,
+    preparedUnusedCostUsd: sum(
+      llm.filter((l) => unusedIds.has(l.attrs.preparation)),
+      (l) => l.attrs.costUsd ?? 0,
     ),
     compactionRequests: summaryCalls.length,
     compactionCostUsd: sum(summaryCalls, (l) => l.attrs.costUsd ?? 0),

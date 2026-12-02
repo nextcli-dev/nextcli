@@ -124,6 +124,8 @@ Set `NEXTCLI_COMPACTION=checkpoint` to try checkpoint compaction instead. It is 
 
 - It counts in the provider's tokens: the last request's measured prompt tokens plus an estimate of what was added since. `cn`'s own estimate can run 10–25% under the provider's count.
 - It summarizes only the older messages and keeps the newest ones, about a fifth of the threshold, exactly as they were. The summary request is the conversation's own earlier request plus an instruction, so the provider reads it from its prompt cache.
+- It prepares the summary in the background. From 80% of the threshold, the summary is made while tools run, then used when the conversation reaches the threshold, so you don't wait for it. A summary that no longer matches the conversation (after an undo, an edit, `/compact`, or a model or mode switch) is dropped: a new one starts, or `cn` compacts as before. The background call counts toward `--max-cost` and `--max-session-tokens`, and starts only when they leave room for it.
+- In the TUI and `cn serve`, a summary still being made when your turn ends, or started after its final answer, waits for your next message. Escape during that message stops it if it is still being made. `/clear` and `/resume` drop it. Other runs drop theirs when they end.
 - The summary goes in a checkpoint message, with exact facts copied in, not summarized: your first message, the files edited and the last unresolved error. A later checkpoint replaces it and carries the facts on.
 - It compacts at most three times per message you send, waits three model calls after a failed compaction, and stops for that message when a compaction doesn't free enough.
 - If the provider still rejects a request as too long, `cn` compacts once and sends the request again.
@@ -166,12 +168,13 @@ The first line is a header with the `cn` version, Node version, platform and ids
 
 Each attempt to compact the conversation, automatic or from `/compact`, is one more line, named `context.compaction`. Its summary request is also an `llm.request` line. The `attrs` hold:
 
-- `trigger`: `auto` or `manual`;
+- `trigger`: `auto`, `manual`, or `prepared` for a summary prepared in the background;
 - `mode`: `legacy` or `checkpoint`;
-- `outcome`: `compacted`, `failed` or `cancelled`, or, with `checkpoint`, `blocked` when its limits stopped a compaction, with the `reason`;
+- `outcome`: `compacted`, `failed` or `cancelled`, or, with `checkpoint`, `blocked` when its limits stopped a compaction, and `prepared-unused` for a prepared summary that was never used, each with the `reason`;
 - `tokensBefore`: the estimated tokens of the system prompt, the tools and the history, which the automatic trigger compares to the compaction threshold;
 - `tokensAfter`, `omittedMessages` and `shortenedOutputs`, when it compacted: the estimate after it, the earlier messages the summary request had no room for, and the tool outputs it cut to their start or left out. `dur` is how long it took.
 - `foldedMessages` and `keptMessages`, for a checkpoint: the messages it summarized and the newest ones it kept as they were.
+- `preparation`, for a prepared summary: its id, which its summary call's `llm.request` line also has. A commit adds `ready` (the summary was done before it was needed) and `waitedMs`.
 
 The summary request's `llm.request` line has `"purpose": "summary"`.
 

@@ -7,6 +7,7 @@ import type {
 } from "../permissions/types.js";
 import { services } from "../services/index.js";
 import { applyChatCompletionToolOverrides } from "../tools/applyToolOverrides.js";
+import { logger } from "../util/logger.js";
 
 import { getRequestTools } from "./handleToolCalls.js";
 
@@ -80,6 +81,10 @@ export function turnPrefix(turn: {
         ),
       };
     }
+    logger.debug("Tools prepared", {
+      toolCount: built.tools.length,
+      toolNames: built.tools.map((t) => t.function.name),
+    });
     return built;
   };
 }

@@ -192,4 +192,41 @@ describe("streamChatResponse trace chains", () => {
     expect(prefixes[1]).toMatchObject({ extendsPrevious: true });
     expect(prefixes[2]?.extendsPrevious).toBeUndefined();
   });
+
+  it("gives a summary prepared in the background a chain of its own", async () => {
+    const turn = convertToUnifiedHistory([{ role: "user", content: "Fix it" }]);
+    await streamChatResponse([...turn], model, llmApi, abort());
+    const parentLast = turn.concat(
+      convertToUnifiedHistory([{ role: "assistant", content: "Done." }]),
+    );
+
+    // Beside the parent's calls, not inside them
+    await streamChatResponse(
+      [
+        ...parentLast,
+        ...convertToUnifiedHistory([{ role: "user", content: "Summarize" }]),
+      ],
+      model,
+      llmApi,
+      abort(),
+      undefined,
+      true,
+      undefined,
+      { systemMessage: "System", tools: [], preparation: "p1" },
+    );
+    // The parent's next call extends its own last request, not the summary's
+    await streamChatResponse(
+      [
+        ...parentLast,
+        ...convertToUnifiedHistory([{ role: "user", content: "go on" }]),
+      ],
+      model,
+      llmApi,
+      abort(),
+    );
+
+    expect(prefixes).toHaveLength(3);
+    expect(prefixes[1]?.extendsPrevious).toBeUndefined();
+    expect(prefixes[2]).toMatchObject({ extendsPrevious: true });
+  });
 });
