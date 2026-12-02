@@ -9,6 +9,8 @@ import { ReasoningAccumulator } from "./reasoning.js";
 import {
   describeError,
   hasGeneratedToken,
+  priceAbortedPreparation,
+  recordFailedCall,
   recordStreamTelemetry,
   reportsUsage,
 } from "./streamChatResponse.helpers.js";
@@ -72,6 +74,8 @@ export function trackStreamAttempts(options: {
   prefix?: RequestPrefix;
   abortSignal: AbortSignal;
   estimateInputTokens: () => number;
+  /** A compaction's summary call: a discarded attempt is tagged as one */
+  summary?: boolean;
   /** A checkpoint preparation's summary call: its id */
   preparation?: string;
 }): StreamAttemptHooks<ChatCompletionChunk> & {
@@ -81,8 +85,12 @@ export function trackStreamAttempts(options: {
    * the discarded attempt sent, so it extends that attempt.
    */
   traced: () => { context?: ContextSnapshot; prefix?: RequestPrefix };
-  /** The error ended an attempt that is already recorded */
-  recorded: (error: unknown) => boolean;
+  /**
+   * Records the call when it threw, unless the attempt the error ended is
+   * already recorded: a preparation stopped before any chunk is priced from
+   * `inputTokens`, any other failure is recorded unpriced
+   */
+  failed: (error: unknown, aborted: boolean, inputTokens: number) => void;
 } {
   let firstTokenAt: number | undefined;
   const recordedErrors = new WeakSet<object>();
@@ -99,8 +107,18 @@ export function trackStreamAttempts(options: {
   return {
     firstTokenAt: () => firstTokenAt,
     traced,
-    recorded: (error) =>
-      typeof error === "object" && error !== null && recordedErrors.has(error),
+    failed: (error, aborted, inputTokens) => {
+      if (typeof error === "object" && error && recordedErrors.has(error)) {
+        return;
+      }
+      const { model, requestStartTime, summary, preparation } = options;
+      const failure = { model, requestStartTime, ...traced() };
+      if (aborted && preparation) {
+        priceAbortedPreparation({ ...failure, inputTokens, preparation });
+      } else {
+        recordFailedCall({ ...failure, error, aborted, summary, preparation });
+      }
+    },
     onChunk: (chunk) => {
       if (firstTokenAt === undefined && hasGeneratedToken(chunk)) {
         firstTokenAt = Date.now();
@@ -130,6 +148,7 @@ export function trackStreamAttempts(options: {
         tools: options.tools,
         fullUsage: usage,
         ...record,
+        skipLastUsage: options.summary,
         call: {
           ...attempt.call,
           ttftMs,

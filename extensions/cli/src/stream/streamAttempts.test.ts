@@ -1,11 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { trackStreamAttempts } from "./streamAttempts.js";
-import { recordStreamTelemetry } from "./streamChatResponse.helpers.js";
+import {
+  recordFailedCall,
+  recordStreamTelemetry,
+} from "./streamChatResponse.helpers.js";
 
 vi.mock("./streamChatResponse.helpers.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   recordStreamTelemetry: vi.fn(() => 0),
+  recordFailedCall: vi.fn(),
 }));
 
 const contentChunk = (content: string) =>
@@ -23,6 +27,7 @@ function tracker() {
 describe("trackStreamAttempts", () => {
   beforeEach(() => {
     vi.mocked(recordStreamTelemetry).mockClear();
+    vi.mocked(recordFailedCall).mockClear();
   });
 
   it("stamps the first token when it arrives", () => {
@@ -76,8 +81,11 @@ describe("trackStreamAttempts", () => {
         }),
       }),
     );
-    expect(attempts.recorded(error)).toBe(true);
-    expect(attempts.recorded(new Error("other"))).toBe(false);
+    // The error that ended it is already recorded; another one isn't
+    attempts.failed(error, false, 0);
+    expect(recordFailedCall).not.toHaveBeenCalled();
+    attempts.failed(new Error("other"), false, 0);
+    expect(recordFailedCall).toHaveBeenCalledTimes(1);
     // The next attempt measures its own first token
     expect(attempts.firstTokenAt()).toBeUndefined();
   });
@@ -103,12 +111,13 @@ describe("trackStreamAttempts", () => {
     expect(recorded.fullUsage).toBeUndefined();
   });
 
-  it("marks a discarded attempt of a background summary with its preparation", () => {
+  it("tags a discarded attempt of a summary as one, with its preparation", () => {
     const attempts = trackStreamAttempts({
       requestStartTime: 1000,
       model: { model: "deepseek-v4.1-flash" },
       abortSignal: new AbortController().signal,
       estimateInputTokens: () => 12_000,
+      summary: true,
       preparation: "p1",
     });
 
@@ -117,9 +126,10 @@ describe("trackStreamAttempts", () => {
       new Error("provider stream failed"),
     );
 
-    expect(
-      vi.mocked(recordStreamTelemetry).mock.calls[0][0].call.preparation,
-    ).toBe("p1");
+    const recorded = vi.mocked(recordStreamTelemetry).mock.calls[0][0];
+    expect(recorded.call.preparation).toBe("p1");
+    // Written with purpose "summary", as the summary's kept attempt is
+    expect(recorded.skipLastUsage).toBe(true);
   });
 
   it("writes the request context on a discarded attempt", () => {

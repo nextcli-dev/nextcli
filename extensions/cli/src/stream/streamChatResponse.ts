@@ -49,8 +49,6 @@ import {
   compiledRequest,
   estimateFinalCallCost,
   finalAnswerMaxTokens,
-  priceAbortedPreparation,
-  recordFailedCall,
   recordStreamTelemetry,
   refreshChatHistoryFromService,
   reportsUsage,
@@ -193,6 +191,7 @@ export async function processStreamingResponse(
     abortSignal: abortController.signal,
     estimateInputTokens: () =>
       countTotalInputTokens({ chatHistory, systemMessage, tools, model }),
+    summary: options.isCompacting,
     preparation: options.preparation,
   });
 
@@ -284,19 +283,7 @@ export async function processStreamingResponse(
   } catch (error: any) {
     const aborted =
       error.name === "AbortError" || abortController?.signal.aborted;
-    if (!attempts.recorded(error)) {
-      const failure = { model, requestStartTime, error, aborted };
-      if (aborted && options.preparation) {
-        priceAbortedPreparation({
-          ...failure,
-          ...attempts.traced(),
-          inputTokens: validation.inputTokens ?? 0,
-          preparation: options.preparation,
-        });
-      } else {
-        recordFailedCall({ ...failure, ...attempts.traced() });
-      }
-    }
+    attempts.failed(error, aborted, validation.inputTokens ?? 0);
 
     if (aborted) {
       logger.debug("Stream aborted by user");

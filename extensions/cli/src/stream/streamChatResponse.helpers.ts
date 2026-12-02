@@ -865,6 +865,10 @@ export function recordFailedCall(options: {
   aborted: boolean;
   context?: ContextSnapshot;
   prefix?: RequestPrefix;
+  /** A compaction's summary call, tagged as one */
+  summary?: boolean;
+  /** A checkpoint preparation's summary call: its id */
+  preparation?: string;
 }): void {
   const { model, requestStartTime, aborted } = options;
   const durationMs = Date.now() - requestStartTime;
@@ -876,7 +880,14 @@ export function recordFailedCall(options: {
     error: failure.error,
   });
   writeCallRecord(
-    { model: model.model, ...failure, aborted, prefix: options.prefix },
+    {
+      model: model.model,
+      ...failure,
+      aborted,
+      prefix: options.prefix,
+      purpose: options.summary ? "summary" : undefined,
+      preparation: options.preparation,
+    },
     { ts: requestStartTime, dur: durationMs },
     options.context,
   );
