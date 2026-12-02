@@ -69,7 +69,7 @@ node eval/context/report.mjs eval/context/results/legacy/results.jsonl \
   eval/context/results/checkpoint/results.jsonl > eval/context/results/compare.md
 ```
 
-The report then has a table per window and label. (`NEXTCLI_COMPACTION` does not exist yet; any variable works the same.)
+The report then has a table per window and label. `NEXTCLI_COMPACTION=checkpoint` turns on checkpoint compaction (see the CLI docs' Compaction section). A summary call is counted by its `purpose: "summary"` trace tag; traces from before the tag fall back to the calls inside a compaction's time window. A check the checkpoint engine's limits stopped is a `blocked` compaction event, counted as `compactionsBlocked`, not as a compaction.
 
 ## Smoke test without a provider
 

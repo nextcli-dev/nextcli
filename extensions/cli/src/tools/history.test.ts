@@ -4,13 +4,16 @@ import { pathToFileURL } from "url";
 import { syncJournal } from "@nextcli/context/archive";
 import { SqliteDatabase, sqliteHasFts5 } from "@nextcli/context/sqlite";
 import type { ChatHistoryItem } from "core/index.js";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { resetCompactionMode } from "../checkpoint/mode.js";
 import {
+  getAutoModePolicies,
   getDefaultToolPolicies,
   getPlanModePolicies,
 } from "../permissions/defaultPolicies.js";
 import { checkToolPermission } from "../permissions/permissionChecker.js";
+import { services } from "../services/index.js";
 import {
   getCurrentSession,
   getSessionDir,
@@ -189,6 +192,33 @@ describe("SearchHistory and ReadHistory", () => {
     );
   });
 
+  it("place a checkpoint before the messages it kept, though written after them", async () => {
+    startNewSession();
+    const turns = [
+      user("REQUIREMENT: keep the v1 API"),
+      reply("Fixed the skew"),
+      user("now the tests"),
+      reply("tests pass"),
+    ];
+    updateSessionHistory(turns);
+    const checkpoint = {
+      ...user("[Checkpoint] 2 earlier messages were folded."),
+      conversationSummary: "The skew is fixed",
+    };
+    updateSessionHistory([checkpoint, ...turns.slice(2)]);
+
+    const read = await call(readHistoryTool, { from: 2, to: 4 });
+    const outline = await call(readHistoryTool, { outline: true });
+
+    expect(read).toContain(
+      "#4 (comes before #2-#3 in the conversation) user: [Checkpoint]",
+    );
+    expect(read).toContain("#2 user: now the tests");
+    expect(outline).toContain(
+      "#4 (comes before #2-#3 in the conversation) summary:",
+    );
+  });
+
   it("page a long outline, and name another session in its preview", async () => {
     startNewSession();
     updateSessionHistory(
@@ -311,6 +341,128 @@ describe("SearchHistory and ReadHistory permissions", () => {
     ).toBe("exclude");
     expect(
       permission("ReadHistory", { from: 0, to: 1 }, getPlanModePolicies(true)),
+    ).toBe("exclude");
+  });
+});
+
+describe("SearchHistory and ReadHistory with checkpoint compaction", () => {
+  const permission = (
+    name: string,
+    args: Record<string, unknown>,
+    policies: ReturnType<typeof getDefaultToolPolicies>,
+  ) => checkToolPermission({ name, arguments: args }, { policies }).permission;
+  const checkpointMode = () => {
+    process.env.NEXTCLI_COMPACTION = "checkpoint";
+    resetCompactionMode();
+  };
+
+  afterEach(() => {
+    delete process.env.NEXTCLI_COMPACTION;
+    resetCompactionMode();
+    vi.restoreAllMocks();
+  });
+
+  it("are offered where nobody is present, to read this session back", () => {
+    checkpointMode();
+    vi.spyOn(services.toolPermissions, "isHeadless").mockReturnValue(true);
+    const current = getCurrentSession().sessionId;
+
+    for (const policies of [
+      getDefaultToolPolicies(true),
+      getPlanModePolicies(true),
+      getAutoModePolicies(true),
+    ]) {
+      expect(permission("SearchHistory", { query: "x" }, policies)).toBe(
+        "allow",
+      );
+      expect(
+        permission("SearchHistory", { query: "x", scope: "session" }, policies),
+      ).toBe("allow");
+      expect(
+        permission(
+          "ReadHistory",
+          { session: current, from: 0, to: 3 },
+          policies,
+        ),
+      ).toBe("allow");
+    }
+  });
+
+  it.each([
+    ["by default", getDefaultToolPolicies],
+    ["with --auto", getAutoModePolicies],
+  ])(
+    "need a person for other sessions, so a headless run never reads them (%s)",
+    (_, policiesFor) => {
+      checkpointMode();
+      vi.spyOn(services.toolPermissions, "isHeadless").mockReturnValue(true);
+      const policies = policiesFor(true);
+
+      expect(
+        permission(
+          "SearchHistory",
+          { query: "x", scope: "workspace" },
+          policies,
+        ),
+      ).toBe("ask");
+      expect(
+        permission("SearchHistory", { query: "x", scope: "all" }, policies),
+      ).toBe("ask");
+      expect(
+        permission(
+          "ReadHistory",
+          { session: "another", from: 0, to: 3 },
+          policies,
+        ),
+      ).toBe("ask");
+    },
+  );
+
+  it("tell a headless run it can read only this session, as an error it can go on from", async () => {
+    checkpointMode();
+    vi.spyOn(services.toolPermissions, "isHeadless").mockReturnValue(true);
+
+    for (const scope of ["workspace", "all"]) {
+      await expect(
+        searchHistoryTool.preprocess!({ query: "x", scope }),
+      ).rejects.toThrow(
+        "Only this session's history can be searched in a run with nobody present: search again with scope session.",
+      );
+    }
+    await expect(
+      readHistoryTool.preprocess!({ session: "another", from: 0 }),
+    ).rejects.toThrow("Only this session's history can be read");
+    // This session stays open to it
+    await expect(
+      searchHistoryTool.preprocess!({ query: "x", scope: "session" }),
+    ).resolves.toBeDefined();
+    await expect(
+      readHistoryTool.preprocess!({
+        session: getCurrentSession().sessionId,
+        from: 0,
+      }),
+    ).resolves.toBeDefined();
+  });
+
+  it("still search the folder's sessions freely with someone present", () => {
+    checkpointMode();
+    vi.spyOn(services.toolPermissions, "isHeadless").mockReturnValue(false);
+
+    expect(
+      permission(
+        "SearchHistory",
+        { query: "x", scope: "workspace" },
+        getDefaultToolPolicies(),
+      ),
+    ).toBe("allow");
+  });
+
+  it("stay closed to headless runs in legacy mode", () => {
+    expect(
+      permission("SearchHistory", { query: "x" }, getDefaultToolPolicies(true)),
+    ).toBe("exclude");
+    expect(
+      permission("SearchHistory", { query: "x" }, getAutoModePolicies(true)),
     ).toBe("exclude");
   });
 });

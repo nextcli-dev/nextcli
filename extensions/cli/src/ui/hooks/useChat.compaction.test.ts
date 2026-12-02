@@ -62,6 +62,8 @@ describe("TUI auto-compaction before a message", () => {
     expect(vi.mocked(coreHandleAutoCompaction).mock.calls[0][3]).toMatchObject({
       abortController,
       followedBy: [message],
+      // The message's turn starts with this compaction
+      beginsTurn: true,
     });
     // No history with the message, so no turn starts
     expect(result).toBeNull();

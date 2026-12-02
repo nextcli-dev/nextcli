@@ -176,13 +176,20 @@ export function analyzeToolCalls(traceDir, sessionId, workDir, compactions) {
 export function summarizeTrace(traceDir, sessionId, workDir, window) {
   const lines = readTrace(traceDir, sessionId);
   const llm = lines.filter((l) => l.name === "llm.request");
-  const compactions = lines.filter((l) => l.name === "context.compaction");
+  // A blocked event is a check the engine's limits stopped: no call ran
+  const allCompactions = lines.filter((l) => l.name === "context.compaction");
+  const compactions = allCompactions.filter(
+    (c) => c.attrs.outcome !== "blocked",
+  );
   const sum = (items, pick) => items.reduce((total, i) => total + pick(i), 0);
   const inWindow = (call, c) =>
     call.ts >= c.ts && call.ts <= c.ts + (c.dur ?? 0);
-  const summaryCalls = llm.filter((l) =>
-    compactions.some((c) => inWindow(l, c)),
-  );
+  // Traces from cn with the purpose tag mark summary calls; older ones only
+  // by time, which would also count a subagent's calls made meanwhile
+  const tagged = llm.some((l) => l.attrs.purpose !== undefined);
+  const summaryCalls = tagged
+    ? llm.filter((l) => l.attrs.purpose === "summary")
+    : llm.filter((l) => compactions.some((c) => inWindow(l, c)));
   const outcomes = (name) =>
     compactions.filter((c) => c.attrs.outcome === name);
   const tools = {};
@@ -217,6 +224,13 @@ export function summarizeTrace(traceDir, sessionId, workDir, window) {
     compactions: outcomes("compacted").length,
     compactionsFailed: outcomes("failed").length,
     compactionsCancelled: outcomes("cancelled").length,
+    compactionsBlocked: allCompactions.filter(
+      (c) => c.attrs.outcome === "blocked",
+    ).length,
+    foldedMessages: sum(
+      outcomes("compacted"),
+      (c) => c.attrs.foldedMessages ?? 0,
+    ),
     compactionRequests: summaryCalls.length,
     compactionCostUsd: sum(summaryCalls, (l) => l.attrs.costUsd ?? 0),
     // A summary call's tool calls are dropped, never run

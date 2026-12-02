@@ -52,7 +52,14 @@ import {
   truncateByLinesAndChars,
 } from "../util/truncateOutput.js";
 
-import { type PriceSource, recordPriceSource } from "./agentLoopLimits.js";
+import { AgentLoopLimitError } from "./agentLoopLimitError.js";
+import {
+  type AgentLoopBudget,
+  type LimitWrapUp,
+  type PriceSource,
+  recordPriceSource,
+  wrapUpMessage,
+} from "./agentLoopLimits.js";
 import {
   getCompletionOptions,
   StreamCallbacks,
@@ -785,6 +792,8 @@ export function recordStreamTelemetry(options: {
     costUsd: cost,
     priced,
     prefix: options.prefix,
+    // A compaction's summary call, told apart from the conversation's own
+    purpose: options.skipLastUsage ? "summary" : undefined,
     ...options.call,
   };
   writeCallRecord(
@@ -1172,4 +1181,44 @@ export function updateFinalResponse(
     return content;
   }
   return currentFinalResponse;
+}
+
+// Helper function to refresh chat history from service
+export function refreshChatHistoryFromService(
+  chatHistory: ChatHistoryItem[],
+  isCompacting: boolean,
+): ChatHistoryItem[] {
+  const chatHistorySvc = services.chatHistory;
+  if (
+    typeof chatHistorySvc?.isReady === "function" &&
+    chatHistorySvc.isReady()
+  ) {
+    try {
+      // use chat history from params when isCompacting is true
+      // otherwise use the full history
+      if (!isCompacting) {
+        return chatHistorySvc.getHistory();
+      }
+    } catch {}
+  }
+  return chatHistory;
+}
+
+// Starts one model call. A run already past its turn, token or cost limit
+// throws instead of calling; past its --max-time deadline it still makes the
+// final call.
+export function applyTurnLimit(
+  budget: AgentLoopBudget,
+  chatHistory: ChatHistoryItem[],
+): { wrapUp: LimitWrapUp | undefined; chatHistory: ChatHistoryItem[] } {
+  const wrapUp = budget.nextTurn();
+  if (wrapUp?.stop) {
+    throw new AgentLoopLimitError(wrapUp);
+  }
+  return {
+    wrapUp,
+    chatHistory: wrapUp
+      ? addUserMessage(chatHistory, wrapUpMessage(wrapUp))
+      : chatHistory,
+  };
 }

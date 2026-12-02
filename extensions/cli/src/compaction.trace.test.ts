@@ -116,6 +116,7 @@ describe("the context.compaction trace event", () => {
     const { attrs } = trace.events[0];
     expect(attrs).toEqual({
       trigger: "manual",
+      mode: "legacy",
       outcome: "compacted",
       tokensBefore: expect.any(Number),
       tokensAfter: expect.any(Number),
@@ -140,6 +141,7 @@ describe("the context.compaction trace event", () => {
     expect(trace.events).toHaveLength(1);
     expect(trace.events[0].attrs).toEqual({
       trigger: "manual",
+      mode: "legacy",
       outcome: "failed",
       tokensBefore: expect.any(Number),
     });
@@ -176,6 +178,7 @@ describe("the context.compaction trace event", () => {
     expect(trace.events).toHaveLength(1);
     expect(trace.events[0].attrs).toEqual({
       trigger: "manual",
+      mode: "legacy",
       outcome: "failed",
       tokensBefore: expect.any(Number),
     });

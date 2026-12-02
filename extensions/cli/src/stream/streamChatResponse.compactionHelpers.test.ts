@@ -4,6 +4,7 @@ import type { ChatHistoryItem } from "core/index.js";
 import { convertToUnifiedHistory } from "core/util/messageConversion.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { resetCompactionMode } from "../checkpoint/mode.js";
 import { compactChatHistory } from "../compaction.js";
 import { ChatHistoryService } from "../services/ChatHistoryService.js";
 import { updateSessionHistory } from "../session.js";
@@ -140,6 +141,33 @@ describe("compaction helpers", () => {
     historyService.current = undefined;
   });
 
+  it("adds no continue prompt after a checkpoint that kept the newest messages", async () => {
+    const kept = convertToUnifiedHistory([
+      { role: "user", content: "Review the change" },
+    ]);
+    const checkpoint = [
+      {
+        message: { role: "user" as const, content: "[Checkpoint] Summary" },
+        contextItems: [],
+        conversationSummary: "Summary",
+      },
+      ...kept,
+    ];
+    vi.mocked(compactChatHistory).mockResolvedValueOnce({
+      compactedHistory: checkpoint,
+      compactionIndex: 0,
+      compactionContent: "Summary",
+      omittedMessages: 0,
+      shortenedOutputs: 0,
+      checkpoint: { foldedMessages: 1, keptMessages: 1 },
+    });
+
+    const result = await handlePreApiCompaction(longHistory, options(false));
+
+    // The model goes on from the kept message, unprompted
+    expect(result).toEqual({ chatHistory: checkpoint, wasCompacted: true });
+  });
+
   it("do not compact inside a compaction, even over the limit", async () => {
     for (const result of await runBoth(longHistory, true)) {
       expect(result).toEqual({ chatHistory: longHistory, wasCompacted: false });
@@ -159,6 +187,23 @@ describe("compaction helpers", () => {
     expect(compactChatHistory).toHaveBeenCalledTimes(2);
     // The summary they compacted into is left as it was
     expect(summary).toHaveLength(1);
+  });
+
+  it("leave a turn over the limit to the next check in checkpoint mode", async () => {
+    process.env.NEXTCLI_COMPACTION = "checkpoint";
+    resetCompactionMode();
+    try {
+      const result = await handlePostToolValidation(
+        toolCalls,
+        longHistory,
+        options(false),
+      );
+      expect(result).toEqual({ chatHistory: longHistory, wasCompacted: false });
+      expect(compactChatHistory).not.toHaveBeenCalled();
+    } finally {
+      delete process.env.NEXTCLI_COMPACTION;
+      resetCompactionMode();
+    }
   });
 
   it("compact before a call into the summary and a user turn", async () => {
@@ -220,6 +265,64 @@ describe("compaction helpers", () => {
       "Context limit exceeded and compaction failed: The summary (12,000 tokens) doesn't fit",
     );
     expect(updateSessionHistory).not.toHaveBeenCalled();
+  });
+
+  it("saves a headless run's history before a checkpoint folds it, so the transcript keeps the folded turns", async () => {
+    const checkpoint = [
+      {
+        message: { role: "user" as const, content: "[Checkpoint] Summary" },
+        contextItems: [],
+        conversationSummary: "Summary",
+      },
+      ...shortHistory,
+    ];
+    vi.mocked(compactChatHistory).mockResolvedValue({
+      compactedHistory: checkpoint,
+      compactionIndex: 0,
+      compactionContent: "Summary",
+      omittedMessages: 0,
+      shortenedOutputs: 0,
+      checkpoint: { foldedMessages: 1, keptMessages: 1 },
+    });
+    // Headless: the service is set up not to save on each change
+    const service = new ChatHistoryService();
+    await service.initialize(undefined, true);
+    service.setHistory(longHistory);
+    historyService.current = service;
+    expect(updateSessionHistory).not.toHaveBeenCalled();
+
+    await handleNormalAutoCompaction(longHistory, true, options(false));
+
+    // The history as it was, with the turns the checkpoint folds
+    expect(updateSessionHistory).toHaveBeenCalledTimes(1);
+    expect(updateSessionHistory).toHaveBeenCalledWith(longHistory);
+    expect(service.getHistory()).toEqual(checkpoint);
+  });
+
+  it("saves a headless run's history before a summary of everything replaces it", async () => {
+    // Legacy, or a checkpoint with nothing older to fold: no tail kept
+    const summary = {
+      message: { role: "assistant" as const, content: "Summary" },
+      contextItems: [],
+      conversationSummary: "Summary",
+    };
+    vi.mocked(compactChatHistory).mockResolvedValue({
+      compactedHistory: [summary],
+      compactionIndex: 0,
+      compactionContent: "Summary",
+      omittedMessages: 0,
+      shortenedOutputs: 0,
+    });
+    const service = new ChatHistoryService();
+    await service.initialize(undefined, true);
+    service.setHistory(longHistory);
+    historyService.current = service;
+
+    await handleNormalAutoCompaction(longHistory, true, options(false));
+
+    expect(updateSessionHistory).toHaveBeenCalledTimes(1);
+    expect(updateSessionHistory).toHaveBeenCalledWith(longHistory);
+    expect(service.getHistory()[0]).toEqual(summary);
   });
 
   describe.each([

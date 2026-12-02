@@ -1,5 +1,7 @@
 import { CLI_ASK_QUESTION_TOOL_NAME } from "@nextcli/ask-question";
 
+import { isCheckpointMode } from "../checkpoint/mode.js";
+
 import { PermissionPolicy, ToolPermissionPolicy } from "./types.js";
 
 type Defaults = {
@@ -33,8 +35,8 @@ const interactive: Defaults = {
   planHeadless: "exclude",
 };
 /**
- * Recalls earlier turns: offered with someone present, until headless runs
- * get compaction that points the model to them
+ * Recalls earlier turns: offered with someone present, and in headless runs
+ * whose compaction points the model to them (checkpoint mode)
  */
 const recall: Defaults = {
   normal: "allow",
@@ -98,10 +100,24 @@ const TOOL_DEFAULTS: Record<string, Defaults> = {
   },
 };
 
+/**
+ * Checkpoint compaction tells the model that folded messages can be read
+ * back, so its runs offer the recall tools with nobody present too. They
+ * read this session's transcript only: other sessions need approval, which a
+ * headless run refuses.
+ */
+const recallUnattended: Defaults = {
+  ...recall,
+  headless: "allow",
+  planHeadless: "allow",
+};
+
 function policiesFor(column: keyof Defaults): ToolPermissionPolicy[] {
   return Object.entries(TOOL_DEFAULTS).map(([tool, defaults]) => ({
     tool,
-    permission: defaults[column],
+    permission: (defaults === recall && isCheckpointMode()
+      ? recallUnattended
+      : defaults)[column],
   }));
 }
 
@@ -131,8 +147,8 @@ export const AUTO_MODE_POLICIES: ToolPermissionPolicy[] = [
 
 /**
  * Auto mode allows every tool, except the recall tools when nobody is
- * present (cn -p --auto): a headless run gets none until its compaction
- * points the model to them, as without --auto.
+ * present (cn -p --auto) and compaction doesn't point the model to them
+ * (legacy mode), as without --auto.
  */
 export function getAutoModePolicies(
   isHeadless = false,
@@ -141,7 +157,7 @@ export function getAutoModePolicies(
     (tool) => TOOL_DEFAULTS[tool] === recall,
   );
   return [
-    ...(isHeadless
+    ...(isHeadless && !isCheckpointMode()
       ? recallTools.map((tool) => ({
           tool,
           permission: "exclude" as const,

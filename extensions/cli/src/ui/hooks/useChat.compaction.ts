@@ -154,6 +154,7 @@ export async function handleAutoCompaction({
     abortController,
     // The summary must fit with the message after it
     followedBy: [message],
+    beginsTurn: true,
   });
 
   if (abortController.signal.aborted) {

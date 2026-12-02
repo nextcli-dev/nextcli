@@ -116,6 +116,21 @@ For a remote MCP server that requires OAuth, `cn` opens your browser to sign in 
 
 `cn` no longer starts `npx mcp-remote` for these servers. If you used a server through `mcp-remote` before, sign in to it once in an interactive session. See [OAuth-protected MCP servers](/customize/deep-dives/mcp#how-to-connect-to-oauth-protected-mcp-servers).
 
+## Compaction
+
+When the conversation nears the model's context window, `cn` compacts it. By default one summary replaces the whole conversation.
+
+Set `NEXTCLI_COMPACTION=checkpoint` to try checkpoint compaction instead. It is experimental:
+
+- It counts in the provider's tokens: the last request's measured prompt tokens plus an estimate of what was added since. `cn`'s own estimate can run 10–25% under the provider's count.
+- It summarizes only the older messages and keeps the newest ones, about a fifth of the threshold, exactly as they were. The summary request is the conversation's own earlier request plus an instruction, so the provider reads it from its prompt cache.
+- The summary goes in a checkpoint message, with exact facts copied in, not summarized: your first message, the files edited and the last unresolved error. A later checkpoint replaces it and carries the facts on.
+- It compacts at most three times per message you send, waits three model calls after a failed compaction, and stops for that message when a compaction doesn't free enough.
+- If the provider still rejects a request as too long, `cn` compacts once and sends the request again.
+- `cn -p` runs also get `SearchHistory` and `ReadHistory`, so the agent can read folded messages back. With nobody present they read only this session.
+
+`NEXTCLI_COMPACTION` is read when `cn` starts. `legacy`, or no value, keeps the default.
+
 ## Logs and traces
 
 `cn` writes its log to `~/.continue/logs/cn.log`. The level sets how much goes there:
@@ -152,9 +167,13 @@ The first line is a header with the `cn` version, Node version, platform and ids
 Each attempt to compact the conversation, automatic or from `/compact`, is one more line, named `context.compaction`. Its summary request is also an `llm.request` line. The `attrs` hold:
 
 - `trigger`: `auto` or `manual`;
-- `outcome`: `compacted`, `failed` or `cancelled`;
+- `mode`: `legacy` or `checkpoint`;
+- `outcome`: `compacted`, `failed` or `cancelled`, or, with `checkpoint`, `blocked` when its limits stopped a compaction, with the `reason`;
 - `tokensBefore`: the estimated tokens of the system prompt, the tools and the history, which the automatic trigger compares to the compaction threshold;
-- `tokensAfter`, `omittedMessages` and `shortenedOutputs`, when it compacted: the estimate after it, the earlier messages the summary request had no room for, and the tool outputs it cut to their start. `dur` is how long it took.
+- `tokensAfter`, `omittedMessages` and `shortenedOutputs`, when it compacted: the estimate after it, the earlier messages the summary request had no room for, and the tool outputs it cut to their start or left out. `dur` is how long it took.
+- `foldedMessages` and `keptMessages`, for a checkpoint: the messages it summarized and the newest ones it kept as they were.
+
+The summary request's `llm.request` line has `"purpose": "summary"`.
 
 A `basic` trace holds no prompt or file text. Besides the provider's error message, it holds:
 

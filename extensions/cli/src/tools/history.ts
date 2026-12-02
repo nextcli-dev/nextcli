@@ -6,6 +6,7 @@ import {
   type HistoryOutline,
 } from "@nextcli/context/history-store";
 
+import { services } from "../services/index.js";
 import { getCurrentSession, getSessionDir } from "../session.js";
 
 import { formatToolArgument } from "./formatters.js";
@@ -34,6 +35,19 @@ function historyStore(): Promise<HistoryStore> {
 }
 
 const SCOPES = ["session", "workspace", "all"] as const;
+
+/**
+ * With nobody present only this session's history is read. The permission
+ * check refuses the rest; failing here first returns an error the model can
+ * go on from, where a refused call would end a plain `cn -p` run.
+ */
+function thisSessionOnly(verb: string, hint = ""): void {
+  if (services.toolPermissions.isHeadless()) {
+    throw new Error(
+      `Only this session's history can be ${verb} in a run with nobody present${hint}.`,
+    );
+  }
+}
 type Scope = (typeof SCOPES)[number];
 
 const MAX_RESULTS = 20;
@@ -64,14 +78,21 @@ export const searchHistoryTool: Tool = {
   },
   readonly: true,
   isBuiltIn: true,
-  // Other projects' transcripts would go to this model's provider
-  requiresHumanApproval: (args) => args.scope === "all",
+  // Other projects' transcripts would go to this model's provider. With
+  // nobody present (a review of an untrusted pull request) only this
+  // session's: a headless run refuses a call that needs approval.
+  requiresHumanApproval: (args) =>
+    args.scope === "all" ||
+    (args.scope === "workspace" && services.toolPermissions.isHeadless()),
   preprocess: async (args) => {
     const query = typeof args.query === "string" ? args.query.trim() : "";
     if (!query) {
       throw new Error("query must be a non-empty string");
     }
     const scope: Scope = SCOPES.includes(args.scope) ? args.scope : "session";
+    if (scope !== "session") {
+      thisSessionOnly("searched", ": search again with scope session");
+    }
     const where = {
       session: "this session",
       workspace: "sessions in this folder",
@@ -177,6 +198,9 @@ export const readHistoryTool: Tool = {
       typeof args.session === "string" && args.session
         ? args.session
         : getCurrentSession().sessionId;
+    if (session !== getCurrentSession().sessionId) {
+      thisSessionOnly("read");
+    }
     const where =
       session === getCurrentSession().sessionId ? "this session" : session;
     if (args.outline === true || args.outline === "true") {
@@ -250,7 +274,7 @@ export const readHistoryTool: Tool = {
         const state = { live: "", folded: " (compacted)", cut: " (undone)" }[
           item.state
         ];
-        return `#${item.ord}${state} ${item.text}`;
+        return `#${item.ord}${state}${comesBefore(item.before)} ${item.text}`;
       }),
       ...(note ? [note] : []),
     ].join("\n\n");
@@ -260,11 +284,23 @@ export const readHistoryTool: Tool = {
 const NOT_INDEXED =
   "This session isn't fully indexed yet (busy, or it changed); read again for the rest.";
 
+/**
+ * Positions are the order items were written in: a checkpoint, written
+ * after the messages it kept verbatim, says where it sits among them
+ */
+function comesBefore(before: { from: number; to: number } | undefined) {
+  if (!before) {
+    return "";
+  }
+  const to = before.to > before.from ? `-#${before.to}` : "";
+  return ` (comes before #${before.from}${to} in the conversation)`;
+}
+
 /** One line per user message or compaction summary */
 function outlineText({ items, pending, next }: HistoryOutline): string {
   const lines = items.map((item) => {
     const state = item.state === "folded" ? " (compacted)" : "";
-    return `#${item.ord}${state} ${item.kind}: ${item.text}`;
+    return `#${item.ord}${state}${comesBefore(item.before)} ${item.kind}: ${item.text}`;
   });
   if (pending) {
     lines.push(NOT_INDEXED);

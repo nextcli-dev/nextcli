@@ -39,7 +39,17 @@ export type JournalLine =
   | { t: "head"; v: 1; nonce: string; workspace?: string }
   | { t: "put"; i: number; h: string; ts: number; item: StoredItem }
   | { t: "cut"; n: number; ts: number }
-  | { t: "fold"; from: number; n: number; ts: number }
+  /**
+   * Live items [from, n) leave the context. With a checkpoint, it takes their
+   * place, followed by the verbatim tail, which stays live.
+   */
+  | {
+      t: "fold";
+      from: number;
+      n: number;
+      ts: number;
+      checkpoint?: { h: string; item: StoredItem };
+    }
   | { t: "summary"; i: number; text: string | null; ts: number };
 
 const digest = (text: string) =>
@@ -172,8 +182,17 @@ export class JournalReplay {
         this.cutTo(line.n);
         break;
       case "fold":
-        this.live.splice(line.from, line.n - line.from);
-        this.summaries.splice(line.from, line.n - line.from);
+        if (line.checkpoint) {
+          this.live.splice(line.from, line.n - line.from, line.checkpoint.h);
+          this.summaries.splice(
+            line.from,
+            line.n - line.from,
+            line.checkpoint.item.summary,
+          );
+        } else {
+          this.live.splice(line.from, line.n - line.from);
+          this.summaries.splice(line.from, line.n - line.from);
+        }
         break;
       case "summary":
         if (line.i < this.live.length) {
@@ -206,6 +225,7 @@ export function diffLines(
     k++;
   }
   const lines: JournalLine[] = [];
+  let next = k;
   for (let i = 0; i < k; i++) {
     const summary = settled[i].conversationSummary || undefined;
     if (summary !== replay.summaries[i]) {
@@ -217,16 +237,38 @@ export function diffLines(
     // cn's compaction, which replaces the turns it covers with an item
     // carrying a new summary. They stay history, outside the context. A
     // summary already live from k on is a plain cut: VS Code after a delete
-    // before it, or an edit of a message that carries it.
+    // before it (the summarized item is still live further on), or an edit
+    // of a message that carries it (one item replaced by one) - unless a
+    // new item takes the place of more than one, followed by a kept tail:
+    // a checkpoint whose summary repeats the earlier one's text.
     const summary = settled[k]?.conversationSummary;
-    if (summary && !replay.summaries.includes(summary, k)) {
-      lines.push({ t: "fold", from: k, n: live.length, ts: now });
+    // A checkpoint keeps a verbatim tail: the live items from `tail` on
+    // follow it unchanged, so only the ones before it are folded
+    const tail = summary ? keptTail(live, hashes, k) : undefined;
+    const repeatedCheckpoint =
+      tail !== undefined && tail > k + 1 && !live.includes(hashes[k], k);
+    if (
+      summary &&
+      (!replay.summaries.includes(summary, k) || repeatedCheckpoint)
+    ) {
+      if (tail === undefined) {
+        lines.push({ t: "fold", from: k, n: live.length, ts: now });
+      } else {
+        lines.push({
+          t: "fold",
+          from: k,
+          n: tail,
+          ts: now,
+          checkpoint: { h: hashes[k], item: storedItem(settled[k]) },
+        });
+        next = k + 1 + live.length - tail;
+      }
     } else if (k === settled.length) {
       lines.push({ t: "cut", n: k, ts: now });
     }
     // Otherwise the put at k cuts the rest
   }
-  for (let i = k; i < settled.length; i++) {
+  for (let i = next; i < settled.length; i++) {
     lines.push({
       t: "put",
       i,
@@ -236,6 +278,32 @@ export function diffLines(
     });
   }
   return lines;
+}
+
+/**
+ * Where the live items a new summary at `k` keeps verbatim start: the
+ * smallest `m` after `k` whose live items, to the end, follow the summary in
+ * the history. Undefined when none do (a summary that replaced everything).
+ */
+function keptTail(
+  live: string[],
+  hashes: string[],
+  k: number,
+): number | undefined {
+  for (let m = k + 1; m < live.length; m++) {
+    const kept = live.length - m;
+    if (k + 1 + kept > hashes.length) {
+      continue;
+    }
+    let same = true;
+    for (let j = 0; j < kept && same; j++) {
+      same = live[m + j] === hashes[k + 1 + j];
+    }
+    if (same) {
+      return m;
+    }
+  }
+  return undefined;
 }
 
 export interface ParsedJournalLine {

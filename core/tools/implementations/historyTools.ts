@@ -47,6 +47,26 @@ function describeState(state: string): string {
   return state === "folded" ? "compacted" : state === "cut" ? "undone" : "";
 }
 
+/**
+ * Positions are the order items were written in: a checkpoint, written
+ * after the messages it kept verbatim, says where it sits among them
+ */
+function describeItem(item: {
+  ord: number;
+  state: string;
+  before?: { from: number; to: number };
+}): string {
+  const notes = [describeState(item.state)];
+  if (item.before) {
+    const { from, to } = item.before;
+    notes.push(
+      `comes before #${from}${to > from ? `-#${to}` : ""} in the conversation`,
+    );
+  }
+  const note = notes.filter(Boolean).join(", ");
+  return `#${item.ord}${note ? ` (${note})` : ""}`;
+}
+
 export const searchHistoryImpl: ToolImpl = async (args, extras) => {
   const name = "Search History";
   const query = typeof args?.query === "string" ? args.query.trim() : "";
@@ -195,10 +215,7 @@ export const readHistoryImpl: ToolImpl = async (args, extras) => {
       ? [item(name, "Not indexed yet", note)]
       : errorItem(name, `no items at #${from} to #${to} in that session`);
   }
-  const blocks = items.map((i) => {
-    const state = describeState(i.state);
-    return `#${i.ord}${state ? ` (${state})` : ""} ${i.text}`;
-  });
+  const blocks = items.map((i) => `${describeItem(i)} ${i.text}`);
   return [
     item(
       name,
@@ -219,10 +236,7 @@ async function outlineOf(
 ): Promise<ContextItem[]> {
   const store = await getHistoryStore();
   const { items, pending, next } = await store.outline(sessionId, from);
-  const lines = items.map((i) => {
-    const state = describeState(i.state);
-    return `#${i.ord}${state ? ` (${state})` : ""} ${i.kind}: ${i.text}`;
-  });
+  const lines = items.map((i) => `${describeItem(i)} ${i.kind}: ${i.text}`);
   if (pending) {
     lines.push(NOT_INDEXED);
   } else if (next !== undefined) {

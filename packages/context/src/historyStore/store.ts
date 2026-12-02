@@ -55,11 +55,23 @@ export interface HistorySearchResult {
   pending: number;
 }
 
+/** Positions `from` to `to`, both included */
+export interface HistoryRange {
+  from: number;
+  to: number;
+}
+
 export interface HistoryReadItem {
   ord: number;
   state: HistoryState;
   ts: number;
   text: string;
+  /**
+   * Positions are the order items were written in. A checkpoint is written
+   * after the messages it keeps verbatim, yet comes before them in the
+   * conversation: those messages' positions.
+   */
+  before?: HistoryRange;
 }
 
 export interface HistoryReadResult {
@@ -81,6 +93,8 @@ export interface HistoryOutlineItem {
   ts: number;
   /** The start of its redacted text, on one line */
   text: string;
+  /** As on a read item: the positions it comes before, though written later */
+  before?: HistoryRange;
 }
 
 export interface HistoryOutline {
@@ -233,6 +247,14 @@ export function workspaceKey(workspace: string): string {
   return process.platform === "darwin" || process.platform === "win32"
     ? dir.toLowerCase()
     : dir;
+}
+
+/** The item a line adds: a put's, or the checkpoint a fold puts in place */
+function lineItem(line: JournalLine): StoredItem | undefined {
+  if (line.t === "put") {
+    return line.item;
+  }
+  return line.t === "fold" ? line.checkpoint?.item : undefined;
 }
 
 /**
@@ -528,10 +550,11 @@ export class HistoryStore {
     const { redact } = this.options;
     const texts: BatchTexts = new Map();
     for (const { line, offset } of lines) {
-      if (line.t === "put") {
-        const summary = extraSummary(line.item);
+      const item = lineItem(line);
+      if (item) {
+        const summary = extraSummary(item);
         texts.set(offset, {
-          text: redact(itemText(line.item)),
+          text: redact(itemText(item)),
           summary: summary === undefined ? undefined : redact(summary),
         });
       } else if (line.t === "summary" && line.text) {
@@ -600,6 +623,35 @@ export class HistoryStore {
     let nonce = row?.nonce ?? null;
     let workspace: string | null = null;
     let ord = firstOrd;
+    const insertItem = (
+      item: StoredItem,
+      h: string,
+      ts: number,
+      offset: number,
+      length: number,
+    ): number => {
+      const id = Number(
+        tx.run(
+          "INSERT INTO messages (session_id, ord, role, tool, state, h, ts, byte_offset, byte_len, summary) VALUES (?, ?, ?, ?, 'live', ?, ?, ?, ?, ?)",
+          sessionId,
+          ord++,
+          item.role,
+          item.toolCalls?.[0]?.name ?? null,
+          h,
+          ts,
+          offset,
+          length,
+          // cn's compaction summary, or a message VS Code summarized
+          item.summary ? 1 : 0,
+        ).lastID,
+      );
+      const { text, summary } = texts.get(offset)!;
+      this.insertChunks(tx, id, 0, SUMMARY_CHUNK, text);
+      if (summary) {
+        this.insertChunks(tx, id, SUMMARY_CHUNK, MAX_CHUNKS, summary);
+      }
+      return id;
+    };
     const mark = (ids: number[], state: HistoryState) => {
       for (const id of ids) {
         tx.run("UPDATE messages SET state = ? WHERE id = ?", state, id);
@@ -615,27 +667,7 @@ export class HistoryStore {
           // A put at i replaces the live items from i on
           mark(live.slice(line.i), "cut");
           live = live.slice(0, line.i);
-          const id = Number(
-            tx.run(
-              "INSERT INTO messages (session_id, ord, role, tool, state, h, ts, byte_offset, byte_len, summary) VALUES (?, ?, ?, ?, 'live', ?, ?, ?, ?, ?)",
-              sessionId,
-              ord++,
-              line.item.role,
-              line.item.toolCalls?.[0]?.name ?? null,
-              line.h,
-              line.ts,
-              offset,
-              length,
-              // cn's compaction summary, or a message VS Code summarized
-              line.item.summary ? 1 : 0,
-            ).lastID,
-          );
-          const { text, summary } = texts.get(offset)!;
-          this.insertChunks(tx, id, 0, SUMMARY_CHUNK, text);
-          if (summary) {
-            this.insertChunks(tx, id, SUMMARY_CHUNK, MAX_CHUNKS, summary);
-          }
-          live.push(id);
+          live.push(insertItem(line.item, line.h, line.ts, offset, length));
           break;
         }
         case "cut":
@@ -644,7 +676,22 @@ export class HistoryStore {
           break;
         case "fold":
           mark(live.slice(line.from, line.n), "folded");
-          live = [...live.slice(0, line.from), ...live.slice(line.n)];
+          // A checkpoint takes the folded items' place; the tail stays live
+          live = [
+            ...live.slice(0, line.from),
+            ...(line.checkpoint
+              ? [
+                  insertItem(
+                    line.checkpoint.item,
+                    line.checkpoint.h,
+                    line.ts,
+                    offset,
+                    length,
+                  ),
+                ]
+              : []),
+            ...live.slice(line.n),
+          ];
           break;
         case "summary": {
           // VS Code set or removed a summary on an existing message
@@ -875,6 +922,54 @@ export class HistoryStore {
   }
 
   /**
+   * The live items that come before live items written earlier than them,
+   * by id, with those items' positions: a checkpoint and the tail it kept
+   * verbatim. Every other item comes after the ones written before it.
+   */
+  private async writtenEarlier(
+    sessionId: string,
+  ): Promise<Map<number, HistoryRange>> {
+    const ranges = new Map<number, HistoryRange>();
+    const journal = await this.db.get<{ live: string }>(
+      "SELECT live FROM journals WHERE session_id = ?",
+      sessionId,
+    );
+    const live: number[] = journal ? JSON.parse(journal.live) : [];
+    if (live.length < 2) {
+      return ranges;
+    }
+    const ords = new Map(
+      (
+        await this.db.all<{ id: number; ord: number }[]>(
+          "SELECT id, ord FROM messages WHERE session_id = ? AND state = 'live'",
+          sessionId,
+        )
+      ).map((row) => [row.id, row.ord]),
+    );
+    // From the end, keeping the lowest position seen: an item with nothing
+    // written earlier after it costs one comparison
+    let lowest = Infinity;
+    for (let i = live.length - 1; i >= 0; i--) {
+      const ord = ords.get(live[i]);
+      if (ord === undefined) {
+        continue;
+      }
+      if (lowest < ord) {
+        const after = live
+          .slice(i + 1)
+          .map((id) => ords.get(id))
+          .filter((o): o is number => o !== undefined && o < ord);
+        ranges.set(live[i], {
+          from: Math.min(...after),
+          to: Math.max(...after),
+        });
+      }
+      lowest = Math.min(lowest, ord);
+    }
+    return ranges;
+  }
+
+  /**
    * Items `from` to `to` of a transcript, redacted, with any summary set on
    * them. Undone (cut) items are left out; compacted ones are marked. At
    * most READ_MAX_ITEMS and about READ_MAX_CHARS, with `next` set when that
@@ -909,6 +1004,7 @@ export class HistoryStore {
       rows.length > READ_MAX_ITEMS
         ? rows.pop()!.ord
         : (undefined as number | undefined);
+    const before = await this.writtenEarlier(sessionId);
     const file = path.join(this.options.sessionsDir, `${sessionId}.jsonl`);
     const items: HistoryReadItem[] = [];
     let chars = 0;
@@ -929,12 +1025,12 @@ export class HistoryStore {
         pending = true;
         break;
       }
-      if (line.t !== "put") {
+      // A put, or a fold that carries a checkpoint
+      const item = lineItem(line);
+      if (!item) {
         continue;
       }
-      let text = this.options.redact(
-        `${line.item.role}: ${itemText(line.item)}`,
-      );
+      let text = this.options.redact(`${item.role}: ${itemText(item)}`);
       const summary = (
         await this.db.all<{ text: string }[]>(
           `SELECT text FROM ${this.text} WHERE rowid >= ? AND rowid < ? ORDER BY rowid`,
@@ -956,7 +1052,14 @@ export class HistoryStore {
         text = `${text.slice(0, READ_MAX_CHARS)}\n… ${more} more characters not shown`;
       }
       chars += text.length;
-      items.push({ ord: row.ord, state: row.state, ts: row.ts, text });
+      const range = before.get(row.id);
+      items.push({
+        ord: row.ord,
+        state: row.state,
+        ts: row.ts,
+        text,
+        ...(range ? { before: range } : {}),
+      });
     }
     return { items, pending, ...(next === undefined ? {} : { next }) };
   }
@@ -971,6 +1074,7 @@ export class HistoryStore {
     const pending = (await this.sync([sessionId])) > 0;
     const rows = await this.db.all<
       {
+        id: number;
         ord: number;
         role: string;
         state: HistoryState;
@@ -980,7 +1084,7 @@ export class HistoryStore {
         extra: string | null;
       }[]
     >(
-      `SELECT m.ord, m.role, m.state, m.ts, m.summary,
+      `SELECT m.id, m.ord, m.role, m.state, m.ts, m.summary,
         (SELECT substr(text, 1, 400) FROM ${this.text}
           WHERE rowid = m.id * ${MAX_CHUNKS}) AS head,
         (SELECT substr(text, 1, 400) FROM ${this.text}
@@ -996,9 +1100,16 @@ export class HistoryStore {
       OUTLINE_MAX_ITEMS + 1,
     );
     const next = rows.length > OUTLINE_MAX_ITEMS ? rows.pop()!.ord : undefined;
+    const before = await this.writtenEarlier(sessionId);
     const items: HistoryOutlineItem[] = [];
     for (const row of rows) {
-      const item = { ord: row.ord, state: row.state, ts: row.ts };
+      const range = before.get(row.id);
+      const item = {
+        ord: row.ord,
+        state: row.state,
+        ts: row.ts,
+        ...(range ? { before: range } : {}),
+      };
       // One line per position. A user message VS Code summarized shows its
       // summary: that is where the compaction happened, and the message is
       // read with read(). VS Code's summary is in the summary chunks of the

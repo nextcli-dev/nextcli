@@ -1,0 +1,195 @@
+import type { ModelConfig } from "@nextcli/config-yaml";
+import {
+  anchorRatio,
+  type CheckpointFacts,
+  checkpointInstruction,
+  checkpointMessage,
+  collectFacts,
+  contentText,
+  isCheckpoint,
+  omitToolOutputs,
+  planCut,
+  readFacts,
+  summaryBudget,
+  summaryOutputCap,
+  tailBudget,
+} from "@nextcli/context";
+import type { ChatHistoryItem } from "core/index.js";
+import type { ChatCompletionTool } from "openai/resources/chat/completions.mjs";
+
+import { COMPACTION_NEXT_PROMPT } from "../stream/turnContinuation.js";
+import { logger } from "../util/logger.js";
+import {
+  countChatHistoryTokens,
+  historySentToModel,
+} from "../util/tokenizer.js";
+
+import { type CheckpointState, policyFor } from "./state.js";
+
+/** The edit tools and the arguments that name the file they change */
+const EDIT_TOOLS: Record<string, string[]> = {
+  Edit: ["file_path"],
+  MultiEdit: ["file_path"],
+  Write: ["filepath"],
+};
+
+const RECALL_TOOLS = ["SearchHistory", "ReadHistory"];
+
+// When the provider rejects the summary request as too long: the newest tool
+// outputs kept, and what replaces the others
+const OVERFLOW_KEEP_OUTPUTS = 2;
+const OMITTED_OUTPUT =
+  "[output left out of this summary request to fit the context window]";
+
+/** What a checkpoint compaction summarizes and keeps */
+export interface CheckpointPlan {
+  /** The messages the summary replaces */
+  folded: ChatHistoryItem[];
+  /** The newest messages, kept verbatim after the checkpoint */
+  tail: ChatHistoryItem[];
+  facts: CheckpointFacts;
+  /** Tokens the summary should stay within */
+  budgetTokens: number;
+  /** Whether the next request offers the recall tools */
+  recall: boolean;
+}
+
+/** The continue prompt a legacy compaction appended: never a tail's start */
+function isContinuePrompt(item: ChatHistoryItem): boolean {
+  return (
+    item.message.role === "user" &&
+    contentText(item.message.content) === COMPACTION_NEXT_PROMPT
+  );
+}
+
+/**
+ * Where the checkpoint goes: the older messages to summarize and the newest
+ * to keep, about 20% of the threshold, never splitting a tool call from its
+ * result or a step still running. Undefined when there is nothing older to
+ * summarize; the caller then summarizes the whole conversation.
+ */
+export function planCheckpoint(input: {
+  chatHistory: ChatHistoryItem[];
+  model: ModelConfig;
+  state: CheckpointState;
+  tools: ChatCompletionTool[];
+}): CheckpointPlan | undefined {
+  const { model, state, tools } = input;
+  const sent = historySentToModel(input.chatHistory);
+  const policy = policyFor(model);
+  // Sized in the provider's tokens, as the trigger counts them
+  const ratio = anchorRatio(state.anchor);
+  const cut = planCut(sent, {
+    tailTokens: tailBudget(policy),
+    count: (item) =>
+      Math.ceil(
+        countChatHistoryTokens([item as ChatHistoryItem], model) * ratio,
+      ),
+    canCutAt: (index) => !isContinuePrompt(sent[index]),
+  });
+  if (cut === undefined) {
+    return undefined;
+  }
+  const folded = sent.slice(0, cut);
+  const previous = isCheckpoint(folded[0])
+    ? readFacts(contentText(folded[0].message.content))
+    : undefined;
+  return {
+    folded,
+    tail: sent.slice(cut),
+    facts: collectFacts(folded, { editTools: EDIT_TOOLS, previous }),
+    budgetTokens: summaryBudget(policy),
+    recall: tools.some((tool) => RECALL_TOOLS.includes(tool.function.name)),
+  };
+}
+
+/** The instruction appended to the folded messages for the summary call */
+export function checkpointPrompt(plan: CheckpointPlan): ChatHistoryItem {
+  return {
+    message: {
+      role: "user",
+      content: checkpointInstruction({
+        budgetTokens: plan.budgetTokens,
+        updating: isCheckpoint(plan.folded[0]),
+      }),
+    },
+    contextItems: [],
+  };
+}
+
+/**
+ * The summary call's max_tokens: the budget, a quarter on top and kept
+ * thinking. No cap of its own for a summary of everything (legacy, or
+ * checkpoint mode with nothing older to fold).
+ */
+export function checkpointOutputCap(
+  plan: CheckpointPlan | undefined,
+  model: ModelConfig,
+): number {
+  if (!plan) {
+    return Infinity;
+  }
+  return summaryOutputCap(
+    plan.budgetTokens,
+    model.defaultCompletionOptions?.reasoningBudgetTokens ?? 0,
+  );
+}
+
+/**
+ * The checkpoint item: a user message, so it may open any provider's
+ * conversation, with the exact facts and the summary. It carries the
+ * summary as `conversationSummary`, like a legacy summary.
+ */
+export function checkpointItem(
+  plan: CheckpointPlan,
+  summary: string,
+): ChatHistoryItem {
+  return {
+    message: {
+      role: "user",
+      content: checkpointMessage({
+        summary,
+        facts: plan.facts,
+        // An earlier checkpoint is replaced, not counted as a message
+        folded: plan.folded.filter((item) => !isCheckpoint(item)).length,
+        recall: plan.recall,
+      }),
+    },
+    contextItems: [],
+    conversationSummary: summary,
+  };
+}
+
+/**
+ * The summary request's messages with the older tool outputs left out, all
+ * but the newest two, for when the provider found it too long. Undefined
+ * when there is nothing to leave out.
+ */
+export function leaveOutOlderOutputs(
+  history: ChatHistoryItem[],
+): { history: ChatHistoryItem[]; omitted: number } | undefined {
+  const shrunk = omitToolOutputs(history, {
+    keepNewest: OVERFLOW_KEEP_OUTPUTS,
+    pointer: () => OMITTED_OUTPUT,
+  });
+  // omitToolOutputs copies only what it changes
+  const omitted = history.reduce((n, item, i) => {
+    if (item === shrunk[i]) {
+      return n;
+    }
+    if (item.message.role === "tool") {
+      return n + 1;
+    }
+    const states = item.toolCallStates ?? [];
+    return (
+      n + states.filter((s, j) => s !== shrunk[i].toolCallStates?.[j]).length
+    );
+  }, 0);
+  if (omitted === 0) {
+    return undefined;
+  }
+  logger.warn(
+    `The provider found the summary request too long: ${omitted} older tool outputs left out of it`,
+  );
+  return { history: shrunk, omitted };
+}

@@ -122,6 +122,73 @@ describe.each(modes)("HistoryStore (fts: %s)", (fts) => {
     expect(byPath.basic).toBe(!fts);
   });
 
+  it("finds a checkpoint's folded turns and its verbatim tail once each", async () => {
+    const turns = [
+      user("Fix the config loader"),
+      read("src/config/loadConfig.ts", "throws ENOENT_CONFIG_MISSING"),
+      user("now the TAIL_MARKER tests"),
+      reply("tests pass"),
+    ];
+    save("s1", turns);
+    save("s1", [summary("Summary: loader fixed"), ...turns.slice(2)]);
+    const store = await open(fts);
+
+    const folded = await store.search({
+      text: "ENOENT_CONFIG_MISSING",
+      limit: 5,
+    });
+    expect(folded.hits.map((h) => [h.ord, h.state])).toEqual([[1, "folded"]]);
+    const tail = await store.search({ text: "TAIL_MARKER", limit: 5 });
+    expect(tail.hits.map((h) => [h.ord, h.state])).toEqual([[2, "live"]]);
+
+    const { items } = await store.read("s1", 0, 10);
+    expect(items.map((i) => [i.ord, i.state])).toEqual([
+      [0, "folded"],
+      [1, "folded"],
+      [2, "live"],
+      [3, "live"],
+      [4, "live"],
+    ]);
+    expect(items[4].text).toContain("Summary: loader fixed");
+    // Written after the tail it kept, the checkpoint says it comes first
+    expect(items.map((i) => i.before)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { from: 2, to: 3 },
+    ]);
+
+    const outline = await store.outline("s1");
+    expect(
+      outline.items.map((i) => [i.ord, i.kind, i.state, i.before]),
+    ).toEqual([
+      [0, "user", "folded", undefined],
+      [2, "user", "live", undefined],
+      [4, "summary", "live", { from: 2, to: 3 }],
+    ]);
+  });
+
+  it("keeps a second checkpoint's folded turns when its summary repeats the first", async () => {
+    const turns = [
+      user("first ask"),
+      reply("first answer"),
+      user("SECOND_FOLD_MARKER ask"),
+      reply("second answer"),
+    ];
+    const first = { ...summary("Same summary"), message: user("[1]").message };
+    const second = { ...summary("Same summary"), message: user("[2]").message };
+    const tail = [user("newest ask"), reply("newest answer")];
+    save("s1", turns);
+    save("s1", [first, ...turns.slice(2)]);
+    save("s1", [first, ...turns.slice(2), ...tail]);
+    save("s1", [second, ...tail]);
+    const store = await open(fts);
+
+    const hits = await store.search({ text: "SECOND_FOLD_MARKER", limit: 5 });
+    expect(hits.hits.map((h) => h.state)).toEqual(["folded"]);
+  });
+
   it("leaves undone turns out of the results", async () => {
     save("s1", [user("first"), reply("keep this answer")]);
     save("s1", [user("first"), reply("keep this answer"), user("undone ask")]);
@@ -786,6 +853,8 @@ describe.each(modes)("HistoryStore (fts: %s)", (fts) => {
       [4, "summary", "live", "Summary: fixed the loader"],
       [5, "user", "live", "Continue"],
     ]);
+    // A summary that kept nothing is written before what follows it
+    expect(outline.items.some((i) => i.before)).toBe(false);
     expect(outline.pending).toBe(false);
     expect(outline.next).toBeUndefined();
   });
@@ -808,6 +877,7 @@ describe.each(modes)("HistoryStore (fts: %s)", (fts) => {
       [1, "summary", "Summary: the importer was split"],
     ]);
     expect(removed.items.map((i) => [i.ord, i.kind])).toEqual([[0, "user"]]);
+    expect(summarized.items.some((i) => i.before)).toBe(false);
   });
 
   it("lists a summarized user message once, as its summary", async () => {
