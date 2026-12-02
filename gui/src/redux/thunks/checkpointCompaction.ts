@@ -331,19 +331,43 @@ async function store(
   );
 }
 
+/** The promise's value, or "stopped" once the signal aborts */
+async function unlessStopped<T>(
+  promise: Promise<T>,
+  signal: AbortSignal,
+): Promise<T | "stopped"> {
+  let stop = () => {};
+  const stopped = new Promise<"stopped">((resolve) => {
+    stop = () => resolve("stopped");
+    signal.addEventListener("abort", stop, { once: true });
+  });
+  try {
+    return await Promise.race([promise, stopped]);
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
+}
+
 /**
  * Before a request: at the threshold, commits the prepared checkpoint
  * (waiting for it while it runs) or summarizes now. Whether the history
  * changed, so the caller builds the request again. A failure leaves the
- * conversation as it is, for the request's own fit.
+ * conversation as it is, for the request's own fit; so does Stop, at any
+ * point.
  */
 export async function checkpointBeforeRequest(
   messenger: IIdeMessenger,
   dispatch: AppThunkDispatch,
   turn: CheckpointTurn,
-  /** Stop: stops waiting for a preparation, and drops it */
+  /**
+   * Stop: stops waiting for a preparation, and drops it, or stops the
+   * summary made now
+   */
   signal: AbortSignal,
 ): Promise<boolean> {
+  if (signal.aborted) {
+    return false;
+  }
   const state = session(turn.sessionId);
   const policy = policyOf(turn.snapshot);
   const status = !state.preparation
@@ -359,12 +383,7 @@ export async function checkpointBeforeRequest(
   });
   if (kind === DecisionKind.CommitPrepared && state.preparation) {
     const preparing = state.preparation;
-    const stopped = new Promise<"stopped">((resolve) =>
-      signal.addEventListener("abort", () => resolve("stopped"), {
-        once: true,
-      }),
-    );
-    const settled = await Promise.race([preparing.result, stopped]);
+    const settled = await unlessStopped(preparing.result, signal);
     if (settled === "stopped") {
       dropCheckpointPreparation(messenger, turn.sessionId);
       return false;
@@ -390,13 +409,28 @@ export async function checkpointBeforeRequest(
   if (!plan) {
     return false;
   }
+  const messageId = turn.history[plan.cut - 1].message.id;
+  const stop = () =>
+    void messenger.request("conversation/compact/abort", {
+      sessionId: turn.sessionId,
+      messageId,
+    });
+  signal.addEventListener("abort", stop, { once: true });
   try {
     const text = await summarize(messenger, turn, plan.start, plan.cut);
-    await store(dispatch, turn.history[plan.cut - 1].message.id, text);
+    if (signal.aborted) {
+      return false;
+    }
+    await store(dispatch, messageId, text);
     return true;
   } catch {
-    state.engine = onFailed(state.engine);
+    // Stopped: not a failure, so no pause
+    if (!signal.aborted) {
+      state.engine = onFailed(state.engine);
+    }
     return false;
+  } finally {
+    signal.removeEventListener("abort", stop);
   }
 }
 

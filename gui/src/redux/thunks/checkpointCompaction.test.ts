@@ -233,6 +233,67 @@ describe("checkpoint compaction in the GUI", () => {
     expect(stored()).toHaveLength(0);
   });
 
+  it("does nothing once Stop came first, and keeps what it prepared", async () => {
+    const { messenger, request } = fakeMessenger();
+    // A summary still running
+    request.mockImplementation(async (type: string) =>
+      type === "conversation/compact"
+        ? new Promise(() => {})
+        : { status: "success", content: undefined },
+    );
+    measured(turnOf(), 12_000);
+    startCheckpointPreparation(messenger, turnOf());
+    measured(turnOf(), 15_000);
+    // Stop while the request was being built
+    const stop = new AbortController();
+    stop.abort();
+
+    expect(
+      await checkpointBeforeRequest(messenger, dispatch, turnOf(), stop.signal),
+    ).toBe(false);
+    expect(compactCalls(request)).toHaveLength(1);
+    expect(request).not.toHaveBeenCalledWith(
+      "conversation/compact/abort",
+      expect.anything(),
+    );
+    expect(stored()).toHaveLength(0);
+  });
+
+  it("stops a summary made now on Stop, stores nothing and doesn't pause", async () => {
+    const { messenger, request } = fakeMessenger();
+    let abort = () => {};
+    request.mockImplementation(async (type: string) => {
+      if (type === "conversation/compact") {
+        // Core answers an aborted compaction with an error
+        return new Promise((resolve) => {
+          abort = () => resolve({ status: "error", error: "aborted" });
+        });
+      }
+      if (type === "conversation/compact/abort") {
+        abort();
+      }
+      return { status: "success", content: undefined };
+    });
+    measured(turnOf(), 15_000);
+    const stop = new AbortController();
+
+    const waiting = checkpointBeforeRequest(
+      messenger,
+      dispatch,
+      turnOf(),
+      stop.signal,
+    );
+    stop.abort();
+
+    expect(await waiting).toBe(false);
+    expect(stored()).toHaveLength(0);
+    // The next request summarizes: a stopped summary didn't fail
+    request.mockImplementation(fakeMessenger().request);
+    expect(
+      await checkpointBeforeRequest(messenger, dispatch, turnOf(), signal()),
+    ).toBe(true);
+  });
+
   it("pauses after a failed summary instead of asking again on the next request", async () => {
     const { messenger, request } = fakeMessenger("");
     request.mockImplementation(async () => ({
