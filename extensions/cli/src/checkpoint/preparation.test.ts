@@ -6,7 +6,11 @@ import type { ChatCompletionChunk } from "openai/resources/chat/completions.mjs"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { trackSessionUsage } from "../session.js";
-import type { AgentLoopBudget } from "../stream/agentLoopLimits.js";
+import {
+  AgentLoopBudget,
+  configureAgentLoopLimits,
+  resetAgentLoopLimits,
+} from "../stream/agentLoopLimits.js";
 import { handleAutoCompaction } from "../stream/streamChatResponse.autoCompaction.js";
 import { countTotalInputTokens } from "../util/tokenizer.js";
 
@@ -181,6 +185,7 @@ describe("checkpoint preparation", () => {
     resetCompactionMode();
     resetPreparationLifetime();
     clearSessionCheckpointState();
+    resetAgentLoopLimits();
   });
 
   const prepare = (llmApi: BaseLlmApi, extra = {}) =>
@@ -307,6 +312,28 @@ describe("checkpoint preparation", () => {
 
     expect(state.preparation).toBe(first);
     expect(calls(llmApi)).toBe(1);
+  });
+
+  it("asks again for a summary it can't use without spending a turn of the run", async () => {
+    configureAgentLoopLimits({ maxTurns: "3" });
+    const budget = new AgentLoopBudget();
+    budget.nextTurn();
+    measured(state, history, 12_000);
+    const llmApi = summaryProvider();
+    // An empty answer: asked again without tools
+    vi.mocked(llmApi.chatCompletionStream).mockImplementationOnce(
+      async function* () {
+        yield chunk("");
+      } as never,
+    );
+
+    prepare(llmApi, { budget });
+    await state.preparation!.result;
+
+    expect(calls(llmApi)).toBe(2);
+    expect(state.preparation?.ready).toBe(true);
+    // Turn 2 of 3: not yet the run's last
+    expect(budget.nextTurn()).toBeUndefined();
   });
 
   it("pauses after a summary that failed, as after a failed compaction", async () => {
