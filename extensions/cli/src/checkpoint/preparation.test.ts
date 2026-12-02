@@ -141,6 +141,22 @@ function summaryProvider(answer = SUMMARY): BaseLlmApi {
   } as unknown as BaseLlmApi;
 }
 
+/** A summary call that only ends when it is aborted */
+function stalledProvider(): BaseLlmApi {
+  return {
+    chatCompletionStream: vi.fn().mockImplementation(async function* (
+      _body: unknown,
+      signal: AbortSignal,
+    ) {
+      await new Promise((_, reject) =>
+        signal.addEventListener("abort", () =>
+          reject(Object.assign(new Error("aborted"), { name: "AbortError" })),
+        ),
+      );
+    }),
+  } as unknown as BaseLlmApi;
+}
+
 const calls = (llmApi: BaseLlmApi) =>
   vi.mocked(llmApi.chatCompletionStream).mock.calls.length;
 
@@ -249,18 +265,7 @@ describe("checkpoint preparation", () => {
 
   it("stops with Escape, prices the stopped call, and leaves the history alone", async () => {
     measured(state, history, 12_000);
-    const llmApi = {
-      chatCompletionStream: vi.fn().mockImplementation(async function* (
-        _body: unknown,
-        signal: AbortSignal,
-      ) {
-        await new Promise((_, reject) =>
-          signal.addEventListener("abort", () =>
-            reject(Object.assign(new Error("aborted"), { name: "AbortError" })),
-          ),
-        );
-      }),
-    } as unknown as BaseLlmApi;
+    const llmApi = stalledProvider();
     const turn = new AbortController();
 
     prepare(llmApi, { signal: turn.signal });
@@ -339,16 +344,47 @@ describe("checkpoint preparation", () => {
   });
 
   describe("across a run's end", () => {
-    const run = (llmApi: BaseLlmApi) => {
-      const loop = startCheckpointLoop({
+    const loopOf = (signal = new AbortController().signal) =>
+      startCheckpointLoop({
         mainSession: true,
         isCompacting: false,
-        signal: new AbortController().signal,
+        signal,
         budget: undefined as unknown as AgentLoopBudget,
       });
+    const run = (llmApi: BaseLlmApi) => {
+      const loop = loopOf();
       loop.responded({ ...shape, chatHistory: history, llmApi }, 0);
       loop.end();
     };
+
+    it("keeps one still running when the TUI ends the turn, and Escape in the next message stops it", async () => {
+      keepPreparationsAcrossTurns();
+      clearSessionCheckpointState();
+      measured(sessionCheckpointState(), history, 12_000);
+      const turn = new AbortController();
+      const loop = loopOf(turn.signal);
+
+      // Prepared while the tools ran; the final answer came before it
+      loop.responded(
+        { ...shape, chatHistory: history, llmApi: stalledProvider() },
+        1,
+      );
+      const preparation = sessionCheckpointState().preparation!;
+      loop.end();
+      // The TUI aborts a finished turn's controller
+      turn.abort();
+
+      expect(preparation.controller.signal.aborted).toBe(false);
+      expect(sessionCheckpointState().preparation).toBe(preparation);
+
+      const next = new AbortController();
+      loopOf(next.signal);
+      next.abort();
+      await preparation.result;
+
+      expect(sessionCheckpointState().preparation).toBeUndefined();
+      expect(unused()).toEqual([DropReason.Cancelled]);
+    });
 
     it("prepares in the TUI for the next message, which commits it without a model call", async () => {
       keepPreparationsAcrossTurns();

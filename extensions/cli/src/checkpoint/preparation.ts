@@ -62,6 +62,11 @@ export interface CheckpointPreparation {
   /** The summary; undefined when the call failed or was stopped */
   result: Promise<CompactionSummary | undefined>;
   ready: boolean;
+  /**
+   * Escape on this signal stops it while it runs: the turn's that runs now,
+   * none between messages
+   */
+  follow: (signal?: AbortSignal) => void;
   /** Stops and forgets it, traced as cancelled (/clear, /resume) */
   cancel: () => void;
 }
@@ -144,10 +149,20 @@ export function maybePrepare(request: PrepareRequest): void {
 }
 
 function start(request: PrepareRequest, plan: CheckpointPlan): void {
-  const { state, model, systemMessage, tools, signal } = request;
+  const { state, model, systemMessage, tools } = request;
   const controller = new AbortController();
-  const stop = () => controller.abort();
-  signal?.addEventListener("abort", stop, { once: true });
+  let settled = false;
+  let unfollow = () => {};
+  const follow = (signal?: AbortSignal) => {
+    unfollow();
+    unfollow = () => {};
+    if (signal && !settled) {
+      const stop = () => controller.abort();
+      signal.addEventListener("abort", stop, { once: true });
+      unfollow = () => signal.removeEventListener("abort", stop);
+    }
+  };
+  follow(request.signal);
   // Aborted on exit, as the turn's own calls are
   const unregister = registerAbortController(controller);
   const preparation: CheckpointPreparation = {
@@ -161,6 +176,7 @@ function start(request: PrepareRequest, plan: CheckpointPlan): void {
     controller,
     ready: false,
     result: Promise.resolve(undefined),
+    follow,
     cancel: () => dropPreparation(state, DropReason.Cancelled),
   };
   preparation.result = summarizeForCompaction({
@@ -193,7 +209,8 @@ function start(request: PrepareRequest, plan: CheckpointPlan): void {
       },
     )
     .finally(() => {
-      signal?.removeEventListener("abort", stop);
+      settled = true;
+      unfollow();
       unregister();
     });
   state.preparation = preparation;
@@ -300,7 +317,8 @@ export interface CheckpointRun {
   responded(request: RequestShape, toolCalls: number): void;
   /**
    * The run ended. The TUI and cn serve keep the preparation, or start one,
-   * for the next message; any other run drops its own.
+   * for the next message, and the end of the turn no longer stops it (the
+   * TUI aborts a finished turn's signal); any other run drops its own.
    */
   end(): void;
 }
@@ -322,6 +340,8 @@ export function startCheckpointLoop(input: {
     ? undefined
     : startCheckpointRun(input.mainSession);
   const keeps = input.mainSession && keepsAcrossTurns;
+  // One kept from an earlier message: Escape in this run stops it
+  state?.preparation?.follow(input.signal);
   let last: RequestShape | undefined;
   return {
     state,
@@ -339,7 +359,10 @@ export function startCheckpointLoop(input: {
       }
       if (!keeps) {
         dropPreparation(state, DropReason.RunEnded);
-      } else if (last && !input.signal.aborted) {
+        return;
+      }
+      state.preparation?.follow(undefined);
+      if (last && !input.signal.aborted) {
         // Between messages: made from the last request, so cached
         maybePrepare({ ...last, state, budget: input.budget });
       }
