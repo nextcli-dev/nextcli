@@ -22,6 +22,7 @@ export const sharedConfigSchema = z
     enableExperimentalTools: z.boolean(),
     onlyUseSystemMessageTools: z.boolean(),
     codebaseToolCallingOnly: z.boolean(),
+    compaction: z.enum(["legacy", "checkpoint"]),
     enableStaticContextualization: z.boolean(),
 
     // `ui` in `ContinueConfig`
@@ -166,6 +167,9 @@ export function modifyAnyConfigWithSharedConfig<
   if (sharedConfig.enableExperimentalTools !== undefined) {
     configCopy.experimental.enableExperimentalTools =
       sharedConfig.enableExperimentalTools;
+  }
+  if (sharedConfig.compaction !== undefined) {
+    configCopy.experimental.compaction = sharedConfig.compaction;
   }
 
   if (sharedConfig.promptPath !== undefined) {

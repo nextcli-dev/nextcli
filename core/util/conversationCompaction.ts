@@ -1,4 +1,4 @@
-import { ChatMessage, ILLM } from "..";
+import { ChatMessage, ILLM, LLMFullCompletionOptions } from "..";
 import { stripImages } from "./messageContent";
 
 export interface CompactionParams {
@@ -10,6 +10,13 @@ export interface CompactionParams {
   messages: ChatMessage[];
   currentModel: ILLM;
   signal: AbortSignal;
+  /**
+   * Checkpoint compaction: `messages` are the turn's own request up to the
+   * cut, its system prompt first and the checkpoint instruction last. They
+   * are sent with the turn's tools and settings, so the provider reads them
+   * from its cache, and with the summary's output cap.
+   */
+  checkpoint?: { options: LLMFullCompletionOptions };
 }
 
 export interface CompactionResult {
@@ -34,9 +41,13 @@ const TOO_LONG_TO_SUMMARIZE =
   "The conversation is too long to summarize in this model's window, even with tool outputs shortened; it was left as it is.";
 
 /** Whether the model sends these messages whole, without dropping old ones */
-function fits(model: ILLM, messages: ChatMessage[]): boolean {
+function fits(
+  model: ILLM,
+  messages: ChatMessage[],
+  options: LLMFullCompletionOptions,
+): boolean {
   try {
-    return !model.compileChatMessages(messages, {}).didPrune;
+    return !model.compileChatMessages(messages, options).didPrune;
   } catch (e) {
     // The system message and the newest message alone don't fit
     if (e instanceof Error && e.message.includes("Not enough context")) {
@@ -79,9 +90,11 @@ async function fitRequest(
   model: ILLM,
   messages: ChatMessage[],
   signal: AbortSignal,
+  checkpoint?: CompactionParams["checkpoint"],
 ): Promise<{ messages: ChatMessage[]; shortened: number }> {
-  const request = [...messages, COMPACTION_PROMPT];
-  if (fits(model, request)) {
+  const options = checkpoint?.options ?? {};
+  const request = checkpoint ? messages : [...messages, COMPACTION_PROMPT];
+  if (fits(model, request, options)) {
     return { messages: request, shortened: 0 };
   }
   // Each check tokenizes the whole conversation, so let the extension host
@@ -89,7 +102,7 @@ async function fitRequest(
   const fitsWithCap = async (cap: number) => {
     await new Promise((resolve) => setImmediate(resolve));
     signal.throwIfAborted();
-    return fits(model, withCap(request, cap).messages);
+    return fits(model, withCap(request, cap).messages, options);
   };
   if (!(await fitsWithCap(MIN_OUTPUT_CHARS))) {
     throw new Error(TOO_LONG_TO_SUMMARIZE);
@@ -122,9 +135,15 @@ export async function compactConversation({
   messages,
   currentModel,
   signal,
+  checkpoint,
 }: CompactionParams): Promise<CompactionResult> {
-  const fitted = await fitRequest(currentModel, messages, signal);
-  const response = await currentModel.chat(fitted.messages, signal, {});
+  const fitted = await fitRequest(currentModel, messages, signal, checkpoint);
+  // A checkpoint's answer is text: a tool call in it is never run
+  const response = await currentModel.chat(
+    fitted.messages,
+    signal,
+    checkpoint?.options ?? {},
+  );
   const summary = stripImages(response.content);
   if (!summary.trim()) {
     throw new Error("The model returned an empty summary");

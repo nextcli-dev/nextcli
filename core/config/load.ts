@@ -19,6 +19,7 @@ import {
   ContinueRcJson,
   CustomContextProvider,
   EmbeddingsProviderDescription,
+  ExperimentalConfig,
   IDE,
   IdeInfo,
   IdeSettings,
@@ -580,6 +581,19 @@ function llmToSerializedModelDescription(llm: ILLM): ModelDescription {
   };
 }
 
+/**
+ * NEXTCLI_COMPACTION in the extension host's environment wins over the
+ * `compaction` setting, as it does for the CLI. Other values are ignored.
+ */
+export function withCompactionFromEnv(
+  experimental: ExperimentalConfig | undefined,
+): ExperimentalConfig | undefined {
+  const env = process.env.NEXTCLI_COMPACTION?.trim().toLowerCase();
+  return env === "legacy" || env === "checkpoint"
+    ? { ...experimental, compaction: env }
+    : experimental;
+}
+
 async function finalToBrowserConfig(
   final: ContinueConfig,
   ide: IDE,
@@ -596,7 +610,7 @@ async function finalToBrowserConfig(
     disableSessionTitles: final.disableSessionTitles,
     userToken: final.userToken,
     ui: final.ui,
-    experimental: final.experimental,
+    experimental: withCompactionFromEnv(final.experimental),
     rules: final.rules,
     tools: final.tools.map(serializeTool),
     mcpServerStatuses: final.mcpServerStatuses,

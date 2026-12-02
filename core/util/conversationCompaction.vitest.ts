@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { ChatMessage, ILLM } from "..";
+import { ChatMessage, CompletionOptions, ILLM, Tool } from "..";
 import { BaseLLM } from "../llm";
 import {
   abortCompaction,
@@ -18,6 +18,7 @@ class SummaryModel extends BaseLLM {
   static providerName = "mock";
   received: ChatMessage[] | undefined;
   signal: AbortSignal | undefined;
+  options: CompletionOptions | undefined;
 
   constructor(contextLength: number) {
     super({
@@ -31,9 +32,11 @@ class SummaryModel extends BaseLLM {
   protected async *_streamChat(
     messages: ChatMessage[],
     signal: AbortSignal,
+    options: CompletionOptions,
   ): AsyncGenerator<ChatMessage> {
     this.received = messages;
     this.signal = signal;
+    this.options = options;
     yield { role: "assistant", content: "The token check was fixed." };
   }
 }
@@ -87,6 +90,37 @@ describe("compactConversation", () => {
       "comprehensive summary",
     );
     expect(model.signal).toBe(signal);
+  });
+
+  it("sends a checkpoint request as the turn's own, with its tools and the output cap", async () => {
+    const model = new SummaryModel(32_000);
+    const tool = {
+      type: "function",
+      displayTitle: "Read",
+      readonly: true,
+      group: "built-in",
+      function: { name: "read_file", parameters: { type: "object" } },
+    } as unknown as Tool;
+    // The turn's request up to the cut, then the instruction
+    const request: ChatMessage[] = [
+      { role: "system", content: "The agent prompt" },
+      ...messages,
+      { role: "user", content: "Write a checkpoint of the conversation." },
+    ];
+
+    await compactConversation({
+      messages: request,
+      currentModel: model,
+      signal: new AbortController().signal,
+      checkpoint: { options: { tools: [tool], maxTokens: 1_800 } },
+    });
+
+    // Nothing appended: the instruction is the request's last message
+    expect(model.received).toEqual(request);
+    expect(model.options).toMatchObject({ maxTokens: 1_800 });
+    expect(model.options?.tools?.map((t) => t.function.name)).toEqual([
+      "read_file",
+    ]);
   });
 
   it("shortens tool outputs to fit, so the summary covers the start too", async () => {

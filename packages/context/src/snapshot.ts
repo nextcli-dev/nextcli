@@ -46,6 +46,9 @@ export function buildSnapshot(input: BuildSnapshotInput): ContextSnapshot {
         label: step.label,
         tokens: step.tokens,
       })),
+      ...(input.threshold.outputReserve !== undefined
+        ? { outputReserve: input.threshold.outputReserve }
+        : {}),
     },
     segments,
     used,

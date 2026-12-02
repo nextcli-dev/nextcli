@@ -18,6 +18,7 @@
   "dependencies": {
     "@nextcli/ask-question": "file:../packages/ask-question",
     "@nextcli/config-yaml": "file:../packages/config-yaml",
+    "@nextcli/context": "file:../packages/context",
     "@continuedev/terminal-security": "file:../packages/terminal-security",
     "@headlessui/react": "^2.2.0",
     "@heroicons/react": "^2.0.18",

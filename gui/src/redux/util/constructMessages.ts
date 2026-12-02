@@ -40,6 +40,11 @@ export function constructMessages(
   availableRules: RuleWithSource[],
   rulePolicies: RulePolicies,
   useSystemToolsFramework?: SystemMessageToolsFramework,
+  /**
+   * Checkpoint compaction: the summary is a leading user message, so the
+   * system prompt, cached at the provider, stays as it is
+   */
+  checkpoint = false,
 ): {
   messages: ChatMessage[];
   appliedRules: RuleMetadata[];
@@ -206,7 +211,12 @@ export function constructMessages(
   // Append conversation summary to system message if it exists
   let finalSystemMessage = systemMessage;
   const systemParts = [...ruleParts];
-  if (summaryContent) {
+  if (summaryContent && checkpoint) {
+    msgs.unshift({
+      ctxItems: [],
+      message: { role: "user", content: summaryContent },
+    });
+  } else if (summaryContent) {
     const summary = systemMessage
       ? `\n\nPrevious conversation summary:\n\n ${summaryContent}`
       : `Previous conversation summary:\n\n ${summaryContent}`;

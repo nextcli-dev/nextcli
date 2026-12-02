@@ -178,6 +178,19 @@ describe("checkpointMessage and readFacts", () => {
     expect(text.endsWith("## Goal\nRename the field.")).toBe(true);
   });
 
+  it("names the host's own recall tools", () => {
+    const text = checkpointMessage({
+      summary: "s",
+      facts: { editedFiles: [] },
+      folded: 2,
+      recall: true,
+      recallTools: { search: "search_history", read: "read_history" },
+    });
+    expect(text).toContain(
+      "use search_history to find something in them and read_history to read them",
+    );
+  });
+
   it("says plainly when the folded messages can't be read back", () => {
     const text = checkpointMessage({
       summary: "s",
