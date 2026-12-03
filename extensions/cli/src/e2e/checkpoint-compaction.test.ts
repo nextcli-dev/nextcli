@@ -285,4 +285,47 @@ describe("E2E: checkpoint compaction", () => {
     },
     70000,
   );
+
+  // A 400 that mentions "context" but isn't about length: the OpenAI SDK keeps
+  // the type invalid_request_error beside the message, not in it
+  it("doesn't compact on a schema error that mentions context", async () => {
+    mockServer = await setupMockLLMTest(context, {
+      customHandler: (req, res) => {
+        let body = "";
+        req.on("data", (data) => (body += data));
+        req.on("end", () => {
+          const { messages } = JSON.parse(body) as { messages: Message[] };
+          requests.push(messages);
+          if (isSummaryRequest(messages)) {
+            sse(res, { content: SUMMARY }, 2_000);
+            return;
+          }
+          const reads = messages.filter((m) => m.role === "tool").length;
+          if (reads === 2) {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(
+              JSON.stringify({
+                error: {
+                  message:
+                    "Invalid schema for response_format 'ModelComparisonResponse': In context=('properties', 'v1_approach'), 'additionalProperties' is required to be supplied and to be false.",
+                  type: "invalid_request_error",
+                  param: "response_format",
+                  code: null,
+                },
+              }),
+            );
+            return;
+          }
+          sse(res, readCall(reads + 1, `${"ab"[reads]}.log`), 1_000);
+        });
+      },
+    });
+    await smallWindow();
+
+    const { result } = await run();
+
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stderr).toContain("Invalid schema");
+    expect(requests.filter(isSummaryRequest)).toHaveLength(0);
+  }, 70000);
 });

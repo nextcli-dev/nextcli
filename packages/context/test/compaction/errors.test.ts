@@ -2,6 +2,17 @@ import { describe, expect, it } from "vitest";
 
 import { isContextOverflowError } from "../../src/index.js";
 
+// The OpenAI SDK's APIError: the text in message, the body's type and code
+// beside it
+const sdkError = (body: Record<string, unknown>) =>
+  Object.assign(new Error(`400 ${String(body.message)}`), {
+    status: 400,
+    error: body,
+    type: body.type,
+    code: body.code,
+    param: body.param,
+  });
+
 describe("isContextOverflowError", () => {
   // Messages as the adapters raise them: the OpenAI SDK's "<status> <message>",
   // and @nextcli/fetch's "HTTP <status> <where>: <body>"
@@ -61,15 +72,35 @@ describe("isContextOverflowError", () => {
     expect(isContextOverflowError(message)).toBe(true);
   });
 
-  it("reads the code and type an SDK error keeps beside an empty message", () => {
+  it("reads the code and type an SDK error keeps beside the message", () => {
+    // How the Responses adapter raises a stream's failure
     expect(
-      isContextOverflowError({ message: "", code: "context_length_exceeded" }),
+      isContextOverflowError(
+        Object.assign(new Error("Request failed"), {
+          code: "context_length_exceeded",
+          error: { code: "context_length_exceeded", message: "Request failed" },
+        }),
+      ),
     ).toBe(true);
     expect(
       isContextOverflowError({
         message: "400 status code",
         error: { type: "exceed_context_size_error", message: "" },
       }),
+    ).toBe(true);
+  });
+
+  it("recognises an SDK error whose message names the overflow", () => {
+    expect(
+      isContextOverflowError(
+        sdkError({
+          message:
+            "This model's maximum context length is 128000 tokens. However, your messages resulted in 130000 tokens.",
+          type: "invalid_request_error",
+          param: "messages",
+          code: "context_length_exceeded",
+        }),
+      ),
     ).toBe(true);
   });
 
@@ -84,6 +115,16 @@ describe("isContextOverflowError", () => {
   });
 
   const others: [string, unknown][] = [
+    [
+      "an OpenAI schema error that says context",
+      sdkError({
+        message:
+          "Invalid schema for response_format 'ModelComparisonResponse': In context=('properties', 'v1_approach'), 'additionalProperties' is required to be supplied and to be false.",
+        type: "invalid_request_error",
+        param: "response_format",
+        code: null,
+      }),
+    ],
     // DashScope's code alone is not an overflow
     [
       "a DashScope max_tokens error",

@@ -1,9 +1,13 @@
+import { constructLlmApi } from "@nextcli/openai-adapters";
 import { vi } from "vitest";
 
 import {
+  chatCompletionStreamWithBackoff,
   ExponentialBackoffOptions,
+  isContextLengthError,
   isRetryableError,
   isUnfinishedStreamError,
+  withExponentialBackoff,
 } from "./exponentialBackoff.js";
 
 function calculateDelay(
@@ -355,5 +359,87 @@ describe("exponentialBackoff utilities", () => {
       const options = { ...defaultOptions, maxDelay: 60000 };
       expect(calculateDelay(10, options)).toBe(60000); // Should be capped
     });
+  });
+});
+
+// The OpenAI adapter on api.openai.com reads a Responses stream; the provider
+// can report an overflow in it after a 200, as an error event or a failed
+// response, before or after the first token
+describe("an overflow a Responses stream reports", () => {
+  const OVERFLOW =
+    "Your input exceeds the context window of this model. Please adjust your input and try again.";
+  const created = {
+    type: "response.created",
+    sequence_number: 0,
+    response: { id: "resp_1", created_at: 1, model: "gpt-5.4-mini" },
+  };
+  const token = {
+    type: "response.output_text.delta",
+    sequence_number: 1,
+    item_id: "msg_1",
+    output_index: 0,
+    content_index: 0,
+    delta: "Let me",
+  };
+  const failed = {
+    type: "response.failed",
+    sequence_number: 2,
+    response: {
+      id: "resp_1",
+      status: "failed",
+      error: { code: "context_length_exceeded", message: OVERFLOW },
+    },
+  };
+  // The code alone names the overflow
+  const errorEvent = {
+    type: "error",
+    sequence_number: 2,
+    code: "context_length_exceeded",
+    message: "Request failed",
+    param: null,
+  };
+
+  it.each([
+    ["a failed response before any output", [created, failed]],
+    ["a failed response after the first token", [created, token, failed]],
+    ["an error event before any output", [created, errorEvent]],
+    ["an error event after the first token", [created, token, errorEvent]],
+  ])("raises %s once, as an overflow", async (_name, events) => {
+    const llmApi = constructLlmApi({ provider: "openai", apiKey: "sk-test" })!;
+    const { responses } = (
+      llmApi as unknown as { openai: { responses: { stream: () => unknown } } }
+    ).openai;
+    const stream = vi.spyOn(responses, "stream").mockImplementation(() =>
+      (async function* () {
+        yield* events;
+      })(),
+    );
+
+    const run = withExponentialBackoff(
+      (signal) =>
+        chatCompletionStreamWithBackoff(
+          llmApi,
+          {
+            model: "gpt-5.4-mini",
+            messages: [{ role: "user", content: "Hi" }],
+            stream: true,
+          },
+          signal,
+        ),
+      new AbortController().signal,
+      { initialDelay: 1, maxDelay: 1, jitter: false },
+    );
+    let raised: unknown;
+    try {
+      for await (const _chunk of run) {
+        // drain
+      }
+    } catch (error) {
+      raised = error;
+    }
+
+    expect(isContextLengthError(raised)).toBe(true);
+    expect(raised).toMatchObject({ code: "context_length_exceeded" });
+    expect(stream).toHaveBeenCalledTimes(1);
   });
 });

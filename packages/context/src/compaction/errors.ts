@@ -21,7 +21,10 @@ const OVERFLOW_TEXTS: readonly (string | RegExp)[] = [
   // Amazon Bedrock (Converse)
   "input is too long for requested model",
   // DashScope (Qwen): "Range of input length should be [1, 98304]". Its code,
-  // InternalError.Algo.InvalidParameter, comes with every bad parameter
+  // InternalError.Algo.InvalidParameter, comes with every bad parameter. The
+  // range starts at 1, but no host sends a shorter input: every request
+  // carries a system prompt and a message, and DashScope answers an empty
+  // message list with another error
   "range of input length",
   // Gemini: "The input token count (N) exceeds the maximum number of tokens
   // allowed (M)"
@@ -43,10 +46,20 @@ function fieldText(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
+/** The message alone: a string, or an error's `message` */
+function messageText(error: unknown): string {
+  if (typeof error === "string") {
+    return error;
+  }
+  return typeof error === "object" && error !== null
+    ? fieldText((error as Record<string, unknown>).message)
+    : "";
+}
+
 /**
  * The text an error carries: its message, plus the code and type fields an
- * SDK error keeps beside it, on the error and on the body it parsed. A
- * Responses stream can end with the code and an empty message.
+ * SDK error keeps beside it, on the error and on the body it parsed. The
+ * listed phrases are safe to look for there: each names the input's length.
  */
 function errorText(error: unknown): string {
   if (typeof error === "string") {
@@ -71,14 +84,18 @@ function errorText(error: unknown): string {
  * It takes an error, an SDK error object or the message itself.
  */
 export function isContextOverflowError(error: unknown): boolean {
-  const text = errorText(error).toLowerCase();
-  if (!text) {
-    return false;
-  }
-  // An OpenAI-style 400 that names the context, worded in a way not listed
-  if (text.includes("invalid_request_error") && text.includes("context")) {
+  // An OpenAI-style 400 that names the context, worded in a way not listed:
+  // both words in the message itself. An SDK error keeps the type
+  // invalid_request_error beside the message of almost every 400, a schema
+  // error's "In context=('properties', ...)" among them
+  const message = messageText(error).toLowerCase();
+  if (
+    message.includes("invalid_request_error") &&
+    message.includes("context")
+  ) {
     return true;
   }
+  const text = errorText(error).toLowerCase();
   return OVERFLOW_TEXTS.some((pattern) =>
     typeof pattern === "string" ? text.includes(pattern) : pattern.test(text),
   );
