@@ -180,6 +180,29 @@ describe("a VS Code turn over the threshold", () => {
     expect(compiled).toHaveLength(1);
   });
 
+  it("counts the next message from the provider's count of the last request", async () => {
+    // The first request measures 6,000 and the provider counts 11,000, over
+    // 1.5 times as many, so a scaled estimate under-counts. The next one
+    // measures 9,000: 11,000 + 3,000 x 1.5 = 15,500 from the anchor, over
+    // the threshold (14,400); 9,000 x 1.5 = 13,500 without it.
+    const turn = setup({
+      compaction: "checkpoint",
+      sizes: [6_000, 9_000, 4_000],
+      promptTokens: 11_000,
+    });
+    // The answer streams into the empty assistant message the turn added
+    await turn.send();
+    expect(turn.compact).not.toHaveBeenCalled();
+
+    await turn.send();
+
+    expect(turn.compact).toHaveBeenCalledTimes(1);
+    expect(turn.compiled).toHaveLength(3);
+    expect(
+      turn.session().history.filter((item) => item.conversationSummary),
+    ).toHaveLength(1);
+  });
+
   it.each([["checkpoint" as const], [undefined]])(
     "sends nothing when Stop comes while the request is built (compaction: %s)",
     async (compaction) => {

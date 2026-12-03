@@ -36,6 +36,7 @@ import {
   LLMFullCompletionOptions,
   PromptLog,
 } from "core";
+import { chatMessageIsEmpty } from "core/llm/messages";
 import { BuiltInToolNames } from "core/tools/builtIn";
 
 import type { IIdeMessenger } from "../../context/IdeMessenger";
@@ -144,6 +145,20 @@ export function countCheckpointCall(sessionId: string, newTurn: boolean) {
   state.engine = onCall(newTurn ? onUserTurn(state.engine) : state.engine);
 }
 
+/**
+ * The items a request sent. The empty assistant message its answer streams
+ * into isn't sent (constructMessages skips it) and is filled afterwards, so
+ * keying it would never match the next request's history.
+ */
+function sentHistory(
+  history: ChatHistoryItemWithMessageId[],
+): ChatHistoryItemWithMessageId[] {
+  const last = history.at(-1);
+  return last?.message.role === "assistant" && chatMessageIsEmpty(last.message)
+    ? history.slice(0, -1)
+    : history;
+}
+
 /** After a response: the provider's count of the request it answered */
 export function recordCheckpointAnchor(
   turn: CheckpointTurn,
@@ -158,7 +173,7 @@ export function recordCheckpointAnchor(
     promptTokens,
     estimate: turn.snapshot.used,
     prefixKey: prefixKeyOf(turn),
-    history: turn.history,
+    history: sentHistory(turn.history),
   });
 }
 
