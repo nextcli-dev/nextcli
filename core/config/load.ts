@@ -582,8 +582,8 @@ function llmToSerializedModelDescription(llm: ILLM): ModelDescription {
 }
 
 /**
- * NEXTCLI_COMPACTION in the extension host's environment wins over the
- * `compaction` setting, as it does for the CLI. Other values are ignored.
+ * NEXTCLI_COMPACTION (`legacy` or `checkpoint`) in the extension host's
+ * environment wins over the `compaction` setting. Other values are ignored.
  */
 export function withCompactionFromEnv(
   experimental: ExperimentalConfig | undefined,
