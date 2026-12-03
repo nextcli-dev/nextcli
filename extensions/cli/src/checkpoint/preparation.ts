@@ -133,11 +133,11 @@ function dropStale(
 
 /**
  * Starts preparing a checkpoint when the request just sent is past
- * `prepareAt` (or already over the threshold, so the commit doesn't wait),
- * none is running for this history, the engine's limits allow a compaction
- * and the run's limits leave room for the call. Not awaited: the summary is
- * made while the tools run, from the prefix the provider cached moments
- * earlier.
+ * `prepareAt` (or already over the threshold: it starts now rather than at
+ * the commit), none is running for this history, the engine's limits allow
+ * a compaction and the run's limits leave room for the call. Not awaited:
+ * the summary is made while the tools run, or between messages in the TUI
+ * and `cn serve`, from the prefix the provider cached moments earlier.
  */
 export function maybePrepare(request: PrepareRequest): void {
   const { state, model, chatHistory, systemMessage, tools } = request;
@@ -248,7 +248,8 @@ function start(request: PrepareRequest, plan: CheckpointPlan): void {
  * The preparation to commit for this request: checked against the history
  * and prefix it was made for, then awaited while it still runs (Escape
  * stops the wait and the preparation). Undefined when there is none, or it
- * went stale or failed; the caller then compacts as usual.
+ * went stale, failed or was stopped; the caller then decides again without
+ * it (a failed one has already paused the engine).
  */
 export async function awaitPreparation(
   state: CheckpointState,
@@ -310,7 +311,7 @@ function dropPreparation(state: CheckpointState, reason: DropReason): void {
   tracePreparationUnused(preparation.id, reason);
 }
 
-/** A preparation taken for a commit that then failed */
+/** Traces a prepared summary that was never committed, with why */
 export function tracePreparationUnused(id: string, reason: DropReason): void {
   if (traceEnabled()) {
     traceEvent(

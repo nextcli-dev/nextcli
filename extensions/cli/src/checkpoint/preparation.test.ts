@@ -33,6 +33,8 @@ import {
 
 const trace = vi.hoisted(() => ({
   events: [] as { name: string; attrs: Record<string, unknown> }[],
+  /** The llm.request records */
+  calls: [] as Record<string, unknown>[],
 }));
 
 vi.mock("../trace/trace.js", () => ({
@@ -42,6 +44,8 @@ vi.mock("../trace/trace.js", () => ({
   traceEvent: (name: string, attrs: Record<string, unknown>) => {
     if (name === "context.compaction") {
       trace.events.push({ name, attrs });
+    } else if (name === "llm.request") {
+      trace.calls.push(attrs);
     }
   },
 }));
@@ -181,6 +185,7 @@ describe("checkpoint preparation", () => {
     process.env.NEXTCLI_COMPACTION = "checkpoint";
     resetCompactionMode();
     trace.events = [];
+    trace.calls = [];
     state = createCheckpointState();
     vi.mocked(trackSessionUsage).mockClear();
   });
@@ -412,6 +417,27 @@ describe("checkpoint preparation", () => {
     expect(state.preparation?.ready).toBe(true);
     // Turn 2 of 3: not yet the run's last
     expect(budget.nextTurn()).toBeUndefined();
+  });
+
+  it("tags a summary call the provider failed before answering with its preparation", async () => {
+    measured(state, history, 12_000);
+    const llmApi = summaryProvider();
+    vi.mocked(llmApi.chatCompletionStream).mockImplementation(
+      async function* () {
+        throw Object.assign(new Error("Bad request"), { status: 400 });
+      } as never,
+    );
+    prepare(llmApi);
+    const { id } = state.preparation!;
+    await state.preparation!.result;
+
+    expect(trace.calls).toEqual([
+      expect.objectContaining({
+        purpose: "summary",
+        preparation: id,
+        error: expect.stringContaining("Bad request"),
+      }),
+    ]);
   });
 
   it("pauses after a summary that failed, as after a failed compaction", async () => {
