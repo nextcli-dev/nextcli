@@ -5,6 +5,7 @@ import * as URI from "uri-js";
 import * as YAML from "yaml";
 
 import { ConfigYaml, DevEventName } from "@nextcli/config-yaml";
+import { isValidSessionId } from "@nextcli/context";
 import * as JSONC from "comment-json";
 import dotenv from "dotenv";
 
@@ -101,16 +102,22 @@ export function getSharedConfigFilePath(): string {
   return path.join(getContinueGlobalPath(), "sharedConfig.json");
 }
 
+/** The session's file. Throws for an id that isn't a plain file name. */
 export function getSessionFilePath(sessionId: string): string {
+  if (!isValidSessionId(sessionId)) {
+    throw new Error(
+      `Invalid session id ${JSON.stringify(sessionId)}: use letters, digits, "_", "-" and "."`,
+    );
+  }
   return path.join(getSessionsFolderPath(), `${sessionId}.json`);
 }
 
 /**
  * The session's append-only transcript, next to its file. Undefined for an
- * id that isn't a plain file name, as /import takes ids from a file.
+ * id that isn't a plain file name.
  */
 export function getSessionJournalPath(sessionId: string): string | undefined {
-  return /^[\w-][\w.-]*$/.test(sessionId)
+  return isValidSessionId(sessionId)
     ? path.join(getSessionsFolderPath(), `${sessionId}.jsonl`)
     : undefined;
 }

@@ -1,12 +1,17 @@
 import fs from "fs";
 import path from "path";
 
+import { isValidSessionId } from "@nextcli/context";
 import { v4 as uuidv4 } from "uuid";
 import { describe, expect, it, vi } from "vitest";
 
 import { Session } from "..";
 import historyManager from "./history";
-import { getSessionFilePath, getSessionJournalPath } from "./paths";
+import {
+  getSessionFilePath,
+  getSessionJournalPath,
+  getSessionsFolderPath,
+} from "./paths";
 
 const PROMPT_TEXT = "the whole rendered conversation sent to the model";
 
@@ -284,19 +289,47 @@ describe("HistoryManager and the session transcript", () => {
     expect(fs.existsSync(getSessionJournalPath(sessionId)!)).toBe(false);
   });
 
-  it("writes no transcript for an id that isn't a file name", () => {
-    const outside = path.join(
-      path.dirname(getSessionFilePath("x")),
-      "..",
-      "escaped",
-    );
+  describe("an id that isn't a plain file name", () => {
+    const folder = getSessionsFolderPath();
+    // /import takes the id from a file, `cn serve --id` from a flag
+    const ids = [
+      "../escaped",
+      "..\\escaped",
+      path.join(path.dirname(folder), "escaped"),
+      "nested/escaped",
+      ".escaped",
+      "",
+    ];
 
-    // /import takes the id from a file
-    historyManager.save(
-      session("../escaped", [item("user", "hi")] as Session["history"]),
-    );
+    it.each(ids)("is refused, with nothing written: %j", (sessionId) => {
+      const before = fs.readdirSync(path.dirname(folder));
 
-    expect(fs.existsSync(`${outside}.jsonl`)).toBe(false);
-    fs.rmSync(`${outside}.json`, { force: true });
+      expect(() =>
+        historyManager.save(
+          session(sessionId, [item("user", "hi")] as Session["history"]),
+        ),
+      ).toThrow("Invalid session id");
+      expect(() => historyManager.delete(sessionId)).toThrow(
+        "Invalid session id",
+      );
+      // Loading one gives an empty session, as for any file it can't read
+      expect(historyManager.load(sessionId).history).toEqual([]);
+
+      expect(fs.readdirSync(path.dirname(folder))).toEqual(before);
+      expect(fs.existsSync(path.join(folder, "escaped.json"))).toBe(false);
+      expect(fs.existsSync(path.join(folder, "escaped.jsonl"))).toBe(false);
+    });
+
+    it("leaves ids with dots, dashes and underscores alone", () => {
+      const sessionId = `agent_${uuidv4()}.v2`;
+
+      historyManager.save(
+        session(sessionId, [item("user", "hi")] as Session["history"]),
+      );
+
+      expect(isValidSessionId(sessionId)).toBe(true);
+      expect(historyManager.load(sessionId).history).toHaveLength(1);
+      historyManager.delete(sessionId);
+    });
   });
 });

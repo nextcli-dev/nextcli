@@ -1,3 +1,4 @@
+import { isValidSessionId } from "@nextcli/context";
 import chalk from "chalk";
 import type { ChatHistoryItem } from "core/index.js";
 import express, { Request, Response } from "express";
@@ -74,6 +75,17 @@ export function shouldQueueInitialPrompt(
 
 // eslint-disable-next-line max-statements
 export async function serve(prompt?: string, options: ServeOptions = {}) {
+  // The id names the session's file, so it may not be a path
+  const trimmedId = options.id?.trim();
+  if (trimmedId && !isValidSessionId(trimmedId)) {
+    console.error(
+      chalk.red(
+        `--id ${JSON.stringify(trimmedId)} can't name a session: use letters, digits, "_", "-" and "."`,
+      ),
+    );
+    await gracefulExit(1);
+    return;
+  }
   // Set agent ID for error reporting if provided
   setAgentId(options.id);
   configureAgentLoopLimits(options);
@@ -153,7 +165,6 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
     });
   }
 
-  const trimmedId = options.id?.trim();
   const session =
     trimmedId && trimmedId.length > 0
       ? loadOrCreateSessionById(trimmedId, initialHistory)
