@@ -134,13 +134,11 @@ export function analyzeToolCalls(traceDir, sessionId, workDir, compactions) {
     typeof p === "string"
       ? path.relative(workDir, path.resolve(workDir, p))
       : "";
-  // The summary request of each compaction is the request sent in its window
+  // Each compaction falls after the last request sent before it ended: its
+  // own summary request, or for a summary prepared in the background and
+  // committed without waiting, the conversation's request before the commit
   const boundaries = compactions
-    .map((c) =>
-      requests.findIndex(
-        (r) => r.ts >= c.ts && r.ts <= c.ts + (c.dur ?? 0) + 50,
-      ),
-    )
+    .map((c) => requests.findLastIndex((r) => r.ts <= c.ts + (c.dur ?? 0) + 50))
     .filter((index) => index >= 0)
     .sort((a, b) => a - b);
   const reads = calls.filter((c) => c.name === "Read");
@@ -251,6 +249,10 @@ export function summarizeTrace(traceDir, sessionId, workDir, window) {
     ),
     compactionRequests: summaryCalls.length,
     compactionCostUsd: sum(summaryCalls, (l) => l.attrs.costUsd ?? 0),
+    // How much of the summary calls' prompts the provider read from its
+    // cache: the flip rule wants at least half
+    compactionInputTokens: sum(summaryCalls, (l) => usageOf(l.attrs).input),
+    compactionCachedTokens: sum(summaryCalls, (l) => usageOf(l.attrs).cached),
     // A summary call's tool calls are dropped, never run
     summaryToolCalls: sum(summaryCalls, (l) => l.attrs.toolCalls?.length ?? 0),
     omittedMessages: sum(
@@ -312,6 +314,44 @@ function wordsOf(text) {
     }
   }
   return words;
+}
+
+/**
+ * Every string a resumed session still holds (its live session file): the
+ * messages the next request sends, a checkpoint or summary included. Empty
+ * when there is no file.
+ */
+export function liveSessionText(sessionsDir, sessionId) {
+  let session;
+  try {
+    session = JSON.parse(
+      fs.readFileSync(path.join(sessionsDir, `${sessionId}.json`), "utf8"),
+    );
+  } catch {
+    return "";
+  }
+  const strings = [];
+  const visit = (node) => {
+    if (typeof node === "string") strings.push(node);
+    else if (Array.isArray(node)) node.forEach(visit);
+    else if (node && typeof node === "object")
+      Object.values(node).forEach(visit);
+  };
+  visit(session.history ?? []);
+  return strings.join("\n");
+}
+
+/**
+ * Whether a text holds an answer as gradeProbe would accept it: every
+ * space-separated part of it as a whole word
+ */
+export function holdsAnswer(text, expected) {
+  const words = wordsOf(text);
+  return String(expected)
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((part) => words.has(part));
 }
 
 const names = (text) =>

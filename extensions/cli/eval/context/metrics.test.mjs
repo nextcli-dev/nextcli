@@ -4,7 +4,12 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { gradeProbe, summarizeTrace } from "./metrics.mjs";
+import {
+  gradeProbe,
+  holdsAnswer,
+  liveSessionText,
+  summarizeTrace,
+} from "./metrics.mjs";
 
 const value = (expected) => ({ grader: "contains", expected });
 
@@ -61,13 +66,13 @@ describe("summarizeTrace", () => {
   });
 
   const line = (name, attrs, ts = 1) => JSON.stringify({ ts, name, attrs });
-  const request = (session, n, ids) => {
+  const request = (session, n, ids, ts = n) => {
     const folder = path.join(dir, `${session}-run1`);
     fs.mkdirSync(folder, { recursive: true });
     fs.writeFileSync(
       path.join(folder, `request-${n}.json`),
       JSON.stringify({
-        ts: n,
+        ts,
         body: {
           messages: ids.map((id) => ({
             role: "assistant",
@@ -283,6 +288,47 @@ describe("summarizeTrace", () => {
     });
   });
 
+  it("counts a re-read after a summary prepared in the background and committed with no request of its own", () => {
+    // a.ts read before the commit, and read again after it
+    request("eval-t1", 1, ["call_1"], 1_000);
+    request("eval-t1", 2, ["call_1"], 2_000);
+    request("eval-t1", 3, ["call_1", "call_3"], 3_000);
+    fs.writeFileSync(
+      path.join(dir, "eval-t1-run1.jsonl"),
+      line(
+        "context.compaction",
+        { outcome: "compacted", trigger: "prepared", ready: true },
+        2_500,
+      ) + "\n",
+    );
+
+    expect(summarizeTrace(dir, "eval-t1", dir).calls.rereads).toBe(1);
+  });
+
+  it("sums the summary calls' prompt tokens and what the cache served of them", () => {
+    fs.writeFileSync(
+      path.join(dir, "eval-t1-run1.jsonl"),
+      [
+        line("llm.request", {
+          usage: { prompt_tokens: 5_000, prompt_cache_hit_tokens: 100 },
+        }),
+        line("llm.request", {
+          purpose: "summary",
+          usage: { prompt_tokens: 1_000, prompt_cache_hit_tokens: 800 },
+        }),
+        line("llm.request", {
+          purpose: "summary",
+          usage: { prompt_tokens: 3_000, prompt_cache_hit_tokens: 2_000 },
+        }),
+      ].join("\n") + "\n",
+    );
+
+    expect(summarizeTrace(dir, "eval-t1", dir)).toMatchObject({
+      compactionInputTokens: 4_000,
+      compactionCachedTokens: 2_800,
+    });
+  });
+
   it("skips a request file cut short by a killed run", () => {
     request("eval-t1", 1, ["call_1"]);
     fs.writeFileSync(
@@ -302,5 +348,55 @@ describe("summarizeTrace", () => {
     );
 
     expect(summarizeTrace(dir, "eval-t1", dir).calls).toBeNull();
+  });
+});
+
+describe("what a resumed session still holds", () => {
+  let dir;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "eval-live-"));
+  });
+
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("finds an answer in any message of the live session, and not one it lost", () => {
+    fs.writeFileSync(
+      path.join(dir, "eval-t1.json"),
+      JSON.stringify({
+        sessionId: "eval-t1",
+        history: [
+          {
+            message: {
+              role: "user",
+              content: [
+                {
+                  type: "text",
+                  text: "[Checkpoint] Codename\nfalcon-garnet-37.",
+                },
+              ],
+            },
+          },
+          {
+            message: { role: "assistant", content: "Read docs/CONTEXT.md" },
+            toolCallStates: [
+              { output: [{ content: "E-4287: src/registry.ts" }] },
+            ],
+          },
+        ],
+      }),
+    );
+
+    const live = liveSessionText(dir, "eval-t1");
+
+    expect(holdsAnswer(live, "falcon-garnet-37")).toBe(true);
+    expect(holdsAnswer(live, "E-4287 registry.ts")).toBe(true);
+    expect(holdsAnswer(live, "oncall-28dc61")).toBe(false);
+  });
+
+  it("holds nothing when the session has no file", () => {
+    expect(liveSessionText(dir, "missing")).toBe("");
   });
 });

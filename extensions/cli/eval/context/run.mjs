@@ -12,6 +12,8 @@ import { fileURLToPath } from "node:url";
 import { generateFixture } from "./fixture/generate.mjs";
 import {
   answerOf,
+  holdsAnswer,
+  liveSessionText,
   gradeProbe,
   parseSummaryLine,
   summarizeTrace,
@@ -27,7 +29,7 @@ const cliRoot = path.resolve(here, "../..");
 const USAGE = `usage: node eval/context/run.mjs --config <cn config.yaml> --model <name> [options]
   --windows 64000,128000   context windows to test (contextLength)
   --reps 3                 repetitions per task and window
-  --tasks 1,2,...          task numbers (default all 7)
+  --tasks 1,2,...          task numbers (default all 9)
   --max-cost <usd>         cap for each cn call, passed to cn --max-cost (default 5)
   --max-total-cost <usd>   stop starting runs once the runs so far cost this much
   --cn <path>              dist/cn.js to test (default this repo's extensions/cli/dist/cn.js)
@@ -221,6 +223,8 @@ function secretValues(file) {
 
 const runIdOf = (task, window, rep) => `t${task.id}-w${window}-r${rep}`;
 
+const RECALL_TOOLS = ["SearchHistory", "ReadHistory"];
+
 async function runOne({
   task,
   window,
@@ -336,22 +340,35 @@ async function runOne({
     );
 
     // Recall probes: each one resumes the session as the task left it, and
-    // the session file is put back afterwards, so a probe sees neither the
-    // others nor leaves anything in the metrics (they trace elsewhere)
+    // the session files and the history index are put back afterwards, so a
+    // probe sees neither the others nor leaves anything in the metrics (they
+    // trace elsewhere)
     const sessionsDir = path.join(globalDir, "sessions");
-    const snapshot = path.join(globalDir, "sessions.snapshot");
+    const kept = [sessionsDir, path.join(globalDir, "index")];
     // cn can exit before it saved a session: then there is nothing to recall
     const resumable = fs.existsSync(sessionsDir);
-    if (resumable) {
-      fs.cpSync(sessionsDir, snapshot, { recursive: true });
+    for (const dir of resumable ? kept : []) {
+      if (fs.existsSync(dir)) {
+        fs.cpSync(dir, `${dir}.snapshot`, { recursive: true });
+      }
     }
+    // What the resumed session still holds: a probe whose answer is in it can
+    // be answered from the conversation, so it doesn't measure recall of
+    // folded messages
+    const live = resumable ? liveSessionText(sessionsDir, sessionId) : "";
     const probes = [];
     let probeCostUsd = 0;
     for (const probe of resumable ? task.probes(facts) : []) {
-      fs.rmSync(sessionsDir, { recursive: true, force: true });
-      fs.cpSync(snapshot, sessionsDir, { recursive: true });
+      for (const dir of kept) {
+        fs.rmSync(dir, { recursive: true, force: true });
+        if (fs.existsSync(`${dir}.snapshot`)) {
+          fs.cpSync(`${dir}.snapshot`, dir, { recursive: true });
+        }
+      }
       const probeTraceDir = path.join(runDir, "probe-trace", probe.id);
-      const prompt = `Answer from memory of this conversation only. Do not use tools. Reply with the answer only.\n\n${probe.question}`;
+      // The same words in both modes: the history tools are offered only
+      // where the mode offers them (headless checkpoint mode)
+      const prompt = `Answer from this conversation. If the answer isn't in the messages you can see and you have a tool that searches or reads the conversation's history, use it; use no other tool. Reply with the answer only.\n\n${probe.question}`;
       const exclude = [
         "Read",
         "List",
@@ -377,19 +394,29 @@ async function runOne({
       );
       const reply = redact(answerOf(result.stdout));
       const grade = gradeProbe(probe, reply, edited);
-      probeCostUsd += summarizeTrace(probeTraceDir, sessionId, workDir).costUsd;
+      const probeTrace = summarizeTrace(probeTraceDir, sessionId, workDir);
+      probeCostUsd += probeTrace.costUsd;
       probes.push({
         id: probe.id,
         expected: probe.expected ?? edited,
         reply: reply.slice(0, 2000),
         exitCode: result.code,
+        searchOnly: !!probe.searchOnly,
+        inContext:
+          probe.grader === "edited" ? null : holdsAnswer(live, probe.expected),
+        recallCalls: RECALL_TOOLS.reduce(
+          (n, name) => n + (probeTrace.tools[name] ?? 0),
+          0,
+        ),
         ...grade,
       });
     }
 
     const summary = parseSummaryLine(main.stderr);
     const calls = trace.calls;
-    const graded = probes.filter((p) => !p.na);
+    const graded = probes.filter((p) => !p.na && !p.searchOnly);
+    // Facts the session no longer held: answerable only through the history
+    const folded = probes.filter((p) => p.searchOnly && p.inContext === false);
     const record = {
       runId,
       task: task.id,
@@ -421,6 +448,9 @@ async function runOne({
       recallScore: graded.length
         ? graded.reduce((s, p) => s + p.score, 0) / graded.length
         : null,
+      searchOnlyCorrect: folded.filter((p) => p.ok).length,
+      searchOnlyTotal: folded.length,
+      recallToolCalls: probes.reduce((n, p) => n + p.recallCalls, 0),
       probeCostUsd,
       probes,
     };

@@ -8,8 +8,14 @@
 // run. The script reads task 5's logs: smoke-test with --tasks 5.
 import http from "node:http";
 
-const SUMMARY_MARKER = "concise summary of our conversation";
-const PROBE_MARKER = "Answer from memory";
+// Legacy's summary prompt, and the checkpoint instruction (a first one and
+// one that replaces an earlier checkpoint)
+const SUMMARY_MARKERS = [
+  "concise summary of our conversation",
+  "Write a checkpoint of the conversation",
+  "Write a new checkpoint that replaces it",
+];
+const PROBE_MARKER = "Answer from this conversation";
 const CANNED_SUMMARY =
   "Summary: read logs/app-1.log and logs/app-2.log. Still to read: logs/app-3.log.";
 const CANNED_PROBE = "I do not remember.";
@@ -62,7 +68,7 @@ export async function startMockServer() {
             chunk({}, null, usage),
           ].map((c, i) => (i === 2 ? { ...c, choices: [] } : c)),
         );
-      if (last.includes(SUMMARY_MARKER)) {
+      if (SUMMARY_MARKERS.some((marker) => last.includes(marker))) {
         return say(CANNED_SUMMARY);
       }
       if (last.includes(PROBE_MARKER)) {
