@@ -31,6 +31,8 @@ export interface ContextSnapshot {
     tokens: number;
     action: "auto-compaction" | "pruning";
     steps: ThresholdStep[];
+    /** The tokens kept for the answer, for a host that applies the compaction policy */
+    outputReserve?: number;
   };
   segments: ContextSegment[];
   /** The estimate the trigger compares */

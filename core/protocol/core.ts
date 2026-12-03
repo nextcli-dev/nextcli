@@ -283,6 +283,12 @@ export type ToCoreFromIdeOrWebviewProtocol = {
       messageId: string;
       /** The conversation up to that message, to summarize */
       messages: ChatMessage[];
+      /**
+       * Checkpoint compaction: `messages` are the turn's request up to the
+       * cut with the instruction last, sent with these options (the turn's
+       * tools and settings, the output cap)
+       */
+      checkpoint?: { options: LLMFullCompletionOptions };
     },
     { summary: string; shortenedOutputs: number },
   ];

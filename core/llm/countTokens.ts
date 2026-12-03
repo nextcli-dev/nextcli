@@ -584,6 +584,7 @@ function compileSnapshot(input: {
         { label: "Reserved for the reply", tokens: -input.outputReserve },
         { label: "Safety buffer", tokens: -input.countingSafetyBuffer },
       ],
+      outputReserve: input.outputReserve,
     },
     segments,
     toolResults,

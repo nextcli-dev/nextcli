@@ -1,0 +1,354 @@
+import { contentText, type ContextSnapshot } from "@nextcli/context";
+import { ChatHistoryItem, ChatMessage } from "core";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { IIdeMessenger } from "../../context/IdeMessenger";
+import { ChatHistoryItemWithMessageId } from "../slices/sessionSlice";
+import type { AppThunkDispatch } from "../store";
+import {
+  checkpointBeforeRequest,
+  type CheckpointTurn,
+  countCheckpointCall,
+  recordCheckpointAnchor,
+  resetCheckpointSessions,
+  startCheckpointPreparation,
+  withPrunedMarker,
+} from "./checkpointCompaction";
+
+vi.mock("./session", () => ({
+  saveCurrentSession: vi.fn(() => ({ type: "session/save" })),
+}));
+
+const item = (
+  id: string,
+  role: "user" | "assistant",
+  content: string,
+): ChatHistoryItemWithMessageId =>
+  ({
+    message: { id, role, content },
+    contextItems: [],
+  }) as ChatHistoryItemWithMessageId;
+
+const words = (word: string, n: number) => ` ${word}`.repeat(n);
+
+// A window of 20,000 with 2,000 kept for the answer: threshold 14,400,
+// prepareAt 11,520
+const snapshot = (used: number): ContextSnapshot => ({
+  window: 20_000,
+  threshold: {
+    tokens: 18_000,
+    action: "pruning",
+    steps: [],
+    outputReserve: 2_000,
+  },
+  segments: [],
+  used,
+  largestToolResults: [],
+});
+
+const history = [
+  item("u1", "user", "Fix the TASK_MARKER bug"),
+  item("a1", "assistant", words("reasoning", 12_000)),
+  item("u2", "user", "the NEXT_ASK"),
+  item("a2", "assistant", words("done", 400)),
+  item("u3", "user", "go on"),
+];
+
+const readTool = {
+  type: "function",
+  function: { name: "read_file", parameters: { type: "object" } },
+};
+
+function turnOf(items = history, used = 12_000): CheckpointTurn {
+  return {
+    sessionId: "s1",
+    history: items,
+    systemMessage: "System prompt",
+    build: (from: ChatHistoryItem[]) =>
+      from.map(
+        (i) =>
+          ({
+            role: i.message.role,
+            content: contentText(i.message.content),
+          }) as ChatMessage,
+      ),
+    completionOptions: { tools: [readTool] as never },
+    modelTitle: "model",
+    snapshot: snapshot(used),
+  };
+}
+
+/** The provider counted `promptTokens` for this turn's request */
+function measured(turn: CheckpointTurn, promptTokens: number) {
+  recordCheckpointAnchor(turn, { usage: { promptTokens } } as never, false);
+}
+
+function fakeMessenger(summary = "## Goal\nFix it. GUI_SUMMARY") {
+  const request = vi.fn<(type: string, data?: unknown) => Promise<unknown>>(
+    async (type: string) =>
+      type === "conversation/compact"
+        ? { status: "success", content: { summary, shortenedOutputs: 0 } }
+        : { status: "success", content: undefined },
+  );
+  return { messenger: { request } as unknown as IIdeMessenger, request };
+}
+
+const compactCalls = (request: ReturnType<typeof vi.fn>) =>
+  request.mock.calls.filter(([type]) => type === "conversation/compact");
+
+const dispatch = vi.fn(async () => ({
+  payload: undefined,
+})) as never as AppThunkDispatch;
+const stored = () =>
+  vi
+    .mocked(dispatch)
+    .mock.calls.map(([action]) => action as { type: string; payload?: any })
+    .filter((a) => a.type === "session/setConversationSummary")
+    .map((a) => a.payload);
+
+const signal = () => new AbortController().signal;
+
+describe("checkpoint compaction in the GUI", () => {
+  afterEach(() => {
+    resetCheckpointSessions();
+    vi.mocked(dispatch).mockClear();
+  });
+
+  it("does nothing under the threshold", async () => {
+    const { messenger, request } = fakeMessenger();
+    measured(turnOf(), 9_000);
+
+    const changed = await checkpointBeforeRequest(
+      messenger,
+      dispatch,
+      turnOf(),
+      signal(),
+    );
+
+    expect(changed).toBe(false);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("summarizes the older messages with the turn's prefix, and stores the checkpoint on the last of them", async () => {
+    const { messenger, request } = fakeMessenger();
+    measured(turnOf(), 15_000);
+
+    const changed = await checkpointBeforeRequest(
+      messenger,
+      dispatch,
+      turnOf(),
+      signal(),
+    );
+
+    expect(changed).toBe(true);
+    const [[, data]] = compactCalls(request) as [[string, any]];
+    // The system prompt, the folded messages, then the instruction
+    expect(data.messages[0]).toEqual({
+      role: "system",
+      content: "System prompt",
+    });
+    expect(String(data.messages[1].content)).toContain("TASK_MARKER");
+    expect(String(data.messages.at(-1).content)).toContain(
+      "Write a checkpoint",
+    );
+    // The turn's tools, and the summary's output cap (1,440 + a quarter)
+    expect(data.checkpoint.options.tools).toEqual([readTool]);
+    expect(data.checkpoint.options.maxTokens).toBe(1_800);
+    // On the last folded message, with the facts and the recall tools named
+    const [{ messageId, summary }] = stored();
+    expect(messageId).toBe(data.messageId);
+    expect(summary).toContain("[Checkpoint]");
+    expect(summary).toContain("GUI_SUMMARY");
+    expect(summary).toContain("Fix the TASK_MARKER bug");
+  });
+
+  it("commits a summary prepared while tools ran, with no request of its own", async () => {
+    const { messenger, request } = fakeMessenger();
+    countCheckpointCall("s1", true);
+    measured(turnOf(), 12_000);
+    startCheckpointPreparation(messenger, turnOf());
+    expect(compactCalls(request)).toHaveLength(1);
+
+    const grown = [...history, item("a3", "assistant", "NEW_STEP")];
+    measured(turnOf(grown), 15_000);
+    const changed = await checkpointBeforeRequest(
+      messenger,
+      dispatch,
+      turnOf(grown),
+      signal(),
+    );
+
+    expect(changed).toBe(true);
+    expect(compactCalls(request)).toHaveLength(1);
+    expect(stored()).toHaveLength(1);
+  });
+
+  it("summarizes now when what it prepared was edited since", async () => {
+    const { messenger, request } = fakeMessenger();
+    measured(turnOf(), 12_000);
+    startCheckpointPreparation(messenger, turnOf());
+
+    const edited = [
+      history[0],
+      item("a1", "assistant", "edited"),
+      ...history.slice(2),
+    ];
+    measured(turnOf(edited), 15_000);
+    await checkpointBeforeRequest(
+      messenger,
+      dispatch,
+      turnOf(edited),
+      signal(),
+    );
+
+    expect(compactCalls(request)).toHaveLength(2);
+  });
+
+  it("stops waiting on Stop and drops the preparation", async () => {
+    const { messenger, request } = fakeMessenger();
+    // A summary that never comes back
+    request.mockImplementation(async (type: string) =>
+      type === "conversation/compact"
+        ? new Promise(() => {})
+        : { status: "success", content: undefined },
+    );
+    measured(turnOf(), 12_000);
+    startCheckpointPreparation(messenger, turnOf());
+    measured(turnOf(), 15_000);
+    const stop = new AbortController();
+
+    const waiting = checkpointBeforeRequest(
+      messenger,
+      dispatch,
+      turnOf(),
+      stop.signal,
+    );
+    stop.abort();
+
+    expect(await waiting).toBe(false);
+    expect(request).toHaveBeenCalledWith(
+      "conversation/compact/abort",
+      expect.objectContaining({ sessionId: "s1" }),
+    );
+    expect(stored()).toHaveLength(0);
+  });
+
+  it("does nothing once Stop came first, and keeps what it prepared", async () => {
+    const { messenger, request } = fakeMessenger();
+    // A summary still running
+    request.mockImplementation(async (type: string) =>
+      type === "conversation/compact"
+        ? new Promise(() => {})
+        : { status: "success", content: undefined },
+    );
+    measured(turnOf(), 12_000);
+    startCheckpointPreparation(messenger, turnOf());
+    measured(turnOf(), 15_000);
+    // Stop while the request was being built
+    const stop = new AbortController();
+    stop.abort();
+
+    expect(
+      await checkpointBeforeRequest(messenger, dispatch, turnOf(), stop.signal),
+    ).toBe(false);
+    expect(compactCalls(request)).toHaveLength(1);
+    expect(request).not.toHaveBeenCalledWith(
+      "conversation/compact/abort",
+      expect.anything(),
+    );
+    expect(stored()).toHaveLength(0);
+  });
+
+  it("stops a summary made now on Stop, stores nothing and doesn't pause", async () => {
+    const { messenger, request } = fakeMessenger();
+    let abort = () => {};
+    request.mockImplementation(async (type: string) => {
+      if (type === "conversation/compact") {
+        // Core answers an aborted compaction with an error
+        return new Promise((resolve) => {
+          abort = () => resolve({ status: "error", error: "aborted" });
+        });
+      }
+      if (type === "conversation/compact/abort") {
+        abort();
+      }
+      return { status: "success", content: undefined };
+    });
+    measured(turnOf(), 15_000);
+    const stop = new AbortController();
+
+    const waiting = checkpointBeforeRequest(
+      messenger,
+      dispatch,
+      turnOf(),
+      stop.signal,
+    );
+    stop.abort();
+
+    expect(await waiting).toBe(false);
+    expect(stored()).toHaveLength(0);
+    // The next request summarizes: a stopped summary didn't fail
+    request.mockImplementation(fakeMessenger().request);
+    expect(
+      await checkpointBeforeRequest(messenger, dispatch, turnOf(), signal()),
+    ).toBe(true);
+  });
+
+  it("pauses after a failed summary instead of asking again on the next request", async () => {
+    const { messenger, request } = fakeMessenger("");
+    request.mockImplementation(async () => ({
+      status: "error",
+      error: "The model returned an empty summary",
+    }));
+    measured(turnOf(), 15_000);
+
+    expect(
+      await checkpointBeforeRequest(messenger, dispatch, turnOf(), signal()),
+    ).toBe(false);
+    countCheckpointCall("s1", false);
+    expect(
+      await checkpointBeforeRequest(messenger, dispatch, turnOf(), signal()),
+    ).toBe(false);
+    expect(compactCalls(request)).toHaveLength(1);
+  });
+
+  it("waits out the pause when the summary it waited for failed", async () => {
+    const { messenger, request } = fakeMessenger();
+    request.mockImplementation(async () => ({
+      status: "error",
+      error: "The model returned an empty summary",
+    }));
+    measured(turnOf(), 12_000);
+    startCheckpointPreparation(messenger, turnOf());
+    measured(turnOf(), 15_000);
+
+    expect(
+      await checkpointBeforeRequest(messenger, dispatch, turnOf(), signal()),
+    ).toBe(false);
+    // No summary of its own after the failed one
+    expect(compactCalls(request)).toHaveLength(1);
+  });
+
+  it("anchors only a request that was sent whole", async () => {
+    const { messenger, request } = fakeMessenger();
+    recordCheckpointAnchor(
+      turnOf(),
+      { usage: { promptTokens: 15_000 } } as never,
+      true,
+    );
+
+    await checkpointBeforeRequest(messenger, dispatch, turnOf(), signal());
+
+    // The estimate (12,000) alone is under the threshold
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("marks a pruned request after its system message", () => {
+    const marked = withPrunedMarker([
+      { role: "system", content: "S" },
+      { role: "user", content: "U" },
+    ]);
+    expect(marked.map((m) => m.role)).toEqual(["system", "user", "user"]);
+    expect(String(marked[1].content)).toContain("left out");
+  });
+});

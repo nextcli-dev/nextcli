@@ -9,6 +9,7 @@ import {
 } from "../slices/sessionSlice";
 import type { ThunkApiType } from "../store";
 import { constructMessages } from "../util/constructMessages";
+import { dropCheckpointPreparation } from "./checkpointCompaction";
 import {
   getSession,
   queueSessionWrite,
@@ -204,14 +205,19 @@ export const cancelSessionCompactions = createAsyncThunk<
   void,
   { sessionId: string },
   ThunkApiType
->("session/cancelSessionCompactions", async ({ sessionId }, { dispatch }) => {
-  const messageIds = [...running]
-    .filter(([, compaction]) => compaction.sessionId === sessionId)
-    .map(([messageId]) => messageId);
-  await Promise.all(
-    messageIds.map((messageId) => {
-      dispatch(setCompactionLoading({ messageId, loading: false }));
-      return dispatch(cancelCompaction({ messageId }));
-    }),
-  );
-});
+>(
+  "session/cancelSessionCompactions",
+  async ({ sessionId }, { dispatch, extra }) => {
+    // A checkpoint prepared in the background for it, too
+    dropCheckpointPreparation(extra.ideMessenger, sessionId);
+    const messageIds = [...running]
+      .filter(([, compaction]) => compaction.sessionId === sessionId)
+      .map(([messageId]) => messageId);
+    await Promise.all(
+      messageIds.map((messageId) => {
+        dispatch(setCompactionLoading({ messageId, loading: false }));
+        return dispatch(cancelCompaction({ messageId }));
+      }),
+    );
+  },
+);

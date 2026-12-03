@@ -680,6 +680,7 @@ export class Core {
           messages: msg.data.messages,
           currentModel,
           signal: controller.signal,
+          checkpoint: msg.data.checkpoint,
         });
       } catch (e) {
         if (!controller.signal.aborted) {

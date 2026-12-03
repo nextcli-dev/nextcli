@@ -67,13 +67,19 @@ export function checkpointMessage(input: {
   facts: CheckpointFacts;
   /** How many messages this checkpoint folded, this time */
   folded: number;
-  /** Whether SearchHistory and ReadHistory are offered */
+  /** Whether the recall tools are offered */
   recall: boolean;
+  /** The recall tools' names in this host; cn's by default */
+  recallTools?: { search: string; read: string };
 }): string {
   const { summary, facts, folded, recall } = input;
+  const tools = input.recallTools ?? {
+    search: "SearchHistory",
+    read: "ReadHistory",
+  };
   const lead = `[Checkpoint] ${folded} earlier message${folded === 1 ? " was" : "s were"} folded into this summary to free the context window.`;
   const how = recall
-    ? " Their full text is kept: use SearchHistory to find something in them and ReadHistory to read them."
+    ? ` Their full text is kept: use ${tools.search} to find something in them and ${tools.read} to read them.`
     : " Their full text is no longer available to you.";
   return [
     lead + how,

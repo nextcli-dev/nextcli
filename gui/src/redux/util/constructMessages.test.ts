@@ -438,6 +438,54 @@ describe("constructMessages", () => {
     expect(messages[0].content).toContain("Custom Base System Message");
   });
 
+  test.each([
+    [false, "appends the summary to the system message"],
+    [
+      true,
+      "sends a checkpoint first, as a user message, and keeps the system message",
+    ],
+  ])("with checkpoint %s: %s", (checkpoint) => {
+    mockHistory = [
+      {
+        message: { role: "user", content: "Fix the loader" } as UserChatMessage,
+        contextItems: [],
+      },
+      {
+        message: { role: "assistant", content: "Fixed" },
+        contextItems: [],
+        conversationSummary: "[Checkpoint] SUMMARY_TEXT",
+      },
+      {
+        message: { role: "user", content: "Now the tests" } as UserChatMessage,
+        contextItems: [],
+      },
+    ];
+
+    const { messages } = constructMessages(
+      mockHistory,
+      "Base System Message",
+      mockRules,
+      {},
+      undefined,
+      checkpoint,
+    );
+
+    // The messages after the summarized one are sent as they are
+    expect(JSON.stringify(messages.at(-1))).toContain("Now the tests");
+    expect(JSON.stringify(messages)).not.toContain("Fix the loader");
+    if (checkpoint) {
+      expect(messages[0].content).not.toContain("SUMMARY_TEXT");
+      expect(messages[1]).toEqual({
+        role: "user",
+        content: "[Checkpoint] SUMMARY_TEXT",
+      });
+      expect(messages).toHaveLength(3);
+    } else {
+      expect(messages[0].content).toContain("SUMMARY_TEXT");
+      expect(messages).toHaveLength(2);
+    }
+  });
+
   test("should handle multiple tool calls in a single assistant message", () => {
     const toolCall1: ToolCall = {
       id: "tool-call-1",

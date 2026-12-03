@@ -1,9 +1,16 @@
+import type { ContextSnapshot } from "@nextcli/context";
 import { createAsyncThunk, unwrapResult } from "@reduxjs/toolkit";
-import { LLMFullCompletionOptions, ModelDescription, PromptLog } from "core";
+import {
+  ChatHistoryItem,
+  LLMFullCompletionOptions,
+  ModelDescription,
+  PromptLog,
+} from "core";
 import type { ResolvedModelSettings } from "core/llm/modelSettings";
 import { getRuleId } from "core/llm/rules/getSystemMessageWithRules";
 import { ToCoreProtocol } from "core/protocol";
 import { BUILT_IN_GROUP_NAME } from "core/tools/builtIn";
+import { renderChatMessage } from "core/util/messageContent";
 import { selectActiveTools } from "../selectors/selectActiveTools";
 import {
   missingChatModelError,
@@ -12,6 +19,7 @@ import {
 import {
   abortStream,
   addPromptCompletionPair,
+  ChatHistoryItemWithMessageId,
   errorToolCall,
   setActive,
   setAppliedRulesAtIndex,
@@ -28,6 +36,16 @@ import {
 import { selectModelSettings } from "../slices/modelSettingsSlice";
 import { ThunkApiType } from "../store";
 import { constructMessages } from "../util/constructMessages";
+import {
+  checkpointBeforeRequest,
+  checkpointCompacted,
+  type CheckpointTurn,
+  countCheckpointCall,
+  isCheckpointMode,
+  recordCheckpointAnchor,
+  startCheckpointPreparation,
+  withPrunedMarker,
+} from "./checkpointCompaction";
 import { getNoAnswerNotice } from "../util/noAnswerNotice";
 
 import { modelSupportsNativeTools } from "core/llm/toolSupport";
@@ -177,23 +195,90 @@ export const streamNormalInput = createAsyncThunk<
         ? withTools.slice(baseSystemMessage.length)
         : "";
 
-    const withoutMessageIds = state.session.history.map((item) => {
-      const { id, ...messageWithoutId } = item.message;
-      return { ...item, message: messageWithoutId };
-    });
+    // Checkpoint compaction: a user's message starts the engine's turn
+    const checkpoint = isCheckpointMode(state);
+    const sessionId = state.session.id;
+    if (checkpoint) {
+      countCheckpointCall(sessionId, depth === 0);
+    }
 
-    const {
-      messages,
-      appliedRules,
-      appliedRuleIndex,
-      systemParts: ruleParts,
-    } = constructMessages(
-      withoutMessageIds,
-      systemMessage,
-      state.config.config.rules,
-      state.ui.ruleSettings,
-      systemToolsFramework,
+    const build = (items: ChatHistoryItem[]) =>
+      constructMessages(
+        items,
+        systemMessage,
+        state.config.config.rules,
+        state.ui.ruleSettings,
+        systemToolsFramework,
+        checkpoint,
+      );
+    const withoutIds = (history: ChatHistoryItemWithMessageId[]) =>
+      history.map((item) => {
+        const { id, ...messageWithoutId } = item.message;
+        return { ...item, message: messageWithoutId };
+      });
+    const compile = async (history: ChatHistoryItemWithMessageId[]) => {
+      const constructed = build(withoutIds(history));
+      const systemParts = [
+        { label: "Base instructions", chars: baseSystemMessage.length },
+        ...(toolInstructions
+          ? [{ label: "Tool instructions", chars: toolInstructions.length }]
+          : []),
+        ...constructed.systemParts,
+      ];
+      const compiled = await extra.ideMessenger.request("llm/compileChat", {
+        messages: constructed.messages,
+        options: completionOptions,
+        systemParts,
+      });
+      return { constructed, compiled };
+    };
+
+    let { constructed, compiled: precompiledRes } = await compile(
+      state.session.history,
     );
+    const turnOf = (snapshot: ContextSnapshot): CheckpointTurn => {
+      const first = constructed.messages[0];
+      return {
+        sessionId,
+        history: getState().session.history,
+        systemMessage: first?.role === "system" ? renderChatMessage(first) : "",
+        build: (items) => build(items).messages,
+        completionOptions,
+        modelTitle: selectedChatModel.title,
+        snapshot,
+      };
+    };
+    const streamAborter = state.session.streamAborter;
+    // At the threshold, a checkpoint replaces the older messages; the
+    // request is then built again
+    if (
+      checkpoint &&
+      precompiledRes.status === "success" &&
+      precompiledRes.content.snapshot &&
+      (await checkpointBeforeRequest(
+        extra.ideMessenger,
+        dispatch,
+        turnOf(precompiledRes.content.snapshot),
+        streamAborter.signal,
+      ))
+    ) {
+      ({ constructed, compiled: precompiledRes } = await compile(
+        getState().session.history,
+      ));
+      if (
+        precompiledRes.status === "success" &&
+        precompiledRes.content.snapshot
+      ) {
+        checkpointCompacted(sessionId, precompiledRes.content.snapshot);
+      }
+    }
+    // Stopped while the request was built, or the session was left (which
+    // aborts the turn too): send nothing. Stop has already moved the prompt
+    // back to the input, and the history is no longer this turn's.
+    if (streamAborter.signal.aborted) {
+      return;
+    }
+    const { appliedRules, appliedRuleIndex } = constructed;
 
     // TODO parallel tool calls will cause issues with this
     // because there will be multiple tool messages, so which one should have applied rules?
@@ -207,20 +292,6 @@ export const streamNormalInput = createAsyncThunk<
     dispatch(setActive());
     dispatch(setInlineErrorMessage(undefined));
 
-    const systemParts = [
-      { label: "Base instructions", chars: baseSystemMessage.length },
-      ...(toolInstructions
-        ? [{ label: "Tool instructions", chars: toolInstructions.length }]
-        : []),
-      ...ruleParts,
-    ];
-
-    const precompiledRes = await extra.ideMessenger.request("llm/compileChat", {
-      messages,
-      options: completionOptions,
-      systemParts,
-    });
-
     if (precompiledRes.status === "error") {
       if (precompiledRes.error.includes("Not enough context")) {
         dispatch(setInlineErrorMessage("out-of-context"));
@@ -231,8 +302,14 @@ export const streamNormalInput = createAsyncThunk<
       }
     }
 
-    const { compiledChatMessages, didPrune, contextPercentage, snapshot } =
-      precompiledRes.content;
+    const { didPrune, contextPercentage, snapshot } = precompiledRes.content;
+    // Checkpoint mode prunes only as a last resort, and says so
+    const compiledChatMessages =
+      checkpoint && didPrune
+        ? withPrunedMarker(precompiledRes.content.compiledChatMessages)
+        : precompiledRes.content.compiledChatMessages;
+    const checkpointTurn =
+      checkpoint && snapshot ? turnOf(snapshot) : undefined;
 
     dispatch(setIsPruned(didPrune));
     dispatch(setContextPercentage(contextPercentage));
@@ -245,7 +322,6 @@ export const streamNormalInput = createAsyncThunk<
     );
 
     const start = Date.now();
-    const streamAborter = state.session.streamAborter;
     let promptLog: PromptLog | undefined;
     try {
       let gen = extra.ideMessenger.llmStreamChat(
@@ -332,6 +408,13 @@ export const streamNormalInput = createAsyncThunk<
       } else {
         throw e;
       }
+    }
+
+    // Checkpoint mode: the provider's count of this request, and the summary
+    // prepared while the tools run
+    if (checkpointTurn && !streamAborter.signal.aborted) {
+      recordCheckpointAnchor(checkpointTurn, promptLog, didPrune);
+      startCheckpointPreparation(extra.ideMessenger, checkpointTurn);
     }
 
     // Tool call sequence:

@@ -63,6 +63,7 @@ export function UserSettingsSection() {
     config.experimental?.enableExperimentalTools ?? false;
   const onlyUseSystemMessageTools =
     config.experimental?.onlyUseSystemMessageTools ?? false;
+  const checkpointCompaction = config.experimental?.compaction === "checkpoint";
   const codebaseToolCallingOnly =
     config.experimental?.codebaseToolCallingOnly ?? false;
   const allowAnonymousTelemetry = config.allowAnonymousTelemetry ?? false;
@@ -288,6 +289,17 @@ export function UserSettingsSection() {
                     value={enableExperimentalTools}
                     onChange={(value) =>
                       handleUpdate({ enableExperimentalTools: value })
+                    }
+                  />
+                  <UserSetting
+                    type="toggle"
+                    title="Checkpoint compaction"
+                    description=" when the conversation nears the model's window, the older messages are summarized and the newest kept as they were, instead of the oldest being left out. NEXTCLI_COMPACTION in VS Code's environment overrides this."
+                    value={checkpointCompaction}
+                    onChange={(value) =>
+                      handleUpdate({
+                        compaction: value ? "checkpoint" : "legacy",
+                      })
                     }
                   />
                   <UserSetting

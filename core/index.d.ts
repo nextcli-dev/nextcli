@@ -1752,6 +1752,13 @@ export interface ExperimentalConfig {
   promptPath?: string;
   enableExperimentalTools?: boolean;
   onlyUseSystemMessageTools?: boolean;
+  /**
+   * How the conversation is freed when it fills the window: `legacy` prunes
+   * the oldest messages; `checkpoint` summarizes the older part with the
+   * context engine. NEXTCLI_COMPACTION in the extension host's environment
+   * wins over it.
+   */
+  compaction?: "legacy" | "checkpoint";
 
   /**
    * Quick actions are a way to add custom commands to the Code Lens of
