@@ -79,6 +79,7 @@ Turn on **Checkpoint compaction** in the extension's settings, under experimenta
 - The summary is a checkpoint: exact facts are copied in (your first message, your later messages, the files edited and the last unresolved error), and it is sent as the first message instead of in the system prompt. Your later messages get 3% of the threshold: one that doesn't fit whole is cut to its first line, and what doesn't fit at all is counted.
 - It compacts at most three times per message you send, and waits three requests after a failed summary.
 - Only when it can't compact are the oldest messages left out, and the request then tells the model so.
+- **Compact now** makes the same kind of checkpoint, up to the message you chose, with the same request. A summary being prepared is dropped, since this one replaces it.
 
 ### Cancel or Remove a Summary
 

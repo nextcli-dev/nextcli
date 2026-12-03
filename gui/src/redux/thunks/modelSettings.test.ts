@@ -8,7 +8,7 @@ import {
   modelSettingsKey,
   setModelSettings,
 } from "../slices/modelSettingsSlice";
-import { buildModelControlOptions } from "./streamNormalInput";
+import { buildModelControlOptions } from "./turnRequest";
 import { loadModelSettings, updateModelSettings } from "./modelSettings";
 
 const OPUS: ModelDescription = {
