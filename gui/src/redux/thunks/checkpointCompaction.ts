@@ -28,6 +28,7 @@ import {
   summaryOutputCap,
   tailBudget,
   type UsageAnchor,
+  userMessagesBudget,
 } from "@nextcli/context";
 import { unwrapResult } from "@reduxjs/toolkit";
 import {
@@ -257,6 +258,7 @@ async function summarize(
     facts: collectFacts(turn.history.slice(start, cut), {
       editTools: EDIT_TOOLS,
       previous: previous ? readFacts(previous) : undefined,
+      userBudgetTokens: userMessagesBudget(policyOf(turn.snapshot)),
     }),
     folded: cut - start,
     recall,

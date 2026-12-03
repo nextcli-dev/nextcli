@@ -10,8 +10,12 @@ import type { ChatCompletionChunk } from "openai/resources/chat/completions.mjs"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { compactChatHistory, compactionDoneMessage } from "../compaction.js";
+import { wrapUpMessage } from "../stream/agentLoopLimits.js";
 import { handleAutoCompaction } from "../stream/streamChatResponse.autoCompaction.js";
-import { COMPACTION_NEXT_PROMPT } from "../stream/turnContinuation.js";
+import {
+  COMPACTION_NEXT_PROMPT,
+  EMPTY_ANSWER_PROMPT,
+} from "../stream/turnContinuation.js";
 import { countTotalInputTokens } from "../util/tokenizer.js";
 
 import { planCheckpoint } from "./compact.js";
@@ -279,6 +283,37 @@ describe("checkpoint compaction", () => {
     expect(
       second.compactedHistory.filter((i) => i.conversationSummary),
     ).toHaveLength(1);
+  });
+
+  it("carries the open checklist items and the user's later messages, never cn's own prompts", async () => {
+    const longer = [
+      task,
+      step(
+        "Checklist",
+        { checklist: "- [x] read the code\n- [ ] OPEN_ITEM" },
+        "Task list status: ...",
+      ),
+      user("also the MIDDLE_ASK"),
+      user(COMPACTION_NEXT_PROMPT),
+      user(EMPTY_ANSWER_PROMPT),
+      user(wrapUpMessage({ limit: "turns", description: "limit of 5 turns" })),
+      earlyReply,
+      nextAsk,
+      lastReply,
+    ];
+
+    const result = await compactChatHistory(longer, model, llmApi, {
+      checkpoint: createCheckpointState(),
+    });
+
+    const content = result.compactedHistory[0].message.content as string;
+    expect(content).toContain('Open checklist items: ["OPEN_ITEM"]');
+    expect(content).toContain(
+      'The user\'s later messages (verbatim, oldest first): ["also the MIDDLE_ASK"]',
+    );
+    expect(content).not.toContain(COMPACTION_NEXT_PROMPT);
+    expect(content).not.toContain(EMPTY_ANSWER_PROMPT);
+    expect(content).not.toContain("limit of 5 turns");
   });
 
   it("never starts the kept messages with legacy's continue prompt", () => {

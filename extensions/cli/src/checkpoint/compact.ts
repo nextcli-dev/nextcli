@@ -13,11 +13,17 @@ import {
   summaryBudget,
   summaryOutputCap,
   tailBudget,
+  userMessagesBudget,
 } from "@nextcli/context";
 import type { ChatHistoryItem } from "core/index.js";
 import type { ChatCompletionTool } from "openai/resources/chat/completions.mjs";
 
-import { COMPACTION_NEXT_PROMPT } from "../stream/turnContinuation.js";
+import { isWrapUpMessage } from "../stream/agentLoopLimits.js";
+import {
+  COMPACTION_NEXT_PROMPT,
+  EMPTY_ANSWER_PROMPT,
+} from "../stream/turnContinuation.js";
+import { writeChecklistTool } from "../tools/writeChecklist.js";
 import { logger } from "../util/logger.js";
 import {
   countChatHistoryTokens,
@@ -34,6 +40,18 @@ const EDIT_TOOLS: Record<string, string[]> = {
 };
 
 const RECALL_TOOLS = ["SearchHistory", "ReadHistory"];
+
+/** The checklist whose open items a checkpoint carries */
+const CHECKLIST_TOOL = { name: writeChecklistTool.name, argument: "checklist" };
+
+/** User messages cn writes itself, which the facts never count as the user's */
+function isHostMessage(text: string): boolean {
+  return (
+    text === COMPACTION_NEXT_PROMPT ||
+    text === EMPTY_ANSWER_PROMPT ||
+    isWrapUpMessage(text)
+  );
+}
 
 // When the provider rejects the summary request as too long: the newest tool
 // outputs kept, and what replaces the others
@@ -97,7 +115,13 @@ export function planCheckpoint(input: {
   return {
     folded,
     tail: sent.slice(cut),
-    facts: collectFacts(folded, { editTools: EDIT_TOOLS, previous }),
+    facts: collectFacts(folded, {
+      editTools: EDIT_TOOLS,
+      previous,
+      checklistTool: CHECKLIST_TOOL,
+      userBudgetTokens: userMessagesBudget(policy),
+      isHostMessage,
+    }),
     budgetTokens: summaryBudget(policy),
     recall: tools.some((tool) => RECALL_TOOLS.includes(tool.function.name)),
   };

@@ -453,10 +453,18 @@ export class AgentLoopBudget {
 }
 
 /** Sent before the last model call of a run that reached a limit */
+const WRAP_UP_LEAD = "This run has reached its ";
+const WRAP_UP_STOP = ". Stop working now and do not call any tools.";
+
 export function wrapUpMessage(wrapUp: LimitWrapUp): string {
   return [
-    `This run has reached its ${wrapUp.description}. Stop working now and do not call any tools.`,
+    `${WRAP_UP_LEAD}${wrapUp.description}${WRAP_UP_STOP}`,
     "Give your final answer from what you have found so far, in the format the task asked for.",
     "Say briefly what you did not get to check.",
   ].join(" ");
+}
+
+/** Whether a user message is the one `wrapUpMessage` wrote */
+export function isWrapUpMessage(text: string): boolean {
+  return text.startsWith(WRAP_UP_LEAD) && text.includes(WRAP_UP_STOP);
 }

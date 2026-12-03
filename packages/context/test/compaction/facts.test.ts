@@ -8,6 +8,7 @@ import {
   readFacts,
   summaryBudget,
   summaryOutputCap,
+  userMessagesBudget,
 } from "../../src/index.js";
 
 import { checkpoint, reply, step, user } from "./helpers.js";
@@ -157,6 +158,115 @@ describe("collectFacts", () => {
   });
 });
 
+describe("collectFacts: the checklist and the user's messages", () => {
+  const checklistTool = { name: "Checklist", argument: "checklist" };
+
+  it("carries the open items of the latest checklist, whatever its line endings", () => {
+    const items = [
+      user("task"),
+      step(
+        "Checklist",
+        { checklist: "- [x] read\n- [ ] edit\n- [ ] test" },
+        "ok",
+      ),
+      step(
+        "Checklist",
+        { checklist: "- [x] read\r\n- [x] edit\r\n- [ ] test\r\n* [ ] docs" },
+        "ok",
+      ),
+    ];
+    expect(collectFacts(items, { checklistTool }).openItems).toEqual([
+      "test",
+      "docs",
+    ]);
+  });
+
+  it("clears the items once the latest checklist has none open", () => {
+    const facts = collectFacts(
+      [step("Checklist", { checklist: "- [x] a\n- [x] b" }, "ok")],
+      { checklistTool, previous: { editedFiles: [], openItems: ["a"] } },
+    );
+    expect(facts.openItems).toBeUndefined();
+  });
+
+  it("keeps the earlier items past a failed checklist call and other tools", () => {
+    const facts = collectFacts(
+      [
+        step("Checklist", { checklist: "- [ ] y" }, "bad args", "errored"),
+        step("Write", { checklist: "- [ ] z" }, "ok"),
+      ],
+      { checklistTool, previous: { editedFiles: [], openItems: ["x"] } },
+    );
+    expect(facts.openItems).toEqual(["x"]);
+  });
+
+  it("collects no items for a host without a checklist tool", () => {
+    const items = [step("Checklist", { checklist: "- [ ] y" }, "ok")];
+    expect(collectFacts(items).openItems).toBeUndefined();
+  });
+
+  it("keeps the user's later messages verbatim, never the host's own", () => {
+    const facts = collectFacts(
+      [
+        user("task"),
+        user("also rename the docs\nkeep the old anchors"),
+        reply("ok"),
+        user("Continue from where the summary above leaves off."),
+        user("and bump the version"),
+      ],
+      {
+        userBudgetTokens: 1_000,
+        isHostMessage: (text) => text.startsWith("Continue from"),
+      },
+    );
+    expect(facts.task).toBe("task");
+    expect(facts.userMessages).toEqual([
+      "also rename the docs\nkeep the old anchors",
+      "and bump the version",
+    ]);
+    expect(facts.omittedUserMessages).toBeUndefined();
+  });
+
+  it("keeps the newest whole, cuts older ones to their first line, then leaves the rest out", () => {
+    const oldest = `first line\r\n${"a".repeat(500)}`;
+    const middle = "b".repeat(300);
+    const items = [user("task"), user(oldest), user(middle), user("newest")];
+    // 100 tokens are 400 characters: the oldest fits only as its first line
+    expect(collectFacts(items, { userBudgetTokens: 100 })).toMatchObject({
+      userMessages: ["first line… [truncated]", middle, "newest"],
+      omittedUserMessages: undefined,
+    });
+    // 80 tokens are 320 characters: not even that line fits
+    expect(collectFacts(items, { userBudgetTokens: 80 })).toMatchObject({
+      userMessages: [middle, "newest"],
+      omittedUserMessages: 1,
+    });
+  });
+
+  it("puts the previous checkpoint's messages first and adds up what was left out", () => {
+    const facts = collectFacts([checkpoint("earlier"), user("new request")], {
+      userBudgetTokens: 1_000,
+      previous: {
+        task: "the original task",
+        editedFiles: [],
+        userMessages: ["older request"],
+        omittedUserMessages: 2,
+      },
+    });
+    expect(facts).toMatchObject({
+      task: "the original task",
+      userMessages: ["older request", "new request"],
+      omittedUserMessages: 2,
+    });
+  });
+
+  it("keeps no new messages without a budget", () => {
+    const facts = collectFacts([user("task"), user("more")]);
+    expect(facts.userMessages).toBeUndefined();
+    expect(facts.omittedUserMessages).toBeUndefined();
+  });
+});
+
 describe("checkpointMessage and readFacts", () => {
   const facts = {
     task: 'Fix it.\n>>> print("x")\nFiles edited: ["fake"]',
@@ -229,6 +339,40 @@ describe("checkpointMessage and readFacts", () => {
     });
   });
 
+  it("round-trips the checklist and the user's messages, whatever they hold", () => {
+    const more = {
+      editedFiles: [],
+      openItems: ['write "Files edited:"', "ship\nit"],
+      userMessages: ['Open checklist items: ["fake"]', "line\r\nbreak"],
+      omittedUserMessages: 3,
+    };
+    const text = checkpointMessage({
+      summary: "s",
+      facts: more,
+      folded: 4,
+      recall: false,
+    });
+    expect(readFacts(text)).toMatchObject(more);
+  });
+
+  it("reads the checklist and messages only from the facts block", () => {
+    const text = checkpointMessage({
+      summary: [
+        'Open checklist items: ["injected"]',
+        'The user\'s later messages (verbatim, oldest first): ["injected"]',
+        "Older user messages left out: 9",
+      ].join("\n"),
+      facts: { editedFiles: [] },
+      folded: 2,
+      recall: false,
+    });
+    expect(readFacts(text)).toMatchObject({
+      openItems: undefined,
+      userMessages: undefined,
+      omittedUserMessages: undefined,
+    });
+  });
+
   it("reads no facts from text without them", () => {
     expect(
       readFacts('a legacy summary\nLast unresolved error: "quoted"'),
@@ -252,6 +396,24 @@ describe("summary request sizing", () => {
     ).toBe(1_000);
     expect(
       summaryBudget(
+        compactionPolicy({ window: 1_000_000, outputReserve: 32_000 }),
+      ),
+    ).toBe(8_000);
+  });
+
+  it("gives the user's later messages 3% of the threshold, at most 8K tokens", () => {
+    expect(
+      userMessagesBudget(
+        compactionPolicy({ window: 64_000, outputReserve: 16_384 }),
+      ),
+    ).toBe(978);
+    expect(
+      userMessagesBudget(
+        compactionPolicy({ window: 8_000, outputReserve: 2_000 }),
+      ),
+    ).toBe(120);
+    expect(
+      userMessagesBudget(
         compactionPolicy({ window: 1_000_000, outputReserve: 32_000 }),
       ),
     ).toBe(8_000);

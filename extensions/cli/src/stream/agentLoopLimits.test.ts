@@ -8,7 +8,9 @@ import {
   configureAgentLoopLimits,
   getAgentLoopLimits,
   getLimitReached,
+  isWrapUpMessage,
   resetAgentLoopLimits,
+  wrapUpMessage,
 } from "./agentLoopLimits.js";
 import {
   estimateFinalCallCost,
@@ -265,5 +267,19 @@ describe("--max-time", () => {
   it("doesn't time a compaction's call", () => {
     vi.setSystemTime(after(950));
     expect(new AgentLoopBudget(undefined, false).nextTurn()).toBeUndefined();
+  });
+});
+
+describe("isWrapUpMessage", () => {
+  it("recognises the message a limit's wrap-up writes, and nothing a user would", () => {
+    expect(
+      isWrapUpMessage(
+        wrapUpMessage({ limit: "cost", description: "cost limit of $1.00" }),
+      ),
+    ).toBe(true);
+    expect(isWrapUpMessage("This run has reached its end, thanks")).toBe(false);
+    expect(isWrapUpMessage("Stop working now and do not call any tools.")).toBe(
+      false,
+    );
   });
 });
