@@ -34,6 +34,7 @@ export {
   type Decision,
   type EngineState,
 } from "./engine.js";
+export { isContextOverflowError } from "./errors.js";
 export {
   collectFacts,
   readFacts,

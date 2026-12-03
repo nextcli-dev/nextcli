@@ -1,3 +1,4 @@
+import { isContextOverflowError } from "@nextcli/context";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
 import type { ChatCompletionCreateParamsStreaming } from "openai/resources.mjs";
 
@@ -87,37 +88,12 @@ function isConnectionError(errorMessage: string): boolean {
 }
 
 /**
- * Checks if the error indicates a context length issue (non-retryable)
+ * Whether the provider rejected the request as longer than the model's
+ * context window. It is never retried as is: in checkpoint mode the agent
+ * loop compacts and sends it once more, otherwise the run ends with it.
  */
 export function isContextLengthError(error: unknown): boolean {
-  if (!(error instanceof Error)) {
-    return false;
-  }
-  const errorMessage = error.message?.toLowerCase() || "";
-
-  if (errorMessage.includes("invalid_request_error")) {
-    if (errorMessage.includes("context")) {
-      return true;
-    }
-  }
-
-  const contextLengthPatterns = [
-    // Anthropic Claude
-    "input length and max_tokens exceed context limit",
-    "decrease input length or max_tokens",
-    // OpenAI
-    "maximum context length",
-    "reduce the length of the messages",
-    // Mistral
-    "tokens in the prompt exceeds",
-    "use a shorter prompt",
-    // Generic patterns
-    "context_length_exceeded",
-  ];
-
-  return contextLengthPatterns.some((pattern) =>
-    errorMessage.includes(pattern),
-  );
+  return error instanceof Error && isContextOverflowError(error);
 }
 
 /** A 4xx other than 408 and 429 is the caller's mistake, not a dead stream. */

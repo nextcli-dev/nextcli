@@ -199,6 +199,24 @@ describe("exponentialBackoff utilities", () => {
       expect(isUnfinishedStreamError(new SyntaxError("bug"))).toBe(false);
     });
 
+    it("does not retry an overflow a stream reports after it started", () => {
+      // A Responses stream ends with an error event, after a 200
+      expect(
+        isUnfinishedStreamError(
+          new Error(
+            "Your input exceeds the context window of this model. Please adjust your input and try again.",
+          ),
+        ),
+      ).toBe(false);
+      expect(
+        isUnfinishedStreamError(
+          new Error(
+            "InternalError.Algo.InvalidParameter: Range of input length should be [1, 98304]",
+          ),
+        ),
+      ).toBe(false);
+    });
+
     it("reads statusCode as well as status", () => {
       expect(
         isUnfinishedStreamError({ statusCode: 400, message: "bad request" }),
