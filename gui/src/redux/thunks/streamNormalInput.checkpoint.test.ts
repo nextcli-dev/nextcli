@@ -2,7 +2,9 @@ import { JSONContent } from "@tiptap/core";
 import { ChatMessage, PromptLog } from "core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMockStore, getEmptyRootState } from "../../util/test/mockStore";
+import { newSession } from "../slices/sessionSlice";
 import { RootState } from "../store";
+import { cancelStream } from "./cancelStream";
 import { resetCheckpointSessions } from "./checkpointCompaction";
 import { streamResponseThunk } from "./streamResponse";
 
@@ -53,8 +55,20 @@ const snapshot = (used: number) => ({
   largestToolResults: [],
 });
 
-/** One turn through the real thunks, with an earlier conversation over the threshold */
-async function runTurn(compaction?: "checkpoint") {
+/**
+ * A session with an earlier conversation, driven through the real thunks.
+ * Each compile of a request measures the next of `sizes` (the last one
+ * repeats); each response reports `promptTokens` when given.
+ */
+function setup({
+  compaction,
+  sizes = [15_000, 5_000],
+  promptTokens,
+}: {
+  compaction?: "checkpoint";
+  sizes?: number[];
+  promptTokens?: number;
+} = {}) {
   const state = getEmptyRootState();
   state.config.config.selectedModelByRole.chat = {
     title: "DeepSeek V4 Pro",
@@ -88,12 +102,12 @@ async function runTurn(compaction?: "checkpoint") {
   ];
   const store = createMockStore(state as RootState);
   const compiled: ChatMessage[][] = [];
-  let sizes = [15_000, 5_000];
+  let queue = sizes;
   store.mockIdeMessenger.responseHandlers["llm/compileChat"] = vi.fn(
     async ({ messages }: { messages: ChatMessage[] }) => {
       compiled.push(messages);
-      const used = sizes[0];
-      sizes = sizes.slice(1).length ? sizes.slice(1) : sizes;
+      const used = queue[0];
+      queue = queue.slice(1).length ? queue.slice(1) : queue;
       return {
         compiledChatMessages: messages,
         didPrune: false,
@@ -109,18 +123,30 @@ async function runTurn(compaction?: "checkpoint") {
   store.mockIdeMessenger.responseHandlers["conversation/compact"] =
     compact as never;
   store.mockIdeMessenger.responses["history/save"] = undefined;
-  store.mockIdeMessenger.llmStreamChat = vi.fn(async function* () {
+  const streamChat = vi.fn(async function* () {
     yield [{ role: "assistant", content: "Done." }];
-    return log;
-  }) as never;
+    return promptTokens
+      ? { ...log, usage: { promptTokens, completionTokens: 10 } }
+      : log;
+  });
+  store.mockIdeMessenger.llmStreamChat = streamChat as never;
 
-  await store.dispatch(
-    streamResponseThunk({
-      editorState,
-      modifiers: { useCodebase: false, noContext: true },
-    }) as never,
-  );
-  return { store, compiled, compact };
+  const send = () =>
+    store.dispatch(
+      streamResponseThunk({
+        editorState,
+        modifiers: { useCodebase: false, noContext: true },
+      }) as never,
+    );
+  const session = () => (store.getState() as RootState).session;
+  return { store, compiled, compact, streamChat, send, session };
+}
+
+/** One turn over the threshold */
+async function runTurn(compaction?: "checkpoint") {
+  const turn = setup({ compaction });
+  await turn.send();
+  return turn;
 }
 
 describe("a VS Code turn over the threshold", () => {
@@ -152,5 +178,87 @@ describe("a VS Code turn over the threshold", () => {
 
     expect(compact).not.toHaveBeenCalled();
     expect(compiled).toHaveLength(1);
+  });
+
+  it.each([["checkpoint" as const], [undefined]])(
+    "sends nothing when Stop comes while the request is built (compaction: %s)",
+    async (compaction) => {
+      const turn = setup({ compaction });
+      const handlers = turn.store.mockIdeMessenger.responseHandlers;
+      const compile = handlers["llm/compileChat"] as (
+        data: unknown,
+      ) => Promise<unknown>;
+      handlers["llm/compileChat"] = vi.fn(async (data: unknown) => {
+        void turn.store.dispatch(cancelStream() as never);
+        return compile(data);
+      }) as never;
+
+      await turn.send();
+
+      // Over the threshold, but a stopped turn makes no checkpoint
+      expect(turn.compact).not.toHaveBeenCalled();
+      expect(turn.streamChat).not.toHaveBeenCalled();
+      expect(turn.session().isStreaming).toBe(false);
+    },
+  );
+
+  it("sends nothing when Stop comes during a summary made now", async () => {
+    const turn = setup({ compaction: "checkpoint" });
+    const handlers = turn.store.mockIdeMessenger.responseHandlers;
+    let abortSummary = () => {};
+    // Stop while core summarizes; core fails an aborted summary
+    handlers["conversation/compact"] = vi.fn(
+      () =>
+        new Promise((_, reject) => {
+          abortSummary = () => reject(new Error("aborted"));
+          void turn.store.dispatch(cancelStream() as never);
+        }),
+    ) as never;
+    const abort = vi.fn(async () => abortSummary());
+    handlers["conversation/compact/abort"] = abort as never;
+
+    await turn.send();
+
+    expect(abort).toHaveBeenCalledTimes(1);
+    expect(turn.streamChat).not.toHaveBeenCalled();
+    expect(turn.session().isStreaming).toBe(false);
+    expect(
+      turn.session().history.some((item) => item.conversationSummary),
+    ).toBe(false);
+  });
+
+  it("leaves the next session alone when the session is left during a summary", async () => {
+    const turn = setup({ compaction: "checkpoint" });
+    const handlers = turn.store.mockIdeMessenger.responseHandlers;
+    const other = [
+      {
+        message: { id: "o1", role: "user" as const, content: "OTHER_CHAT" },
+        contextItems: [],
+      },
+    ];
+    // The session is left while core summarizes, and the summary still comes
+    // back: the abort reached core too late
+    handlers["conversation/compact"] = vi.fn(async () => {
+      turn.store.dispatch(
+        newSession({
+          sessionId: "s2",
+          title: "Other",
+          workspaceDirectory: "",
+          history: other,
+        }),
+      );
+      return { summary: "## Goal\nFix it. GUI_SUMMARY", shortenedOutputs: 0 };
+    }) as never;
+    handlers["conversation/compact/abort"] = vi.fn(async () => {}) as never;
+
+    await turn.send();
+
+    expect(turn.streamChat).not.toHaveBeenCalled();
+    const { id, history, isStreaming } = turn.session();
+    expect(id).toBe("s2");
+    expect(isStreaming).toBe(false);
+    expect(history).toHaveLength(1);
+    expect(history[0].message.content).toBe("OTHER_CHAT");
+    expect(history[0].conversationSummary).toBeUndefined();
   });
 });

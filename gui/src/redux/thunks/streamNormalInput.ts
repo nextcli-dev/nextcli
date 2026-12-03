@@ -248,6 +248,7 @@ export const streamNormalInput = createAsyncThunk<
         snapshot,
       };
     };
+    const streamAborter = state.session.streamAborter;
     // At the threshold, a checkpoint replaces the older messages; the
     // request is then built again
     if (
@@ -258,7 +259,7 @@ export const streamNormalInput = createAsyncThunk<
         extra.ideMessenger,
         dispatch,
         turnOf(precompiledRes.content.snapshot),
-        state.session.streamAborter.signal,
+        streamAborter.signal,
       ))
     ) {
       ({ constructed, compiled: precompiledRes } = await compile(
@@ -270,6 +271,12 @@ export const streamNormalInput = createAsyncThunk<
       ) {
         checkpointCompacted(sessionId, precompiledRes.content.snapshot);
       }
+    }
+    // Stopped while the request was built, or the session was left (which
+    // aborts the turn too): send nothing. Stop has already moved the prompt
+    // back to the input, and the history is no longer this turn's.
+    if (streamAborter.signal.aborted) {
+      return;
     }
     const { appliedRules, appliedRuleIndex } = constructed;
 
@@ -315,7 +322,6 @@ export const streamNormalInput = createAsyncThunk<
     );
 
     const start = Date.now();
-    const streamAborter = state.session.streamAborter;
     let promptLog: PromptLog | undefined;
     try {
       let gen = extra.ideMessenger.llmStreamChat(
