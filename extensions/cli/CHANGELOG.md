@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.23.0](https://github.com/nextcli-dev/nextcli/compare/cli-v0.22.1...cli-v0.23.0) (2026-12-04)
+
+
+### Features
+
+* **cli:** checkpoint compaction behind NEXTCLI_COMPACTION=checkpoint ([#260](https://github.com/nextcli-dev/nextcli/issues/260)) ([ac057b2](https://github.com/nextcli-dev/nextcli/commit/ac057b2ac3428657cbf92d984deaaa2f23d26d96))
+* **cli:** prepare the checkpoint summary in the background ([#262](https://github.com/nextcli-dev/nextcli/issues/262)) ([f02a567](https://github.com/nextcli-dev/nextcli/commit/f02a567ea2b72a7acb16f44ad2df7ad8b4085d3d))
+* **context:** carry open Checklist items and the user's later messages into a checkpoint ([#266](https://github.com/nextcli-dev/nextcli/issues/266)) ([47a79fc](https://github.com/nextcli-dev/nextcli/commit/47a79fc2f0f35422a0559f681ae4f9b01c04788a))
+* **context:** checkpoint engine: policy, usage anchor, decisions, cut planning, prompts, facts and overflow steps ([#259](https://github.com/nextcli-dev/nextcli/issues/259)) ([d63fb1d](https://github.com/nextcli-dev/nextcli/commit/d63fb1d8aba4865d61534647e9e21845a57dfbe2))
+* **vscode:** automatic checkpoint compaction with the context engine ([#263](https://github.com/nextcli-dev/nextcli/issues/263)) ([c890954](https://github.com/nextcli-dev/nextcli/commit/c89095473bb3e666ae92e88c311ed6b0b53598a4))
+
+
+### Bug Fixes
+
+* **cli:** tag every record of a summary call as one ([#264](https://github.com/nextcli-dev/nextcli/issues/264)) ([439e9ff](https://github.com/nextcli-dev/nextcli/commit/439e9ff432f6b5645b9d752fefa562e78d04ee7d))
+* **context,cli:** recognise context-overflow errors from more providers ([#265](https://github.com/nextcli-dev/nextcli/issues/265)) ([2add195](https://github.com/nextcli-dev/nextcli/commit/2add195613721bef4777f677f39c919616eb443e))
+* **core,cli:** refuse session ids that would leave the sessions folder ([#267](https://github.com/nextcli-dev/nextcli/issues/267)) ([c10e3a2](https://github.com/nextcli-dev/nextcli/commit/c10e3a2aae4742cfd03504d8049ca53829f15a22))
+
 ## [0.22.1](https://github.com/nextcli-dev/nextcli/compare/cli-v0.22.0...cli-v0.22.1) (2026-12-01)
 
 
