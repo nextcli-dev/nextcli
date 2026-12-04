@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.6.30](https://github.com/nextcli-dev/nextcli/compare/vscode-v1.6.29...vscode-v1.6.30) (2026-12-04)
+
+
+### Features
+
+* **cli:** checkpoint compaction behind NEXTCLI_COMPACTION=checkpoint ([#260](https://github.com/nextcli-dev/nextcli/issues/260)) ([ac057b2](https://github.com/nextcli-dev/nextcli/commit/ac057b2ac3428657cbf92d984deaaa2f23d26d96))
+* **context:** carry open Checklist items and the user's later messages into a checkpoint ([#266](https://github.com/nextcli-dev/nextcli/issues/266)) ([47a79fc](https://github.com/nextcli-dev/nextcli/commit/47a79fc2f0f35422a0559f681ae4f9b01c04788a))
+* **context:** checkpoint engine: policy, usage anchor, decisions, cut planning, prompts, facts and overflow steps ([#259](https://github.com/nextcli-dev/nextcli/issues/259)) ([d63fb1d](https://github.com/nextcli-dev/nextcli/commit/d63fb1d8aba4865d61534647e9e21845a57dfbe2))
+* **vscode:** automatic checkpoint compaction with the context engine ([#263](https://github.com/nextcli-dev/nextcli/issues/263)) ([c890954](https://github.com/nextcli-dev/nextcli/commit/c89095473bb3e666ae92e88c311ed6b0b53598a4))
+
+
+### Bug Fixes
+
+* **ci:** pin the model catalog in tests so syncs don't fail CI ([#256](https://github.com/nextcli-dev/nextcli/issues/256)) ([8d4c7c3](https://github.com/nextcli-dev/nextcli/commit/8d4c7c37e2d1edf98f795dbc360983f92434d207))
+* **cli:** cn review keeps the operator's limits and the base commit's instructions ([#255](https://github.com/nextcli-dev/nextcli/issues/255)) ([a66e5a0](https://github.com/nextcli-dev/nextcli/commit/a66e5a03720db4eeeab59a8e2ef55039fe79a94f))
+* **context,cli:** recognise context-overflow errors from more providers ([#265](https://github.com/nextcli-dev/nextcli/issues/265)) ([2add195](https://github.com/nextcli-dev/nextcli/commit/2add195613721bef4777f677f39c919616eb443e))
+* **core,cli:** refuse session ids that would leave the sessions folder ([#267](https://github.com/nextcli-dev/nextcli/issues/267)) ([c10e3a2](https://github.com/nextcli-dev/nextcli/commit/c10e3a2aae4742cfd03504d8049ca53829f15a22))
+* **vscode:** Compact now makes a checkpoint in checkpoint mode ([#268](https://github.com/nextcli-dev/nextcli/issues/268)) ([44fb895](https://github.com/nextcli-dev/nextcli/commit/44fb895c292e20e10dccdd055b7b20f94d2b8b59))
+
 ## [1.6.29](https://github.com/nextcli-dev/nextcli/compare/vscode-v1.6.28...vscode-v1.6.29) (2026-11-30)
 
 
