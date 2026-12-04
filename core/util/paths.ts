@@ -5,7 +5,7 @@ import * as URI from "uri-js";
 import * as YAML from "yaml";
 
 import { ConfigYaml, DevEventName } from "@nextcli/config-yaml";
-import { isValidSessionId } from "@nextcli/context";
+import { isValidSessionId, SESSION_ID_RULE } from "@nextcli/context";
 import * as JSONC from "comment-json";
 import dotenv from "dotenv";
 
@@ -106,7 +106,7 @@ export function getSharedConfigFilePath(): string {
 export function getSessionFilePath(sessionId: string): string {
   if (!isValidSessionId(sessionId)) {
     throw new Error(
-      `Invalid session id ${JSON.stringify(sessionId)}: use letters, digits, "_", "-" and "."`,
+      `Invalid session id ${JSON.stringify(sessionId)}: ${SESSION_ID_RULE}`,
     );
   }
   return path.join(getSessionsFolderPath(), `${sessionId}.json`);

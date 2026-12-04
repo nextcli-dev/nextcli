@@ -49,8 +49,16 @@ describe("/import", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it.each(["../escaped", "nested/escaped", "/tmp/escaped"])(
-    "gives a session whose id is a path (%j) a new id inside the sessions folder",
+  it.each([
+    "../escaped",
+    "nested/escaped",
+    "/tmp/escaped",
+    // The index's own name, and a Windows device name
+    "sessions",
+    "Sessions",
+    "NUL",
+  ])(
+    "gives a session whose id can't name its file (%j) a new id inside the sessions folder",
     async (sessionId) => {
       const before = sessionFiles();
       const outside = path.join(getSessionsFolderPath(), "..", "escaped.json");
@@ -66,6 +74,16 @@ describe("/import", () => {
       const added = sessionFiles().filter((name) => !before.includes(name));
       expect(added).toHaveLength(1);
       expect(added[0]).toMatch(/^[0-9a-f-]{36}\.json$/);
+      // The index is still a list, and lists the new id
+      const index = JSON.parse(
+        fs.readFileSync(
+          path.join(getSessionsFolderPath(), "sessions.json"),
+          "utf8",
+        ),
+      );
+      expect(
+        index.map((meta: { sessionId: string }) => meta.sessionId),
+      ).toContain(added[0].replace(/\.json$/, ""));
     },
   );
 });

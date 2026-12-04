@@ -47,4 +47,18 @@ models:
       fs.existsSync(path.join(context.testDir, ".continue", "escaped.json")),
     ).toBe(false);
   });
+
+  it("refuses the session index's own name", async () => {
+    const result = await runCLI(context, {
+      args: ["serve", "--id", "sessions", "--config", context.configPath],
+      env: { OPENAI_API_KEY: "test-key" },
+      expectError: true,
+      timeout: 15000,
+    });
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr + result.stdout).toContain(
+      `--id "sessions" can't name a session`,
+    );
+  });
 });

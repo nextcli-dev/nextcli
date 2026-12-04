@@ -320,6 +320,38 @@ describe("HistoryManager and the session transcript", () => {
       expect(fs.existsSync(path.join(folder, "escaped.jsonl"))).toBe(false);
     });
 
+    // sessions.json is the index (Sessions.json too, on the default macOS and
+    // Windows volumes), and Windows opens a device for NUL.json
+    it.each(["sessions", "Sessions", "SESSIONS", "NUL", "con", "COM1.v2"])(
+      "is refused when the folder or Windows keeps the name, and the index stays a list: %j",
+      (sessionId) => {
+        const kept = uuidv4();
+        historyManager.save(
+          session(kept, [item("user", "keep me")] as Session["history"]),
+        );
+        const index = path.join(folder, "sessions.json");
+        const before = fs.readdirSync(folder);
+        const indexBefore = fs.readFileSync(index, "utf8");
+
+        expect(() =>
+          historyManager.save(
+            session(sessionId, [item("user", "hi")] as Session["history"]),
+          ),
+        ).toThrow("Invalid session id");
+        expect(() => historyManager.delete(sessionId)).toThrow(
+          "Invalid session id",
+        );
+        expect(historyManager.load(sessionId).history).toEqual([]);
+
+        expect(fs.readdirSync(folder)).toEqual(before);
+        expect(fs.readFileSync(index, "utf8")).toBe(indexBefore);
+        expect(historyManager.list({}).map((meta) => meta.sessionId)).toContain(
+          kept,
+        );
+        historyManager.delete(kept);
+      },
+    );
+
     it("leaves ids with dots, dashes and underscores alone", () => {
       const sessionId = `agent_${uuidv4()}.v2`;
 

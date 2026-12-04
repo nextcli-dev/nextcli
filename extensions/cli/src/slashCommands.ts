@@ -222,8 +222,8 @@ function handleImport(args: string[]): SlashCommandResult {
 
     let session = exportedData.session;
 
-    // An id that isn't a plain file name would be written outside the
-    // sessions folder, so it gets a new one, as an id already taken does
+    // An id that can't name a session file (a path, the index's name, a
+    // Windows device name) gets a new one, as an id already taken does
     const validId = isValidSessionId(session.sessionId);
     const sessionExists =
       validId && historyManager.load(session.sessionId).history.length > 0;
