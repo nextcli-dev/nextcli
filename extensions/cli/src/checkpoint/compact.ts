@@ -13,11 +13,17 @@ import {
   summaryBudget,
   summaryOutputCap,
   tailBudget,
+  verbatimBudget,
 } from "@nextcli/context";
 import type { ChatHistoryItem } from "core/index.js";
 import type { ChatCompletionTool } from "openai/resources/chat/completions.mjs";
 
-import { COMPACTION_NEXT_PROMPT } from "../stream/turnContinuation.js";
+import { isWrapUpMessage } from "../stream/agentLoopLimits.js";
+import {
+  COMPACTION_NEXT_PROMPT,
+  EMPTY_ANSWER_PROMPT,
+} from "../stream/turnContinuation.js";
+import { writeChecklistTool } from "../tools/writeChecklist.js";
 import { logger } from "../util/logger.js";
 import {
   countChatHistoryTokens,
@@ -34,6 +40,18 @@ const EDIT_TOOLS: Record<string, string[]> = {
 };
 
 const RECALL_TOOLS = ["SearchHistory", "ReadHistory"];
+
+/** The checklist whose open items a checkpoint carries */
+const CHECKLIST_TOOL = { name: writeChecklistTool.name, argument: "checklist" };
+
+/** User messages cn writes itself, which the facts never count as the user's */
+function isHostMessage(text: string): boolean {
+  return (
+    text === COMPACTION_NEXT_PROMPT ||
+    text === EMPTY_ANSWER_PROMPT ||
+    isWrapUpMessage(text)
+  );
+}
 
 // When the provider rejects the summary request as too long: the newest tool
 // outputs kept, and what replaces the others
@@ -52,6 +70,41 @@ export interface CheckpointPlan {
   budgetTokens: number;
   /** Whether the next request offers the recall tools */
   recall: boolean;
+}
+
+/**
+ * The facts of the folded messages, carried on from the checkpoint they
+ * start with; the kept tail is read for a newer checklist only
+ */
+function factsOf(
+  folded: ChatHistoryItem[],
+  tail: ChatHistoryItem[],
+  model: ModelConfig,
+): CheckpointFacts {
+  const previous = isCheckpoint(folded[0])
+    ? readFacts(contentText(folded[0].message.content))
+    : undefined;
+  return collectFacts(folded, {
+    editTools: EDIT_TOOLS,
+    previous,
+    checklistTool: CHECKLIST_TOOL,
+    tail,
+    verbatimBudgetTokens: verbatimBudget(policyFor(model)),
+    isHostMessage,
+  });
+}
+
+/**
+ * A plan prepared earlier, at its commit: everything after its cut is the
+ * tail now, and the facts take a checklist written since from it
+ */
+export function planAtCommit(
+  plan: CheckpointPlan,
+  chatHistory: ChatHistoryItem[],
+  model: ModelConfig,
+): CheckpointPlan {
+  const tail = historySentToModel(chatHistory).slice(plan.folded.length);
+  return { ...plan, tail, facts: factsOf(plan.folded, tail, model) };
 }
 
 /** The continue prompt a legacy compaction appended: never a tail's start */
@@ -91,13 +144,11 @@ export function planCheckpoint(input: {
     return undefined;
   }
   const folded = sent.slice(0, cut);
-  const previous = isCheckpoint(folded[0])
-    ? readFacts(contentText(folded[0].message.content))
-    : undefined;
+  const tail = sent.slice(cut);
   return {
     folded,
-    tail: sent.slice(cut),
-    facts: collectFacts(folded, { editTools: EDIT_TOOLS, previous }),
+    tail,
+    facts: factsOf(folded, tail, model),
     budgetTokens: summaryBudget(policy),
     recall: tools.some((tool) => RECALL_TOOLS.includes(tool.function.name)),
   };

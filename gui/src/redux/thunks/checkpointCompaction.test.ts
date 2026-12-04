@@ -162,6 +162,25 @@ describe("checkpoint compaction in the GUI", () => {
     expect(summary).toContain("Fix the TASK_MARKER bug");
   });
 
+  it("copies the user's later messages into the checkpoint, verbatim", async () => {
+    const { messenger } = fakeMessenger();
+    const items = [
+      history[0],
+      history[1],
+      item("um", "user", "also the MIDDLE_ASK"),
+      item("am", "assistant", words("reasoning", 2_000)),
+      ...history.slice(2),
+    ];
+    measured(turnOf(items), 15_000);
+
+    await checkpointBeforeRequest(messenger, dispatch, turnOf(items), signal());
+
+    const [{ summary }] = stored();
+    expect(summary).toContain(
+      'The user\'s later messages (oldest first, verbatim or cut to their first line): ["also the MIDDLE_ASK"]',
+    );
+  });
+
   it("commits a summary prepared while tools ran, with no request of its own", async () => {
     const { messenger, request } = fakeMessenger();
     countCheckpointCall("s1", true);

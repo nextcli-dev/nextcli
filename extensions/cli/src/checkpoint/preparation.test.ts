@@ -99,6 +99,27 @@ const assistant = (content: string): ChatHistoryItem => ({
   contextItems: [],
 });
 const words = (word: string, n: number) => ` ${word}`.repeat(n);
+/** A Checklist call that ran, with its output on the item (cn) */
+const checklistStep = (checklist: string): ChatHistoryItem => {
+  const toolCall = {
+    id: "call-checklist",
+    type: "function",
+    function: { name: "Checklist", arguments: JSON.stringify({ checklist }) },
+  };
+  return {
+    message: { role: "assistant", content: "", toolCalls: [toolCall] },
+    contextItems: [],
+    toolCallStates: [
+      {
+        toolCallId: toolCall.id,
+        toolCall,
+        status: "done",
+        parsedArgs: { checklist },
+        output: [{ name: "Checklist", description: "", content: "ok" }],
+      },
+    ],
+  } as unknown as ChatHistoryItem;
+};
 
 // threshold 14,400 and prepareAt 11,520; tail 2,880
 const model = {
@@ -247,6 +268,24 @@ describe("checkpoint preparation", () => {
     // It counts toward the turn's compactions
     expect(state.engine.turnCompactions).toBe(1);
     expect(state.preparation).toBeUndefined();
+  });
+
+  it("puts a Checklist written while it was prepared into the committed facts", async () => {
+    measured(state, history, 12_000);
+    const llmApi = summaryProvider();
+    prepare(llmApi);
+    await state.preparation!.result;
+
+    const result = await commit(llmApi, [
+      ...history,
+      checklistStep("- [x] read\n- [ ] WRITTEN_SINCE"),
+    ]);
+
+    // Committed with no new call, its facts read from the tail it has now
+    expect(calls(llmApi)).toBe(1);
+    expect(String(result.chatHistory[0].message.content)).toContain(
+      'Open checklist items: ["WRITTEN_SINCE"]',
+    );
   });
 
   it.each([
