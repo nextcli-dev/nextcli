@@ -1,5 +1,6 @@
 import fs from "fs";
 
+import { isValidSessionId } from "@nextcli/context";
 import chalk from "chalk";
 import type { Session } from "core/index.js";
 import historyManager from "core/util/history.js";
@@ -221,10 +222,13 @@ function handleImport(args: string[]): SlashCommandResult {
 
     let session = exportedData.session;
 
-    const existing = historyManager.load(session.sessionId);
-    const sessionExists = existing.history.length > 0;
+    // An id that can't name a session file (a path, the index's name, a
+    // Windows device name) gets a new one, as an id already taken does
+    const validId = isValidSessionId(session.sessionId);
+    const sessionExists =
+      validId && historyManager.load(session.sessionId).history.length > 0;
 
-    if (sessionExists) {
+    if (!validId || sessionExists) {
       const originalId = session.sessionId;
       session = {
         ...session,
@@ -235,7 +239,11 @@ function handleImport(args: string[]): SlashCommandResult {
         exit: false,
         output: chalk.green(
           `Session imported with new ID: ${session.sessionId}\n` +
-            chalk.gray(`(original ID: ${originalId} already existed)`),
+            chalk.gray(
+              validId
+                ? `(original ID: ${originalId} already existed)`
+                : `(original ID: ${JSON.stringify(originalId)} can't name a session file)`,
+            ),
         ),
       };
     }
