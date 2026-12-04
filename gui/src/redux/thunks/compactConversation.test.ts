@@ -217,6 +217,24 @@ describe("compactConversation", () => {
       );
     });
 
+    it("copies the user's later messages into the checkpoint, verbatim", async () => {
+      // "Now add a test" is the task: the first message after the previous
+      // checkpoint. The one after it is copied only within the budget.
+      const later = [
+        ...history,
+        item("user", "also the MIDDLE_ASK"),
+        item("assistant", "Covered"),
+      ];
+      const { store, handlers, state } = storeWith(later, "checkpoint");
+      handlers["conversation/compact"] = async () => reply("## Goal\nTESTS");
+
+      await store.dispatch(compactConversation({ index: 5 }) as any);
+
+      expect(state().history[5].conversationSummary).toContain(
+        'The user\'s later messages (oldest first, verbatim or cut to their first line): ["also the MIDDLE_ASK"]',
+      );
+    });
+
     it("drops a summary prepared in the background, which this one replaces", async () => {
       const long = [
         item("user", "Fix the token check"),
