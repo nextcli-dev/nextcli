@@ -271,15 +271,41 @@ describe("--max-time", () => {
 });
 
 describe("isWrapUpMessage", () => {
-  it("recognises the message a limit's wrap-up writes, and nothing a user would", () => {
+  // What the --max-turns check asks for once the run is past its limit
+  const turnsWrapUp = () =>
+    wrapUpMessage(
+      checkAgentLoopLimits(
+        { maxTurns: 5, maxIdenticalToolCalls: 2 },
+        6,
+        undefined,
+        undefined,
+      )!,
+    );
+
+  it("recognises the message a limit's wrap-up writes", () => {
+    expect(isWrapUpMessage(turnsWrapUp())).toBe(true);
     expect(
       isWrapUpMessage(
-        wrapUpMessage({ limit: "cost", description: "cost limit of $1.00" }),
+        wrapUpMessage({
+          limit: "time",
+          description: "time limit of 1000 seconds (--max-time)",
+        }),
       ),
     ).toBe(true);
+  });
+
+  it("recognises nothing else, even a message that quotes it", () => {
     expect(isWrapUpMessage("This run has reached its end, thanks")).toBe(false);
     expect(isWrapUpMessage("Stop working now and do not call any tools.")).toBe(
       false,
     );
+    // Its start and its stop sentence, then the user's own words
+    expect(
+      isWrapUpMessage(
+        "This run has reached its limit. Stop working now and do not call any tools. But first, fix the docs.",
+      ),
+    ).toBe(false);
+    expect(isWrapUpMessage(`${turnsWrapUp()} Also fix the docs.`)).toBe(false);
+    expect(isWrapUpMessage(`Note: ${turnsWrapUp()}`)).toBe(false);
   });
 });

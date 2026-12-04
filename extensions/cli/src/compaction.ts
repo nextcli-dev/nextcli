@@ -7,6 +7,7 @@ import { ChatCompletionTool } from "openai/resources.mjs";
 import {
   type CheckpointPlan,
   checkpointItem,
+  planAtCommit,
   planCheckpoint,
 } from "./checkpoint/compact.js";
 import { compactionMode, isCheckpointMode } from "./checkpoint/mode.js";
@@ -180,14 +181,9 @@ export async function compactChatHistory(
     // Checkpoint mode summarizes the older part and keeps the newest messages
     // verbatim; with nothing older to fold it summarizes everything, as
     // legacy. A summary prepared earlier keeps everything after its cut,
-    // which grew since.
+    // which grew since, and its facts read that.
     const plan = prepared
-      ? {
-          ...prepared.plan,
-          tail: historySentToModel(chatHistory).slice(
-            prepared.plan.folded.length,
-          ),
-        }
+      ? planAtCommit(prepared.plan, chatHistory, model)
       : isCheckpointMode()
         ? planCheckpoint({
             chatHistory,

@@ -6,19 +6,23 @@ export const MAX_SUMMARY_BUDGET = 8_000;
 /** The share of the threshold a checkpoint summary may use */
 export const SUMMARY_RATIO = 0.1;
 
-export const MAX_USER_MESSAGES_BUDGET = 8_000;
+export const MAX_VERBATIM_BUDGET = 8_000;
 /**
- * The share of the threshold the user's later messages may take in a
- * checkpoint. Small: at 64K the system prompt, tools, the kept tail and the
- * summary already come close to the line a compaction must end below.
+ * The share of the threshold the open checklist items and the user's later
+ * messages may take together in a checkpoint. Small: at 64K the system
+ * prompt, tools, the kept tail and the summary already come close to the
+ * line a compaction must end below.
  */
-export const USER_MESSAGES_RATIO = 0.03;
+export const VERBATIM_RATIO = 0.03;
 
-/** Tokens the user's later messages may take in a checkpoint's facts */
-export function userMessagesBudget(policy: CompactionPolicy): number {
+/**
+ * Tokens the open checklist items and the user's later messages may take
+ * together in a checkpoint's facts
+ */
+export function verbatimBudget(policy: CompactionPolicy): number {
   return Math.min(
-    Math.round(USER_MESSAGES_RATIO * policy.threshold),
-    MAX_USER_MESSAGES_BUDGET,
+    Math.round(VERBATIM_RATIO * policy.threshold),
+    MAX_VERBATIM_BUDGET,
   );
 }
 

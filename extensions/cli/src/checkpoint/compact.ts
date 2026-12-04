@@ -13,7 +13,7 @@ import {
   summaryBudget,
   summaryOutputCap,
   tailBudget,
-  userMessagesBudget,
+  verbatimBudget,
 } from "@nextcli/context";
 import type { ChatHistoryItem } from "core/index.js";
 import type { ChatCompletionTool } from "openai/resources/chat/completions.mjs";
@@ -72,6 +72,41 @@ export interface CheckpointPlan {
   recall: boolean;
 }
 
+/**
+ * The facts of the folded messages, carried on from the checkpoint they
+ * start with; the kept tail is read for a newer checklist only
+ */
+function factsOf(
+  folded: ChatHistoryItem[],
+  tail: ChatHistoryItem[],
+  model: ModelConfig,
+): CheckpointFacts {
+  const previous = isCheckpoint(folded[0])
+    ? readFacts(contentText(folded[0].message.content))
+    : undefined;
+  return collectFacts(folded, {
+    editTools: EDIT_TOOLS,
+    previous,
+    checklistTool: CHECKLIST_TOOL,
+    tail,
+    verbatimBudgetTokens: verbatimBudget(policyFor(model)),
+    isHostMessage,
+  });
+}
+
+/**
+ * A plan prepared earlier, at its commit: everything after its cut is the
+ * tail now, and the facts take a checklist written since from it
+ */
+export function planAtCommit(
+  plan: CheckpointPlan,
+  chatHistory: ChatHistoryItem[],
+  model: ModelConfig,
+): CheckpointPlan {
+  const tail = historySentToModel(chatHistory).slice(plan.folded.length);
+  return { ...plan, tail, facts: factsOf(plan.folded, tail, model) };
+}
+
 /** The continue prompt a legacy compaction appended: never a tail's start */
 function isContinuePrompt(item: ChatHistoryItem): boolean {
   return (
@@ -109,19 +144,11 @@ export function planCheckpoint(input: {
     return undefined;
   }
   const folded = sent.slice(0, cut);
-  const previous = isCheckpoint(folded[0])
-    ? readFacts(contentText(folded[0].message.content))
-    : undefined;
+  const tail = sent.slice(cut);
   return {
     folded,
-    tail: sent.slice(cut),
-    facts: collectFacts(folded, {
-      editTools: EDIT_TOOLS,
-      previous,
-      checklistTool: CHECKLIST_TOOL,
-      userBudgetTokens: userMessagesBudget(policy),
-      isHostMessage,
-    }),
+    tail,
+    facts: factsOf(folded, tail, model),
     budgetTokens: summaryBudget(policy),
     recall: tools.some((tool) => RECALL_TOOLS.includes(tool.function.name)),
   };

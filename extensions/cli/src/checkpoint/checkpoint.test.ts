@@ -3,6 +3,7 @@ import {
   DecisionReason,
   MAX_COMPACTIONS_PER_TURN,
   onCompacted,
+  verbatimBudget,
 } from "@nextcli/context";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
 import type { ChatHistoryItem } from "core/index.js";
@@ -10,7 +11,10 @@ import type { ChatCompletionChunk } from "openai/resources/chat/completions.mjs"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { compactChatHistory, compactionDoneMessage } from "../compaction.js";
-import { wrapUpMessage } from "../stream/agentLoopLimits.js";
+import {
+  checkAgentLoopLimits,
+  wrapUpMessage,
+} from "../stream/agentLoopLimits.js";
 import { handleAutoCompaction } from "../stream/streamChatResponse.autoCompaction.js";
 import {
   COMPACTION_NEXT_PROMPT,
@@ -296,7 +300,16 @@ describe("checkpoint compaction", () => {
       user("also the MIDDLE_ASK"),
       user(COMPACTION_NEXT_PROMPT),
       user(EMPTY_ANSWER_PROMPT),
-      user(wrapUpMessage({ limit: "turns", description: "limit of 5 turns" })),
+      user(
+        wrapUpMessage(
+          checkAgentLoopLimits(
+            { maxTurns: 5, maxIdenticalToolCalls: 2 },
+            6,
+            undefined,
+            undefined,
+          )!,
+        ),
+      ),
       earlyReply,
       nextAsk,
       lastReply,
@@ -309,11 +322,81 @@ describe("checkpoint compaction", () => {
     const content = result.compactedHistory[0].message.content as string;
     expect(content).toContain('Open checklist items: ["OPEN_ITEM"]');
     expect(content).toContain(
-      'The user\'s later messages (verbatim, oldest first): ["also the MIDDLE_ASK"]',
+      'The user\'s later messages (oldest first, verbatim or cut to their first line): ["also the MIDDLE_ASK"]',
     );
     expect(content).not.toContain(COMPACTION_NEXT_PROMPT);
     expect(content).not.toContain(EMPTY_ANSWER_PROMPT);
-    expect(content).not.toContain("limit of 5 turns");
+    expect(content).not.toContain("limit of 5 model calls");
+  });
+
+  it("takes the open items from a Checklist call still in the kept messages", async () => {
+    const update = step(
+      "Checklist",
+      { checklist: "- [x] OLD_ITEM\n- [ ] NEW_ITEM" },
+      "Task list status: ...",
+    );
+    const longer = [
+      task,
+      step(
+        "Checklist",
+        { checklist: "- [ ] OLD_ITEM" },
+        "Task list status: ...",
+      ),
+      earlyReply,
+      nextAsk,
+      update,
+      lastReply,
+    ];
+
+    const result = await compactChatHistory(longer, model, llmApi, {
+      checkpoint: createCheckpointState(),
+    });
+
+    const [checkpoint, ...kept] = result.compactedHistory;
+    // The newer call is kept as it was, and the facts agree with it
+    expect(kept).toContain(update);
+    expect(checkpoint.message.content).toContain(
+      'Open checklist items: ["NEW_ITEM"]',
+    );
+  });
+
+  it("keeps a long checklist and the user's long messages within 3% of the threshold at 64K", () => {
+    const wide = {
+      ...model,
+      defaultCompletionOptions: { contextLength: 64_000, maxTokens: 16_384 },
+    } as ModelConfig;
+    const list = Array.from(
+      { length: 40 },
+      (_, i) => `- [ ] ${`ITEM_${i} `.padEnd(300, "x")}`,
+    ).join("\n");
+    const asks = Array.from({ length: 10 }, (_, i) =>
+      user(`ask ${i} ${"y".repeat(2_000)}`),
+    );
+
+    const plan = planCheckpoint({
+      chatHistory: [
+        task,
+        step("Checklist", { checklist: list }, "Task list status: ..."),
+        ...asks,
+        assistant(words("reasoning", 20_000)),
+        nextAsk,
+        lastReply,
+      ],
+      model: wide,
+      state: createCheckpointState(),
+      tools: [],
+    })!;
+
+    // 978 tokens, about 3,900 characters, the items up to half of them
+    const budget = verbatimBudget(policyFor(wide));
+    expect(budget).toBe(978);
+    const { openItems = [], userMessages = [] } = plan.facts;
+    expect(openItems[0]).toMatch(/^ITEM_0 x+$/);
+    expect(openItems.join("").length).toBeLessThanOrEqual(budget * 2);
+    expect(plan.facts.omittedOpenItems).toBe(40 - openItems.length);
+    expect([...openItems, ...userMessages].join("").length).toBeLessThanOrEqual(
+      budget * 4,
+    );
   });
 
   it("never starts the kept messages with legacy's continue prompt", () => {

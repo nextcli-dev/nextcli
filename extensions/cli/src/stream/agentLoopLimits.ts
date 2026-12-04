@@ -452,19 +452,27 @@ export class AgentLoopBudget {
   }
 }
 
-/** Sent before the last model call of a run that reached a limit */
+// The wrap-up message around the limit's description: what
+// isWrapUpMessage recognises
 const WRAP_UP_LEAD = "This run has reached its ";
-const WRAP_UP_STOP = ". Stop working now and do not call any tools.";
+const WRAP_UP_END = [
+  ". Stop working now and do not call any tools.",
+  "Give your final answer from what you have found so far, in the format the task asked for.",
+  "Say briefly what you did not get to check.",
+].join(" ");
+/** A limit's description: it ends with the flag that set the limit */
+const WRAP_UP_LIMIT = /^[^\n]+ \(--max-(?:turns|session-tokens|cost|time)\)$/;
 
+/** Sent before the last model call of a run that reached a limit */
 export function wrapUpMessage(wrapUp: LimitWrapUp): string {
-  return [
-    `${WRAP_UP_LEAD}${wrapUp.description}${WRAP_UP_STOP}`,
-    "Give your final answer from what you have found so far, in the format the task asked for.",
-    "Say briefly what you did not get to check.",
-  ].join(" ");
+  return `${WRAP_UP_LEAD}${wrapUp.description}${WRAP_UP_END}`;
 }
 
-/** Whether a user message is the one `wrapUpMessage` wrote */
+/** Whether a user message is one `wrapUpMessage` wrote, word for word */
 export function isWrapUpMessage(text: string): boolean {
-  return text.startsWith(WRAP_UP_LEAD) && text.includes(WRAP_UP_STOP);
+  if (!text.startsWith(WRAP_UP_LEAD) || !text.endsWith(WRAP_UP_END)) {
+    return false;
+  }
+  const limit = text.slice(WRAP_UP_LEAD.length, -WRAP_UP_END.length);
+  return WRAP_UP_LIMIT.test(limit);
 }

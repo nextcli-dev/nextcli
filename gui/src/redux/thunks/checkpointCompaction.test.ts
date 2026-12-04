@@ -177,7 +177,7 @@ describe("checkpoint compaction in the GUI", () => {
 
     const [{ summary }] = stored();
     expect(summary).toContain(
-      'The user\'s later messages (verbatim, oldest first): ["also the MIDDLE_ASK"]',
+      'The user\'s later messages (oldest first, verbatim or cut to their first line): ["also the MIDDLE_ASK"]',
     );
   });
 

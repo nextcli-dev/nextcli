@@ -76,7 +76,7 @@ Turn on **Checkpoint compaction** in the extension's settings, under experimenta
 - It summarizes the older messages and keeps the newest ones, about a fifth of the threshold, as they were. The summary is stored on the last message it covers, like one you make yourself.
 - The summary request is the chat's own request, with its system prompt, rules and tools, plus an instruction, so the provider reads it from its prompt cache. Its length is capped.
 - From 80% of the threshold, the summary is prepared while tools run, so the request at the threshold doesn't wait for it. A summary that no longer matches the chat, after an edit or a model switch, is made again. **Stop** while the request waits for it, or deleting the session, cancels it.
-- The summary is a checkpoint: exact facts are copied in (your first message, your later messages, the files edited and the last unresolved error), and it is sent as the first message instead of in the system prompt.
+- The summary is a checkpoint: exact facts are copied in (your first message, your later messages, the files edited and the last unresolved error), and it is sent as the first message instead of in the system prompt. Your later messages get 3% of the threshold: one that doesn't fit whole is cut to its first line, and what doesn't fit at all is counted.
 - It compacts at most three times per message you send, and waits three requests after a failed summary.
 - Only when it can't compact are the oldest messages left out, and the request then tells the model so.
 

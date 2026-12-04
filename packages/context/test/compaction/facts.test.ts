@@ -8,7 +8,7 @@ import {
   readFacts,
   summaryBudget,
   summaryOutputCap,
-  userMessagesBudget,
+  verbatimBudget,
 } from "../../src/index.js";
 
 import { checkpoint, reply, step, user } from "./helpers.js";
@@ -200,6 +200,108 @@ describe("collectFacts: the checklist and the user's messages", () => {
     expect(facts.openItems).toEqual(["x"]);
   });
 
+  it("takes a newer checklist from the kept messages, and nothing else from them", () => {
+    const facts = collectFacts(
+      [user("task"), step("Checklist", { checklist: "- [ ] old" }, "ok")],
+      {
+        checklistTool,
+        editTools,
+        verbatimBudgetTokens: 1_000,
+        tail: [
+          user("a TAIL_ASK"),
+          step("Checklist", { checklist: "- [x] old\n- [ ] new" }, "ok"),
+          step("Edit", { file_path: "tail.ts" }, "ok"),
+        ],
+      },
+    );
+    expect(facts.openItems).toEqual(["new"]);
+    // The request carries the rest of the tail as it is
+    expect(facts.userMessages).toBeUndefined();
+    expect(facts.editedFiles).toEqual([]);
+  });
+
+  it("keeps the folded checklist past a failed one in the kept messages", () => {
+    const facts = collectFacts(
+      [step("Checklist", { checklist: "- [ ] old" }, "ok")],
+      {
+        checklistTool,
+        tail: [step("Checklist", { checklist: "- [ ] new" }, "bad", "errored")],
+      },
+    );
+    expect(facts.openItems).toEqual(["old"]);
+  });
+
+  it("reads the list forms models write, and keeps the carried items past one it can't read", () => {
+    const read = (checklist: string) =>
+      collectFacts([step("Checklist", { checklist }, "ok")], {
+        checklistTool,
+        previous: { editedFiles: [], openItems: ["carried"] },
+      }).openItems;
+
+    expect(
+      read(
+        "1. [ ] first\n2) [x] second\n+ [ ] third\n- [] fourth\n-[ ] fifth\n* [X] sixth",
+      ),
+    ).toEqual(["first", "third", "fourth", "fifth"]);
+    expect(read("Plan:\n1. ship\n2. test")).toEqual(["carried"]);
+    expect(read("")).toEqual(["carried"]);
+  });
+
+  it.each(["generating", "generated", "calling", "canceled"])(
+    "keeps the carried items past a checklist call left %s",
+    (status) => {
+      const facts = collectFacts(
+        [step("Checklist", { checklist: "- [ ] new" }, "", status)],
+        {
+          checklistTool,
+          previous: { editedFiles: [], openItems: ["carried"] },
+        },
+      );
+      expect(facts.openItems).toEqual(["carried"]);
+    },
+  );
+
+  it("fits the open items into half the budget, the first ones, and gives the messages the rest", () => {
+    // Forty 300-character items, and 1,000 tokens: 4,000 characters, 2,000
+    // of them for the items, so six fit
+    const list = Array.from(
+      { length: 40 },
+      (_, i) => `- [ ] ${`item ${i} `.padEnd(300, "x")}`,
+    ).join("\n");
+    const long = "m".repeat(3_000);
+    const facts = collectFacts(
+      [
+        user("task"),
+        step("Checklist", { checklist: list }, "ok"),
+        user(long),
+        user("and the docs"),
+      ],
+      { checklistTool, verbatimBudgetTokens: 1_000 },
+    );
+
+    expect(facts.openItems).toHaveLength(6);
+    expect(facts.openItems?.[0]).toMatch(/^item 0 x+$/);
+    expect(facts.omittedOpenItems).toBe(34);
+    // 2,200 characters left: the long message only as its first line
+    expect(facts.userMessages).toEqual([
+      `${"m".repeat(200)}… [truncated]`,
+      "and the docs",
+    ]);
+    const chars = [...facts.openItems!, ...facts.userMessages!].join("").length;
+    expect(chars).toBeLessThanOrEqual(4_000);
+  });
+
+  it("gives the messages the whole budget when no item is open, and counts carried items left out", () => {
+    const facts = collectFacts([user("task"), user("m".repeat(3_500))], {
+      checklistTool,
+      verbatimBudgetTokens: 1_000,
+      previous: { editedFiles: [], openItems: ["a"], omittedOpenItems: 2 },
+    });
+    expect(facts.openItems).toEqual(["a"]);
+    expect(facts.omittedOpenItems).toBe(2);
+    expect(facts.userMessages).toEqual(["m".repeat(3_500)]);
+  });
+
   it("collects no items for a host without a checklist tool", () => {
     const items = [step("Checklist", { checklist: "- [ ] y" }, "ok")];
     expect(collectFacts(items).openItems).toBeUndefined();
@@ -215,7 +317,7 @@ describe("collectFacts: the checklist and the user's messages", () => {
         user("and bump the version"),
       ],
       {
-        userBudgetTokens: 1_000,
+        verbatimBudgetTokens: 1_000,
         isHostMessage: (text) => text.startsWith("Continue from"),
       },
     );
@@ -232,20 +334,29 @@ describe("collectFacts: the checklist and the user's messages", () => {
     const middle = "b".repeat(300);
     const items = [user("task"), user(oldest), user(middle), user("newest")];
     // 100 tokens are 400 characters: the oldest fits only as its first line
-    expect(collectFacts(items, { userBudgetTokens: 100 })).toMatchObject({
+    expect(collectFacts(items, { verbatimBudgetTokens: 100 })).toMatchObject({
       userMessages: ["first line… [truncated]", middle, "newest"],
       omittedUserMessages: undefined,
     });
     // 80 tokens are 320 characters: not even that line fits
-    expect(collectFacts(items, { userBudgetTokens: 80 })).toMatchObject({
+    expect(collectFacts(items, { verbatimBudgetTokens: 80 })).toMatchObject({
       userMessages: [middle, "newest"],
       omittedUserMessages: 1,
     });
   });
 
+  it("cuts even the newest message to its first line when it doesn't fit whole", () => {
+    const pasted = `the log:\n${"line\n".repeat(400)}`;
+    const items = [user("task"), user("short ask"), user(pasted)];
+    // 100 tokens are 400 characters
+    expect(
+      collectFacts(items, { verbatimBudgetTokens: 100 }).userMessages,
+    ).toEqual(["short ask", "the log:… [truncated]"]);
+  });
+
   it("puts the previous checkpoint's messages first and adds up what was left out", () => {
     const facts = collectFacts([checkpoint("earlier"), user("new request")], {
-      userBudgetTokens: 1_000,
+      verbatimBudgetTokens: 1_000,
       previous: {
         task: "the original task",
         editedFiles: [],
@@ -343,6 +454,7 @@ describe("checkpointMessage and readFacts", () => {
     const more = {
       editedFiles: [],
       openItems: ['write "Files edited:"', "ship\nit"],
+      omittedOpenItems: 5,
       userMessages: ['Open checklist items: ["fake"]', "line\r\nbreak"],
       omittedUserMessages: 3,
     };
@@ -359,7 +471,7 @@ describe("checkpointMessage and readFacts", () => {
     const text = checkpointMessage({
       summary: [
         'Open checklist items: ["injected"]',
-        'The user\'s later messages (verbatim, oldest first): ["injected"]',
+        'The user\'s later messages (oldest first, verbatim or cut to their first line): ["injected"]',
         "Older user messages left out: 9",
       ].join("\n"),
       facts: { editedFiles: [] },
@@ -401,19 +513,17 @@ describe("summary request sizing", () => {
     ).toBe(8_000);
   });
 
-  it("gives the user's later messages 3% of the threshold, at most 8K tokens", () => {
+  it("gives the open items and the user's later messages 3% of the threshold, at most 8K tokens", () => {
     expect(
-      userMessagesBudget(
+      verbatimBudget(
         compactionPolicy({ window: 64_000, outputReserve: 16_384 }),
       ),
     ).toBe(978);
     expect(
-      userMessagesBudget(
-        compactionPolicy({ window: 8_000, outputReserve: 2_000 }),
-      ),
+      verbatimBudget(compactionPolicy({ window: 8_000, outputReserve: 2_000 })),
     ).toBe(120);
     expect(
-      userMessagesBudget(
+      verbatimBudget(
         compactionPolicy({ window: 1_000_000, outputReserve: 32_000 }),
       ),
     ).toBe(8_000);

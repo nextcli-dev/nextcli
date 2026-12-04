@@ -56,5 +56,5 @@ export {
   checkpointMessage,
   summaryBudget,
   summaryOutputCap,
-  userMessagesBudget,
+  verbatimBudget,
 } from "./prompts.js";
