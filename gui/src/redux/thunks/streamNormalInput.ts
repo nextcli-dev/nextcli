@@ -1,21 +1,10 @@
 import type { ContextSnapshot } from "@nextcli/context";
 import { createAsyncThunk, unwrapResult } from "@reduxjs/toolkit";
-import {
-  ChatHistoryItem,
-  LLMFullCompletionOptions,
-  ModelDescription,
-  PromptLog,
-} from "core";
-import type { ResolvedModelSettings } from "core/llm/modelSettings";
+import { ChatHistoryItem, PromptLog } from "core";
 import { getRuleId } from "core/llm/rules/getSystemMessageWithRules";
 import { ToCoreProtocol } from "core/protocol";
 import { BUILT_IN_GROUP_NAME } from "core/tools/builtIn";
 import { renderChatMessage } from "core/util/messageContent";
-import { selectActiveTools } from "../selectors/selectActiveTools";
-import {
-  missingChatModelError,
-  selectSelectedChatModel,
-} from "../slices/configSlice";
 import {
   abortStream,
   addPromptCompletionPair,
@@ -33,7 +22,6 @@ import {
   setToolGenerated,
   streamUpdate,
 } from "../slices/sessionSlice";
-import { selectModelSettings } from "../slices/modelSettingsSlice";
 import { ThunkApiType } from "../store";
 import { constructMessages } from "../util/constructMessages";
 import {
@@ -48,48 +36,17 @@ import {
 } from "./checkpointCompaction";
 import { getNoAnswerNotice } from "../util/noAnswerNotice";
 
-import { modelSupportsNativeTools } from "core/llm/toolSupport";
-import { applyToolOverrides } from "core/tools/applyToolOverrides";
-import { addSystemMessageToolsToSystemMessage } from "core/tools/systemMessageTools/buildToolsSystemMessage";
 import { interceptSystemToolCalls } from "core/tools/systemMessageTools/interceptSystemToolCalls";
-import { SystemMessageToolCodeblocksFramework } from "core/tools/systemMessageTools/toolCodeblocks";
 
 import {
   selectCurrentToolCalls,
   selectPendingToolCalls,
 } from "../selectors/selectToolCalls";
-import { getBaseSystemMessage } from "../util/getBaseSystemMessage";
 import { callToolById } from "./callToolById";
-import { loadModelSettings } from "./modelSettings";
 import { evaluateToolPolicies } from "./evaluateToolPolicies";
 import { preprocessToolCalls } from "./preprocessToolCallArgs";
 import { streamResponseAfterToolCall } from "./streamResponseAfterToolCall";
-
-/**
- * Adds the model menu settings to the completion options: effort, thinking
- * mode, fast mode and a context window other than the model's own. Core
- * turns them into each provider's request fields.
- */
-export function buildModelControlOptions(
-  baseOptions: LLMFullCompletionOptions,
-  settings: ResolvedModelSettings | undefined,
-  model: ModelDescription,
-): LLMFullCompletionOptions {
-  if (!settings) {
-    return baseOptions;
-  }
-  const defaultContext = model.controls?.defaultContextLength;
-  return {
-    ...baseOptions,
-    ...(settings.thinking && { thinking: settings.thinking }),
-    ...(settings.effort && { reasoningEffort: settings.effort }),
-    ...(settings.fast && { fast: true }),
-    ...(defaultContext !== undefined &&
-      settings.contextLength !== defaultContext && {
-        contextLength: settings.contextLength,
-      }),
-  };
-}
+import { loadMissingModelSettings, turnRequestOf } from "./turnRequest";
 
 const MAX_AUTO_STREAM_DEPTH = 300;
 
@@ -118,82 +75,24 @@ export const streamNormalInput = createAsyncThunk<
         "Stopped after about 100 automatic tool-call rounds. Send a new message to continue.",
       );
     }
+    const loadingSettings = loadMissingModelSettings(getState(), dispatch);
+    if (loadingSettings) {
+      await loadingSettings;
+    }
     const state = getState();
-    const selectedChatModel = selectSelectedChatModel(state);
-
-    if (!selectedChatModel) {
-      throw missingChatModelError(state.config.configError);
-    }
-
-    // Get tools and apply model-level overrides (disabled, description, etc.)
-    let activeTools = selectActiveTools(state);
-    if (selectedChatModel.toolOverrides?.length) {
-      const { tools: overriddenTools, errors } = applyToolOverrides(
-        activeTools,
-        selectedChatModel.toolOverrides,
-      );
-      activeTools = overriddenTools;
-      for (const error of errors) {
-        if (!error.fatal) {
-          console.warn(`Tool override warning: ${error.message}`);
-        }
-      }
-    }
-
-    // Use the centralized selector to determine if system message tools should be used
-    const useNativeTools = state.config.config.experimental
-      ?.onlyUseSystemMessageTools
-      ? false
-      : modelSupportsNativeTools(selectedChatModel);
-    const systemToolsFramework = !useNativeTools
-      ? new SystemMessageToolCodeblocksFramework()
-      : undefined;
-
-    // Construct completion options
-    let completionOptions: LLMFullCompletionOptions = {};
-    if (useNativeTools && activeTools.length > 0) {
-      completionOptions = {
-        tools: activeTools,
-      };
-    }
-
-    // Settings load when the config does; if the first message is sent
-    // before that finishes, wait for them so it uses the saved settings
-    let modelSettings = selectModelSettings(state, selectedChatModel);
-    if (!modelSettings && selectedChatModel.controls) {
-      await dispatch(loadModelSettings());
-      modelSettings = selectModelSettings(getState(), selectedChatModel);
-    }
-    completionOptions = buildModelControlOptions(
+    const {
+      model: selectedChatModel,
+      activeTools,
+      systemToolsFramework,
       completionOptions,
-      modelSettings,
-      selectedChatModel,
-    );
-    const thinkingHidden = modelSettings?.thinking === "hidden";
+      baseSystemMessage,
+      systemMessage,
+      toolInstructions,
+      thinkingHidden,
+    } = turnRequestOf(getState());
     if (!!getState().session.streamThinkingHidden !== thinkingHidden) {
       dispatch(setStreamThinkingHidden(thinkingHidden));
     }
-
-    // Construct messages (excluding system message)
-    const baseSystemMessage = getBaseSystemMessage(
-      state.session.mode,
-      selectedChatModel,
-      activeTools,
-    );
-
-    const withTools = systemToolsFramework
-      ? addSystemMessageToolsToSystemMessage(
-          systemToolsFramework,
-          baseSystemMessage,
-          activeTools,
-        )
-      : baseSystemMessage;
-    const systemMessage = withTools;
-    const toolInstructions =
-      withTools.length > baseSystemMessage.length &&
-      withTools.startsWith(baseSystemMessage)
-        ? withTools.slice(baseSystemMessage.length)
-        : "";
 
     // Checkpoint compaction: a user's message starts the engine's turn
     const checkpoint = isCheckpointMode(state);

@@ -1,5 +1,6 @@
 import { createAsyncThunk, unwrapResult } from "@reduxjs/toolkit";
-import { ChatMessage } from "core";
+import { ChatHistoryItem, ChatMessage } from "core";
+import { renderChatMessage } from "core/util/messageContent";
 
 import { isTurnOver } from "../../undo/turnSnapshot";
 import {
@@ -7,15 +8,22 @@ import {
   setCompactionLoading,
   setConversationSummary,
 } from "../slices/sessionSlice";
-import type { ThunkApiType } from "../store";
+import type { AppThunkDispatch, RootState, ThunkApiType } from "../store";
 import { constructMessages } from "../util/constructMessages";
-import { dropCheckpointPreparation } from "./checkpointCompaction";
+import type { IIdeMessenger } from "../../context/IdeMessenger";
+import {
+  type CheckpointTurn,
+  dropCheckpointPreparation,
+  isCheckpointMode,
+  manualCheckpointRequest,
+} from "./checkpointCompaction";
 import {
   getSession,
   queueSessionWrite,
   saveCurrentSession,
   updateSession,
 } from "./session";
+import { loadMissingModelSettings, turnRequestOf } from "./turnRequest";
 
 interface Compaction {
   sessionId: string;
@@ -48,10 +56,63 @@ function compactionMessages(
 }
 
 /**
+ * The turn a manual checkpoint is sent as: the request streamNormalInput
+ * would build now (system prompt with rules, tools, settings), measured by
+ * core for the window. Undefined when core can't measure it; the legacy
+ * request is sent then.
+ */
+async function checkpointTurn(
+  getState: () => RootState,
+  dispatch: AppThunkDispatch,
+  messenger: IIdeMessenger,
+  history: ChatHistoryItemWithMessageId[],
+): Promise<CheckpointTurn | undefined> {
+  const loading = loadMissingModelSettings(getState(), dispatch);
+  if (loading) {
+    await loading;
+  }
+  const state = getState();
+  const request = turnRequestOf(state);
+  const build = (items: ChatHistoryItem[]) =>
+    constructMessages(
+      items,
+      request.systemMessage,
+      state.config.config.rules,
+      state.ui.ruleSettings,
+      request.systemToolsFramework,
+      true,
+    ).messages;
+  const messages = build(
+    history.map((item) => {
+      const { id, ...message } = item.message;
+      return { ...item, message };
+    }),
+  );
+  const compiled = await messenger.request("llm/compileChat", {
+    messages,
+    options: request.completionOptions,
+  });
+  if (compiled.status !== "success" || !compiled.content.snapshot) {
+    return undefined;
+  }
+  const first = messages[0];
+  return {
+    sessionId: state.session.id,
+    history,
+    systemMessage: first?.role === "system" ? renderChatMessage(first) : "",
+    build,
+    completionOptions: request.completionOptions,
+    modelTitle: request.model.title,
+    snapshot: compiled.content.snapshot,
+  };
+}
+
+/**
  * Summarizes the conversation up to the message at `index` and stores the
  * summary on that message, found by its id: in the open session, or in its
  * saved file when another session was opened meanwhile. A failure is shown
- * as a toast; a cancel isn't.
+ * as a toast; a cancel isn't. In checkpoint mode the summary is a
+ * checkpoint, asked for as an automatic one is.
  */
 export const compactConversation = createAsyncThunk<
   void,
@@ -77,10 +138,30 @@ export const compactConversation = createAsyncThunk<
     dispatch(setCompactionLoading({ messageId, loading: true }));
 
     try {
+      let checkpoint: ReturnType<typeof manualCheckpointRequest> | undefined;
+      if (isCheckpointMode(state)) {
+        // It would summarize what this one replaces
+        dropCheckpointPreparation(extra.ideMessenger, sessionId);
+        const turn = await checkpointTurn(
+          getState,
+          dispatch,
+          extra.ideMessenger,
+          history,
+        );
+        if (compaction.cancelled) {
+          return;
+        }
+        checkpoint = turn && manualCheckpointRequest(turn, index);
+      }
       const result = await extra.ideMessenger.request("conversation/compact", {
         sessionId,
         messageId,
-        messages: compactionMessages(history, index),
+        ...(checkpoint
+          ? {
+              messages: checkpoint.messages,
+              checkpoint: { options: checkpoint.options },
+            }
+          : { messages: compactionMessages(history, index) }),
       });
       if (compaction.cancelled) {
         return;
@@ -92,7 +173,10 @@ export const compactConversation = createAsyncThunk<
         }
         return;
       }
-      const { summary, shortenedOutputs } = result.content;
+      const { shortenedOutputs } = result.content;
+      const summary = checkpoint
+        ? checkpoint.checkpointText(result.content.summary)
+        : result.content.summary;
 
       // Stores the summary in the open chat and saves it
       const storeInOpenChat = async () => {

@@ -11,6 +11,12 @@ import {
   setContextPercentage,
   setIsPruned,
 } from "../slices/sessionSlice";
+import {
+  type CheckpointTurn,
+  recordCheckpointAnchor,
+  resetCheckpointSessions,
+  startCheckpointPreparation,
+} from "./checkpointCompaction";
 import { cancelCompaction, compactConversation } from "./compactConversation";
 import { deleteSession, loadSession, saveCurrentSession } from "./session";
 
@@ -36,7 +42,10 @@ const item = (
  * Requests answer from `responses` (a value or a function of the data),
  * or with an error reply from `errors`.
  */
-function storeWith(history: ChatHistoryItemWithMessageId[]) {
+function storeWith(
+  history: ChatHistoryItemWithMessageId[],
+  compaction?: "checkpoint",
+) {
   const empty = getEmptyRootState();
   const store = createMockStore({
     config: {
@@ -55,6 +64,7 @@ function storeWith(history: ChatHistoryItemWithMessageId[]) {
             alwaysApply: true,
           },
         ],
+        experimental: { ...empty.config.config.experimental, compaction },
       },
     },
     session: { ...empty.session, id: "session-1", history },
@@ -160,6 +170,146 @@ describe("compactConversation", () => {
       "Previous conversation summary: EARLIER SUMMARY",
     );
     expect(text).toContain("Now add a test");
+  });
+
+  describe("in checkpoint mode", () => {
+    it("sends the turn's own request, capped, and stores a checkpoint", async () => {
+      const { store, handlers, sent, state } = storeWith(history, "checkpoint");
+      handlers["conversation/compact"] = async () => reply("## Goal\nTESTS");
+
+      await store.dispatch(compactConversation({ index: 3 }) as any);
+
+      const data = sent("conversation/compact")[0].data;
+      expect(data).toMatchObject({
+        sessionId: "session-1",
+        messageId: targetId,
+      });
+      // The system prompt with its rules leads, as in a turn's request
+      expect(data.messages[0].role).toBe("system");
+      expect(data.messages[0].content).toContain(
+        "RULE: write the tests first.",
+      );
+      const text = JSON.stringify(data.messages);
+      expect(text).toContain("Now add a test");
+      // An earlier checkpoint exists, so the instruction asks to replace it
+      expect(String(data.messages.at(-1).content)).toContain(
+        "Write a new checkpoint that replaces it",
+      );
+      // The summary budget for a 128K window (8,000) with a quarter on top
+      expect(data.checkpoint.options.maxTokens).toBe(10_000);
+      const stored = state().history[3].conversationSummary;
+      expect(stored).toContain("[Checkpoint] 2 earlier messages were folded");
+      expect(stored).toContain('"Now add a test"');
+      expect(stored).toContain("## Goal\nTESTS");
+    });
+
+    it("leaves out a checkpoint already on the message when compacting again", async () => {
+      const { store, handlers, sent, state } = storeWith(history, "checkpoint");
+      handlers["conversation/compact"] = async () => reply("Newer");
+
+      await store.dispatch(compactConversation({ index: 1 }) as any);
+
+      const data = sent("conversation/compact")[0].data;
+      expect(JSON.stringify(data.messages)).not.toContain("EARLIER SUMMARY");
+      expect(String(data.messages.at(-1).content)).not.toContain("replaces it");
+      expect(state().history[1].conversationSummary).toContain(
+        '"Fix the token check"',
+      );
+    });
+
+    it("copies the user's later messages into the checkpoint, verbatim", async () => {
+      // "Now add a test" is the task: the first message after the previous
+      // checkpoint. The one after it is copied only within the budget.
+      const later = [
+        ...history,
+        item("user", "also the MIDDLE_ASK"),
+        item("assistant", "Covered"),
+      ];
+      const { store, handlers, state } = storeWith(later, "checkpoint");
+      handlers["conversation/compact"] = async () => reply("## Goal\nTESTS");
+
+      await store.dispatch(compactConversation({ index: 5 }) as any);
+
+      expect(state().history[5].conversationSummary).toContain(
+        'The user\'s later messages (oldest first, verbatim or cut to their first line): ["also the MIDDLE_ASK"]',
+      );
+    });
+
+    it("drops a summary prepared in the background, which this one replaces", async () => {
+      const long = [
+        item("user", "Fix the token check"),
+        item("assistant", " reasoning".repeat(12_000)),
+        item("user", "Now add a test"),
+        item("assistant", " done".repeat(400)),
+      ];
+      const { store, handlers, sent } = storeWith(long, "checkpoint");
+      const background = pending<any>();
+      handlers["conversation/compact"] = async (data: any) =>
+        data.messageId === long[1].message.id
+          ? background.promise
+          : reply("Now");
+      // A 20K window, measured past where a preparation starts
+      const turn: CheckpointTurn = {
+        sessionId: "session-1",
+        history: long,
+        systemMessage: "System prompt",
+        build: (items) =>
+          items.map((i) => ({
+            role: i.message.role,
+            content: String(i.message.content),
+          })) as never,
+        completionOptions: {},
+        modelTitle: "Mock LLM",
+        snapshot: {
+          window: 20_000,
+          used: 12_000,
+          threshold: {
+            tokens: 18_000,
+            action: "pruning",
+            steps: [],
+            outputReserve: 2_000,
+          },
+          segments: [],
+          largestToolResults: [],
+        },
+      };
+      recordCheckpointAnchor(
+        turn,
+        { usage: { promptTokens: 12_000 } } as never,
+        false,
+      );
+      startCheckpointPreparation(store.mockIdeMessenger, turn);
+      expect(sent("conversation/compact")).toHaveLength(1);
+
+      await store.dispatch(compactConversation({ index: 3 }) as any);
+
+      expect(sent("conversation/compact/abort")).toEqual([
+        {
+          type: "conversation/compact/abort",
+          data: { sessionId: "session-1", messageId: long[1].message.id },
+        },
+      ]);
+      background.resolve(reply("stale"));
+      resetCheckpointSessions();
+    });
+
+    it("sends the legacy request when core can't measure the turn", async () => {
+      const { store, handlers, sent, errors, state } = storeWith(
+        history,
+        "checkpoint",
+      );
+      errors["llm/compileChat"] = "no model";
+      handlers["conversation/compact"] = async () => reply("Plain summary");
+
+      await store.dispatch(compactConversation({ index: 3 }) as any);
+
+      const data = sent("conversation/compact")[0].data;
+      expect(data.checkpoint).toBeUndefined();
+      expect(JSON.stringify(data.messages)).not.toContain(
+        "RULE: write the tests first.",
+      );
+      expect(state().history[3].conversationSummary).toBe("Plain summary");
+    });
   });
 
   it("keeps the attached context of a conversation without a summary", async () => {

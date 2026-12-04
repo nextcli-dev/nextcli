@@ -232,6 +232,31 @@ function planGuiCut(
   return relative === undefined ? undefined : { start, cut: start + relative };
 }
 
+/** The checkpoint text of a summary of the messages from `start` to `cut` */
+function checkpointText(
+  turn: CheckpointTurn,
+  start: number,
+  cut: number,
+  summary: string,
+  options: LLMFullCompletionOptions,
+): string {
+  const previous = turn.history[start - 1]?.conversationSummary;
+  const recall = (options.tools ?? []).some(
+    (tool) => tool.function.name === RECALL_TOOLS.search,
+  );
+  return checkpointMessage({
+    summary,
+    facts: collectFacts(turn.history.slice(start, cut), {
+      editTools: EDIT_TOOLS,
+      previous: previous ? readFacts(previous) : undefined,
+      verbatimBudgetTokens: verbatimBudget(policyOf(turn.snapshot)),
+    }),
+    folded: cut - start,
+    recall,
+    recallTools: RECALL_TOOLS,
+  });
+}
+
 /** Asks core for the summary and makes the checkpoint text of it */
 async function summarize(
   messenger: IIdeMessenger,
@@ -249,21 +274,38 @@ async function summarize(
   if (result.status === "error") {
     throw new Error(result.error);
   }
-  const previous = turn.history[start - 1]?.conversationSummary;
-  const recall = (options.tools ?? []).some(
-    (tool) => tool.function.name === RECALL_TOOLS.search,
+  return checkpointText(turn, start, cut, result.content.summary, options);
+}
+
+/**
+ * "Compact now" on the message at `index`, in checkpoint mode: the summary
+ * request of everything since the previous checkpoint up to that message,
+ * as an automatic checkpoint sends it (the turn's system prompt, tools and
+ * output cap), and the checkpoint text of its answer. A summary already on
+ * that message is left out, so compacting again starts from the one before.
+ */
+export function manualCheckpointRequest(
+  turn: CheckpointTurn,
+  index: number,
+): {
+  messages: ChatMessage[];
+  options: LLMFullCompletionOptions;
+  checkpointText: (summary: string) => string;
+} {
+  const history = turn.history.map((item, i) =>
+    i === index ? { ...item, conversationSummary: undefined } : item,
   );
-  return checkpointMessage({
-    summary: result.content.summary,
-    facts: collectFacts(turn.history.slice(start, cut), {
-      editTools: EDIT_TOOLS,
-      previous: previous ? readFacts(previous) : undefined,
-      verbatimBudgetTokens: verbatimBudget(policyOf(turn.snapshot)),
-    }),
-    folded: cut - start,
-    recall,
-    recallTools: RECALL_TOOLS,
-  });
+  const at = { ...turn, history };
+  const start =
+    history.slice(0, index).findLastIndex((i) => !!i.conversationSummary) + 1;
+  const cut = index + 1;
+  const { messages, options } = summaryRequest(at, start, cut);
+  return {
+    messages,
+    options,
+    checkpointText: (summary) =>
+      checkpointText(at, start, cut, summary, options),
+  };
 }
 
 /**
