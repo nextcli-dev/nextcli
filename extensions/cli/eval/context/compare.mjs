@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // The flip rule: whether checkpoint compaction may become the default. It
 // compares a legacy and a checkpoint result set run on the same tasks,
 // windows and repetitions, per model and window, and prints one verdict per

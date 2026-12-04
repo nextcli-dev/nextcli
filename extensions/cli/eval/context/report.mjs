@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // Builds report.md from one or more results.jsonl files: one table per
 // context window (and per variant label when files hold several), one row per
 // task, each cell "median / mean" over the repetitions.
