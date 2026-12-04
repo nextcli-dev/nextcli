@@ -1,3 +1,4 @@
+import { APIError } from "openai/index";
 import { describe, expect, it } from "vitest";
 
 import type { ChatCompletionChunk } from "openai/resources/index.js";
@@ -448,6 +449,63 @@ describe("fromResponsesChunk", () => {
         ],
       }),
     ]);
+  });
+});
+
+describe("a failed Responses stream", () => {
+  const OVERFLOW =
+    "Your input exceeds the context window of this model. Please adjust your input and try again.";
+  const state = () => createResponsesStreamState({ model: "gpt-5.4-mini" });
+
+  // Before, both ended the stream as an empty answer cut by a content filter
+  it.each([
+    [
+      "response.failed",
+      {
+        type: "response.failed",
+        sequence_number: 3,
+        response: {
+          id: "resp_1",
+          status: "failed",
+          error: { code: "context_length_exceeded", message: OVERFLOW },
+        },
+      },
+    ],
+    [
+      "error",
+      {
+        type: "error",
+        sequence_number: 3,
+        code: "context_length_exceeded",
+        message: OVERFLOW,
+        param: null,
+      },
+    ],
+  ])("raises the provider's message and code on %s", (_type, event) => {
+    let raised: unknown;
+    try {
+      fromResponsesChunk(state(), event as unknown as ResponseStreamEvent);
+    } catch (error) {
+      raised = error;
+    }
+
+    expect(raised).toBeInstanceOf(APIError);
+    expect(raised).toMatchObject({
+      message: OVERFLOW,
+      code: "context_length_exceeded",
+    });
+  });
+
+  it("raises a failure that carries no error", () => {
+    const event = {
+      type: "response.failed",
+      sequence_number: 3,
+      response: { id: "resp_1", status: "failed", error: null },
+    } as unknown as ResponseStreamEvent;
+
+    expect(() => fromResponsesChunk(state(), event)).toThrow(
+      "The response failed",
+    );
   });
 });
 

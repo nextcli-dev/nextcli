@@ -215,8 +215,80 @@ describe("E2E: checkpoint compaction", () => {
     expect(puts("C_LOG_START")).toHaveLength(1);
   }, 70000);
 
-  it("compacts and sends again once when the provider rejects a request as too long", async () => {
-    let rejected = false;
+  // Bodies as each provider sends them. DashScope's code is the one it uses
+  // for every bad parameter, so only the message says it is an overflow
+  const overflowBodies: [string, object][] = [
+    [
+      "OpenAI",
+      {
+        message:
+          "This model's maximum context length is 8000 tokens. Please reduce the length of the messages.",
+        type: "invalid_request_error",
+        code: "context_length_exceeded",
+      },
+    ],
+    [
+      "DashScope",
+      {
+        message:
+          "<400> InternalError.Algo.InvalidParameter: Range of input length should be [1, 8000]",
+        type: "invalid_request_error",
+        code: "invalid_parameter_error",
+      },
+    ],
+  ];
+
+  it.each(overflowBodies)(
+    "compacts and sends again once when %s rejects a request as too long",
+    async (_provider, overflow) => {
+      let rejected = false;
+      mockServer = await setupMockLLMTest(context, {
+        customHandler: (req, res) => {
+          let body = "";
+          req.on("data", (data) => (body += data));
+          req.on("end", () => {
+            const { messages } = JSON.parse(body) as { messages: Message[] };
+            requests.push(messages);
+            if (isSummaryRequest(messages)) {
+              sse(res, { content: SUMMARY }, 2_000);
+              return;
+            }
+            const reads = messages.filter((m) => m.role === "tool").length;
+            // After two reads the provider counts more than the window holds,
+            // though cn's estimate still fits
+            if (reads === 2 && !rejected) {
+              rejected = true;
+              res.writeHead(400, { "Content-Type": "application/json" });
+              res.end(JSON.stringify({ error: overflow }));
+              return;
+            }
+            if (reads >= 2) {
+              sse(res, { content: "Both logs read. DONE" }, 3_000);
+            } else {
+              sse(res, readCall(reads + 1, `${"ab"[reads]}.log`), 1_000);
+            }
+          });
+        },
+      });
+      await smallWindow();
+
+      const { result } = await run();
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain("DONE");
+      const summaryAt = requests.findIndex(isSummaryRequest);
+      expect(summaryAt).toBeGreaterThan(0);
+      // The request sent again after the summary starts with the checkpoint
+      const resent = requests[summaryAt + 1];
+      expect(String(resent[1].content)).toContain("[Checkpoint]");
+      expect(requests.filter(isSummaryRequest)).toHaveLength(1);
+    },
+    70000,
+  );
+
+  // A 400 that mentions "context" but isn't about length: the OpenAI SDK keeps
+  // the type invalid_request_error beside the message, not in it
+  it("doesn't compact on a schema error that mentions context", async () => {
     mockServer = await setupMockLLMTest(context, {
       customHandler: (req, res) => {
         let body = "";
@@ -229,28 +301,22 @@ describe("E2E: checkpoint compaction", () => {
             return;
           }
           const reads = messages.filter((m) => m.role === "tool").length;
-          // After two reads the provider counts more than the window holds,
-          // though cn's estimate still fits
-          if (reads === 2 && !rejected) {
-            rejected = true;
+          if (reads === 2) {
             res.writeHead(400, { "Content-Type": "application/json" });
             res.end(
               JSON.stringify({
                 error: {
                   message:
-                    "This model's maximum context length is 8000 tokens. Please reduce the length of the messages.",
+                    "Invalid schema for response_format 'ModelComparisonResponse': In context=('properties', 'v1_approach'), 'additionalProperties' is required to be supplied and to be false.",
                   type: "invalid_request_error",
-                  code: "context_length_exceeded",
+                  param: "response_format",
+                  code: null,
                 },
               }),
             );
             return;
           }
-          if (reads >= 2) {
-            sse(res, { content: "Both logs read. DONE" }, 3_000);
-          } else {
-            sse(res, readCall(reads + 1, `${"ab"[reads]}.log`), 1_000);
-          }
+          sse(res, readCall(reads + 1, `${"ab"[reads]}.log`), 1_000);
         });
       },
     });
@@ -258,13 +324,8 @@ describe("E2E: checkpoint compaction", () => {
 
     const { result } = await run();
 
-    expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain("DONE");
-    const summaryAt = requests.findIndex(isSummaryRequest);
-    expect(summaryAt).toBeGreaterThan(0);
-    // The request sent again after the summary starts with the checkpoint
-    const resent = requests[summaryAt + 1];
-    expect(String(resent[1].content)).toContain("[Checkpoint]");
-    expect(requests.filter(isSummaryRequest)).toHaveLength(1);
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stderr).toContain("Invalid schema");
+    expect(requests.filter(isSummaryRequest)).toHaveLength(0);
   }, 70000);
 });

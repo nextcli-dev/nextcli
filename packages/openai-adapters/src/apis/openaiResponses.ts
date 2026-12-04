@@ -1,3 +1,4 @@
+import { APIError } from "openai/index";
 import type { CompletionUsage } from "openai/resources/index.js";
 import {
   ChatCompletion,
@@ -813,10 +814,25 @@ export function fromResponsesChunk(
       }
       return buildChunk(state, {}, reason);
     }
-    case "response.failed":
+    // The provider's error after a 200, raised the way the SDK raises one it
+    // reads in a stream: callers see its message and code (an overflow to
+    // compact, a rate limit), not an empty answer
+    case "response.failed": {
+      throw new APIError(
+        undefined,
+        event.response.error ?? undefined,
+        "The response failed",
+        undefined,
+      );
+    }
     case "error": {
-      state.context.pendingFinish = "content_filter";
-      return undefined;
+      const { message, code, param } = event;
+      throw new APIError(
+        undefined,
+        { message, code, param },
+        undefined,
+        undefined,
+      );
     }
     default:
       return undefined;
