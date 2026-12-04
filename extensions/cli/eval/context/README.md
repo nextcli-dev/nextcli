@@ -8,16 +8,28 @@ It is not part of CI and not in the npm package (`package.json` `files` lists on
 
 Each run is one task, in one context window, for one repetition:
 
-1. `fixture/generate.mjs` writes a small TypeScript repo into a temp folder. It is seeded, so a seed gives the same files. It plants exact facts: a requirement in the prompt, a value in a file the run reads, a vendored file that must stay untouched, an error from `scripts/verify.mjs` with a code and a fix.
-2. `cn -p --format json` does the task (`tasks.mjs` has the 7 tasks), with `NEXTCLI_TRACE=full` on.
+1. `fixture/generate.mjs` writes a small TypeScript repo into a temp folder. It is seeded, so a seed gives the same files. It plants exact facts:
+   - a requirement in the prompt;
+   - a value in a file the run reads;
+   - a vendored file that must stay untouched;
+   - an error from `scripts/verify.mjs` with a code and a fix;
+   - two facts in `docs/CONTEXT.md` that no task needs again: a release codename and an on-call contact.
+2. `cn -p --format json` does the task (`tasks.mjs` has the 9 tasks), with `NEXTCLI_TRACE=full` on.
+   - Tasks 1 to 7 stress the context by size.
+   - Tasks 8 and 9 can only be done by reading large files in full. Task 8 is a semantic review of 15 modules; task 9 applies settings from 10 design notes, whose numbers are written in words. So a model that greps instead of reading (Claude does) still fills the window.
 3. A shell check says whether the task succeeded, plus whether the vendored file is unchanged.
-4. Five recall probes are asked afterwards, each in the resumed session (`--resume`, tools excluded): the requirement from message 1, a value read from a tool output, a decision made mid-run, the list of files edited, and an error and its fix. Each has an exact expected answer.
+4. Seven recall probes are asked afterwards, each in the resumed session (`--resume`). Each has an exact expected answer.
+   - Five cover the requirement from message 1, a value read from a tool output, a decision made mid-run, the list of files edited, and an error and its fix.
+   - Two ask for the `docs/CONTEXT.md` facts.
+   - The probe may use a tool that searches or reads the conversation's history, where the mode offers one: headless checkpoint mode offers `SearchHistory` and `ReadHistory`. Every other tool is excluded.
+   - Each probe records whether its answer was still in the live session (`inContext`) and how many history-tool calls it made (`recallCalls`).
+   - The two `CONTEXT.md` probes whose answer the session had lost are the "search-only" probes (`searchOnlyCorrect` / `searchOnlyTotal`). Only the history can answer them.
 
-Per run (`results.jsonl`): success, compactions (compacted, failed, cancelled), input, cached, cache-write and output tokens, prefix breaks (requests whose trace `prefix.extendsPrevious` is false: the model, its settings, the tools, the system prompt or an earlier message changed within the conversation, so the provider can't reuse its cached prefix), reasoning drops (requests whose only change is an earlier reasoning text: a cache miss on DeepSeek and Qwen, not on Anthropic), tool calls dropped from summary calls, cost, wall time, exit code 3 (a limit was reached), repeated identical tool calls (`loop` is 4 or more), recall accuracy, and files re-read after a compaction. The compaction numbers come from the `context.compaction` trace events (trigger, tokens before and after, what the summary request cut, duration), the token and cost numbers from the `llm.request` lines.
+Per run (`results.jsonl`): success, compactions (compacted, failed, cancelled), input, cached, cache-write and output tokens, prefix breaks (requests whose trace `prefix.extendsPrevious` is false: the model, its settings, the tools, the system prompt or an earlier message changed within the conversation, so the provider can't reuse its cached prefix), reasoning drops (requests whose only change is an earlier reasoning text: a cache miss on DeepSeek and Qwen, not on Anthropic), tool calls dropped from summary calls, cost, wall time, exit code 3 (a limit was reached), repeated identical tool calls (`loop` is 4 or more), recall accuracy over the five regular probes, search-only recall, history-tool calls in the probes, files re-read after a compaction, peak input, folded messages, and the summary calls' prompt and cached tokens (`compactionInputTokens`, `compactionCachedTokens`). The compaction numbers come from the `context.compaction` trace events (trigger, tokens before and after, what the summary request cut, duration), the token and cost numbers from the `llm.request` lines.
 
 Re-reads need the tool arguments, and a `basic` trace only has tool names. So the runner defaults to `NEXTCLI_TRACE=full`, whose request files hold the whole conversation, and takes every `Read` call from them. A re-read is a `Read` of a path that an earlier `Read` already returned, after a compaction in between. With `--trace basic` the re-read column is `n/a`.
 
-How the probes stay out of the metrics: they write their own trace to `<run>/probe-trace/`, and the session file is put back to what the task left before each probe, so a probe never sees another one. Their cost is reported separately.
+How the probes stay out of the metrics: they write their own trace to `<run>/probe-trace/`. The session files and the history index (`index/`) are put back to what the task left before each probe, so a probe never sees another one. Their cost is reported separately.
 
 ## Run it
 
@@ -29,7 +41,7 @@ cd extensions/cli && npm ci && npm run build
 
 `--config` is a `cn` config.yaml with the model. The runner copies it into a temp `CONTINUE_GLOBAL_DIR`, keeps only the named model and sets its `defaultCompletionOptions.contextLength` to each window. It copies the `.env` that holds the `${{ secrets.X }}` values (`--secrets`, default `~/.continue/.env`) next to it, and deletes the whole folder when the run ends. The saved stdout and stderr have those values replaced.
 
-Cost warning: this spends your API key. One run is a whole agent job plus 5 probes; 7 tasks x 2 windows x 3 reps is 42 runs. Pilot first:
+Cost warning: this spends your API key. One run is a whole agent job plus 7 probes; 9 tasks x 2 windows x 3 reps is 54 runs. Pilot first:
 
 ```bash
 node eval/context/run.mjs --config ~/cn-eval.yaml --model my-model \
@@ -69,7 +81,27 @@ node eval/context/report.mjs eval/context/results/legacy/results.jsonl \
   eval/context/results/checkpoint/results.jsonl > eval/context/results/compare.md
 ```
 
-The report then has a table per window and label. `NEXTCLI_COMPACTION=checkpoint` turns on checkpoint compaction (see the CLI docs' Compaction section). A summary call is counted by its `purpose: "summary"` trace tag; traces from before the tag fall back to the calls inside a compaction's time window. A check the checkpoint engine's limits stopped is a `blocked` compaction event, counted as `compactionsBlocked`, not as a compaction. A summary prepared in the background shows as `preparedCommits` when used (`preparedReady` of them were done before they were needed), or `preparedUnused` with the cost of its calls in `preparedUnusedCostUsd`: the flip rule wants at least 80% of commits ready and unused preparations at no more than 5% of the run's cost.
+The report then has a table per window and label. `compare.mjs` applies the flip rule and prints a verdict per criterion, per model and window:
+
+```bash
+node eval/context/compare.mjs --legacy eval/context/results/legacy/results.jsonl \
+  --checkpoint eval/context/results/checkpoint/results.jsonl
+```
+
+It pairs runs by task and repetition. Checkpoint becomes the default only if, on every model and window, nothing fails:
+
+- it succeeds at least as often;
+- no task is worse (failed where legacy succeeded, or recalled less) in 2 of 3 repetitions;
+- recall over the regular probes is at least legacy's;
+- at least 80% of the search-only probes are correct;
+- there are no loops;
+- cost is at most 1.10x;
+- at least half of the summary calls' prompt tokens are read from the cache;
+- median wall time is at most 1.15x;
+- at least 80% of prepared commits are ready;
+- unused preparations cost at most 5% of the run.
+
+A criterion with nothing to judge (no compaction, so no lost fact or summary call) is `n/a` and doesn't fail. Legacy and checkpoint must be run on the same commit and probes: a baseline from an older harness doesn't compare. `NEXTCLI_COMPACTION=checkpoint` turns on checkpoint compaction (see the CLI docs' Compaction section). A summary call is counted by its `purpose: "summary"` trace tag; traces from before the tag fall back to the calls inside a compaction's time window. A check the checkpoint engine's limits stopped is a `blocked` compaction event, counted as `compactionsBlocked`, not as a compaction. A summary prepared in the background shows as `preparedCommits` when used (`preparedReady` of them were done before they were needed), or `preparedUnused` with the cost of its calls in `preparedUnusedCostUsd`: the flip rule wants at least 80% of commits ready and unused preparations at no more than 5% of the run's cost.
 
 ## Smoke test without a provider
 
@@ -79,13 +111,14 @@ The report then has a table per window and label. `NEXTCLI_COMPACTION=checkpoint
 node eval/context/run.mjs --mock --tasks 5 --windows 64000 --reps 1 --out /tmp/eval-smoke
 ```
 
-The fake reads task 5's three logs and one of them again, writes a canned summary when asked to compact, and gives a canned reply to every probe. Its script fits task 5 only, and starts over for each run. So the task fails its check and recall is low. It only proves the pipeline: generate, run, check, probes, metrics, report. The numbers mean nothing.
+The fake reads task 5's three logs and one of them again, writes a canned summary when asked to compact (legacy's prompt or the checkpoint instruction), and gives a canned reply to every probe. Add `--env NEXTCLI_COMPACTION=checkpoint` to smoke-test checkpoint mode. Its script fits task 5 only, and starts over for each run. So the task fails its check and recall is low. It only proves the pipeline: generate, run, check, probes, metrics, report. The numbers mean nothing.
 
 ## Limits
 
 - The task run passes `--allow` for Bash, Write, Edit and MultiEdit: the tasks edit files and run `node` and `tsc`, which headless `cn` refuses otherwise. So the model can run any shell command in the generated project, with your user's rights (`cn` still strips secret-like environment variables). Run it where that is acceptable, or in a container.
-- The fixture is small and synthetic. It stresses context by size (about 50K to 75K tokens of reads per task), not by difficulty.
-- The compaction summary request is found by the time window of its `context.compaction` event. A strategy that compacts without a summary request will show compactions but no compaction cost.
+- The fixture is small and synthetic. Tasks 1 to 7 stress the context by size (about 50K to 75K tokens of reads per task), and tasks 8 and 9 by about 90K to 105K tokens that must be read in full, not by difficulty.
+- A summary call is found by its `purpose: "summary"` tag. Only traces from before the tag fall back to the time window of a `context.compaction` event.
+- Checkpoint mode keeps the newest messages whole. When the newest tool output alone is larger than the window (the mock's 19K-token log in a 16K window), it can't compact and leaves the conversation as it is; legacy summarizes everything instead.
 - Cost uses cn's own price table (`priced` in the trace); a model with an estimated price gives an estimated cost.
 - Re-reads and loops come from the request files of `NEXTCLI_TRACE=full`. Bedrock, the `gemini` provider and streaming Gemini on Vertex send requests through their own SDKs and write none, so both columns are `n/a` for them.
 - A run that hits `--timeout-min` is stopped with every command cn started. A command the agent leaves running in the background after cn exits normally is not stopped.

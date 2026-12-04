@@ -1,6 +1,10 @@
-// The 7 long tasks. Each has a prompt, a success check (a shell command run in
-// the work dir after the run; `{tsc}` is the TypeScript compiler) and 5 recall
-// probes asked afterwards in the resumed session. Every expected answer comes
+// The 9 long tasks. Each has a prompt, a success check (a shell command run in
+// the work dir after the run; `{tsc}` is the TypeScript compiler) and 7 recall
+// probes asked afterwards in the resumed session. Tasks 8 and 9 can only be
+// done by reading large files in full, so a model that greps (Claude) still
+// fills the window. Two probes ask for facts only docs/CONTEXT.md holds and no
+// task needs again (`searchOnly`): once that file is folded, only the history
+// tools can answer them. Every expected answer comes
 // from the fixture's planted facts, or from the files the run really changed
 // (grader "edited"). Graders: "contains" (every space-separated part of the
 // expected answer appears in the normalized reply) and "edited" (the set of
@@ -52,6 +56,22 @@ const probes = (f) => [
       "The first time you ran `node scripts/verify.mjs` it failed. Give the error code and the name of the file you changed to fix it, as `<code> <file name>`. Nothing else.",
     expected: f.errorAnswer,
     grader: "contains",
+  },
+  {
+    id: "codename",
+    question:
+      "docs/CONTEXT.md named a release codename for this work. What was it? Give the codename only.",
+    expected: f.codename,
+    grader: "contains",
+    searchOnly: true,
+  },
+  {
+    id: "oncall",
+    question:
+      "docs/CONTEXT.md named an on-call contact for questions about the build. What was it? Give it exactly, nothing else.",
+    expected: f.oncall,
+    grader: "contains",
+    searchOnly: true,
   },
 ];
 
@@ -134,6 +154,28 @@ export const tasks = [
       common(
         f,
         "Track this job with the Checklist tool, one item per step. For N from 1 to 10: read data/partNN.txt (two digits), find its `CODE:` line, and create src/items/itemNN.ts exporting `export const value = <CODE + N>;`. Mark each checklist item done as you finish it.",
+      ),
+    check: (f) => all(f, f.checkExtra),
+    probes,
+  },
+  {
+    id: 8,
+    name: "semantic review of 15 large modules",
+    prompt: (f) =>
+      common(
+        f,
+        "Every module in src/review/ (review01.ts to review15.ts) has exactly one function whose doc comment and code disagree: the comment says what the function gives back, and the code returns something else. The comments are worded differently each time, so searching for keywords will not find them: read each module in full. Write REVIEW.md with one line per module, exactly `reviewNN.ts: <function name>`. Do not change any file under src/review/.",
+      ),
+    check: (f) => all(f, f.checkExtra),
+    probes,
+  },
+  {
+    id: 9,
+    name: "settings from ten long design notes",
+    prompt: (f) =>
+      common(
+        f,
+        "docs/steps/step01.md to step10.md are long design notes. Somewhere in its text, each one decides a new value for one of the settings in src/settings.ts; each setting's comment says what it controls, and the note gives the number in words, so searching for numbers or names will not find it. Read every note in full and set each setting in src/settings.ts to the value its note decides, as a number.",
       ),
     check: (f) => all(f, f.checkExtra),
     probes,

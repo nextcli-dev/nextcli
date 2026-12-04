@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // Builds report.md from one or more results.jsonl files: one table per
 // context window (and per variant label when files hold several), one row per
 // task, each cell "median / mean" over the repetitions.
@@ -38,8 +37,32 @@ const COLUMNS = [
     (r) => (r.recallTotal ? (100 * r.recallCorrect) / r.recallTotal : null),
     0,
   ],
+  [
+    "search-only %",
+    (r) =>
+      r.searchOnlyTotal
+        ? (100 * r.searchOnlyCorrect) / r.searchOnlyTotal
+        : null,
+    0,
+  ],
+  ["recall tool calls", (r) => r.recallToolCalls, 1],
   ["re-reads", (r) => r.rereads, 1],
   ["over window", (r) => r.overWindow, 1],
+  ["peak input", (r) => r.peakInputTokens, 0],
+  ["folded", (r) => r.foldedMessages, 1],
+  ["blocked", (r) => r.compactionsBlocked, 1],
+  ["compaction $", (r) => r.compactionCostUsd, 3],
+  [
+    "compaction hit %",
+    (r) =>
+      r.compactionInputTokens
+        ? (100 * r.compactionCachedTokens) / r.compactionInputTokens
+        : null,
+    0,
+  ],
+  ["prepared", (r) => r.preparedCommits, 1],
+  ["prepared ready", (r) => r.preparedReady, 1],
+  ["unused prep $", (r) => r.preparedUnusedCostUsd, 3],
 ];
 
 function cell(runs, pick, digits) {
@@ -107,7 +130,7 @@ export function buildReport(runs) {
   return out.join("\n");
 }
 
-function readRuns(files) {
+export function readRuns(files) {
   return files.flatMap((file) =>
     fs
       .readFileSync(file, "utf8")

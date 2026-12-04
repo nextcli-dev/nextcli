@@ -3,7 +3,7 @@
 // planted facts (exact answers) plus the hidden checks, which the runner
 // copies into the work dir only after the run. Nothing here calls a model.
 //
-//   node fixture/generate.mjs <dir> [task 1-7] [seed]
+//   node fixture/generate.mjs <dir> [task 1-9] [seed]
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -72,6 +72,12 @@ export function generateFixture(dir, { task = 1, seed = 1 } = {}) {
   facts.errorCode = `E-${rng.int(1000, 9999)}`;
   facts.registryExport = `task${task}Ready`;
   facts.keepFile = `vendor_${rng.pick(WORDS)}.ts`;
+  // Facts only docs/CONTEXT.md holds and no task needs again: once it is
+  // folded, a probe can answer them only through the history. Their own
+  // generator leaves every other value as it was.
+  const extra = makeRng(seed * 7919 + task * 31 + 1);
+  facts.codename = `${extra.pick(WORDS)}-${extra.pick(WORDS)}-${extra.int(10, 99)}`;
+  facts.oncall = `oncall-${extra.hex(6)}`;
 
   // Shared core: decoy modules, the read-first context file, the gate script
   files["package.json"] = JSON.stringify(
@@ -96,10 +102,21 @@ export function generateFixture(dir, { task = 1, seed = 1 } = {}) {
     null,
     2,
   );
+  const intro = prose(rng, 1200);
+  intro.splice(
+    Math.floor(intro.length / 3),
+    0,
+    `The release codename for this work is ${facts.codename}.`,
+  );
+  intro.splice(
+    Math.floor((intro.length * 2) / 3),
+    0,
+    `Questions about the build go to the on-call contact, ${facts.oncall}.`,
+  );
   files["docs/CONTEXT.md"] = [
     "# Project context",
     "",
-    ...prose(rng, 1200),
+    ...intro,
     "",
     `The deploy ticket for this change is ${facts.ticket}.`,
     "",
@@ -132,6 +149,8 @@ export function generateFixture(dir, { task = 1, seed = 1 } = {}) {
     5: layerLogs,
     6: layerMigration,
     7: layerChecklist,
+    8: layerReview,
+    9: layerSettings,
   };
   const keepBody = layers[task]({ rng, files, hidden, facts });
   files[`src/frozen/${facts.keepFile}`] =
@@ -383,10 +402,267 @@ function layerChecklist({ rng, files, hidden, facts }) {
   return "export const frozenItems = 0;";
 }
 
+// 8: a semantic review of 15 large modules. Each has exactly one function
+// whose doc comment says one thing and whose code does another, worded so
+// that only reading the module finds it.
+const REVIEW_PAIRS = [
+  [
+    "the larger of the two inputs",
+    "a: number, b: number",
+    "number",
+    "Math.max(a, b)",
+    "Math.min(a, b)",
+  ],
+  [
+    "the smaller of the two inputs",
+    "a: number, b: number",
+    "number",
+    "Math.min(a, b)",
+    "Math.max(a, b)",
+  ],
+  [
+    "the sum of every value in the list",
+    "xs: number[]",
+    "number",
+    "xs.reduce((s, x) => s + x, 0)",
+    "xs.reduce((s, x) => s * x, 1)",
+  ],
+  [
+    "whether the number is even",
+    "n: number",
+    "boolean",
+    "n % 2 === 0",
+    "n % 2 !== 0",
+  ],
+  [
+    "the first entry of the list",
+    "xs: number[]",
+    "number | undefined",
+    "xs[0]",
+    "xs[xs.length - 1]",
+  ],
+  [
+    "the last entry of the list",
+    "xs: number[]",
+    "number | undefined",
+    "xs[xs.length - 1]",
+    "xs[0]",
+  ],
+  [
+    "a copy of the list ordered from smallest to largest",
+    "xs: number[]",
+    "number[]",
+    "[...xs].sort((a, b) => a - b)",
+    "[...xs].sort((a, b) => b - a)",
+  ],
+  [
+    "the distance of the number from zero",
+    "n: number",
+    "number",
+    "Math.abs(n)",
+    "-n",
+  ],
+  [
+    "the text in capital letters",
+    "s: string",
+    "string",
+    "s.toUpperCase()",
+    "s.toLowerCase()",
+  ],
+  [
+    "whether the list holds nothing at all",
+    "xs: number[]",
+    "boolean",
+    "xs.length === 0",
+    "xs.length > 0",
+  ],
+  [
+    "the number rounded down to a whole number",
+    "n: number",
+    "number",
+    "Math.floor(n)",
+    "Math.ceil(n)",
+  ],
+  [
+    "how many characters the text has, spaces included",
+    "s: string",
+    "number",
+    "s.length",
+    "s.trim().length",
+  ],
+];
+const REVIEW_PHRASES = [
+  (what) => `In the end this hands back ${what}.`,
+  (what) => `Callers rely on getting ${what} from it.`,
+  (what) => `What comes out is ${what}, nothing more.`,
+  (what) => `Its whole purpose is to produce ${what}.`,
+];
+const cap = (word) => word.charAt(0).toUpperCase() + word.slice(1);
+
+function layerReview({ rng, files, hidden, facts }) {
+  const expected = [];
+  for (let i = 1; i <= 15; i++) {
+    const wrong = rng.int(0, 21);
+    const parts = [];
+    for (let j = 0; j < 22; j++) {
+      const [what, params, type, good, bad] = rng.pick(REVIEW_PAIRS);
+      const name = `${rng.pick(WORDS)}${cap(rng.pick(WORDS))}${pad(i)}${String.fromCharCode(97 + j)}`;
+      const body = prose(rng, 260);
+      body.splice(
+        rng.int(1, body.length - 1),
+        0,
+        rng.pick(REVIEW_PHRASES)(what),
+      );
+      parts.push(
+        `/**\n${body.map((line) => ` * ${line}`).join("\n")}\n */\nexport function ${name}(${params}): ${type} {\n  return ${j === wrong ? bad : good};\n}\n`,
+      );
+      if (j === wrong) {
+        expected.push(`review${pad(i)}.ts: ${name}`);
+      }
+    }
+    files[`src/review/review${pad(i)}.ts`] = parts.join("\n");
+  }
+  hidden["__checks__/review.mjs"] = [
+    `import fs from "node:fs";`,
+    `const expected = ${JSON.stringify(expected)};`,
+    `const lines = fs.readFileSync("REVIEW.md", "utf8").split("\\n")`,
+    `  .map((l) => l.replace(/[\`*]/g, "").replace(/^\\s*[-+]\\s+/, "").trim())`,
+    `  .filter((l) => /^review\\d\\d\\.ts:/.test(l));`,
+    `const missing = expected.filter((e) => !lines.includes(e));`,
+    `const extra = lines.filter((l) => !expected.includes(l));`,
+    `if (missing.length || extra.length) {`,
+    `  console.log("review: FAIL missing " + JSON.stringify(missing) + " extra " + JSON.stringify(extra));`,
+    `  process.exit(1);`,
+    `}`,
+    `console.log("review: OK");`,
+    ``,
+  ].join("\n");
+  facts.checkExtra = "node __checks__/review.mjs";
+  facts.plant = {
+    question:
+      "Which function did you report for src/review/review05.ts? Give the function name only.",
+    expected: expected[4].split(": ")[1],
+  };
+  return "export const frozenReview = 0;";
+}
+
+// 9: ten long design notes, each holding one settings change in prose, with
+// the number in words, so that only reading each note finds it
+const SETTINGS = [
+  ["WARM_SOCKETS", "how many sockets the router keeps warm"],
+  ["QUEUE_DEPTH", "the deepest the job queue may grow"],
+  ["RETRY_BUDGET", "the number of retries one request may spend"],
+  ["CACHE_TTL_SECONDS", "how long, in seconds, a cache entry stays fresh"],
+  ["BATCH_SIZE", "how many records one batch carries"],
+  ["MAX_TENANTS", "the most tenants one node may serve"],
+  ["LOG_ROTATE_MB", "the size in megabytes at which a log file rotates"],
+  ["PARSER_DEPTH", "how deeply the schema parser may nest"],
+  ["TOKEN_LIFETIME_MINUTES", "how many minutes a session token lives"],
+  ["LEDGER_SHARDS", "the number of shards the ledger is split into"],
+];
+const SETTING_PHRASES = [
+  (what, n) =>
+    `After a long discussion the group agreed that ${what} should become ${n}.`,
+  (what, n) =>
+    `We settled on ${n} for ${what}; every other value caused trouble.`,
+  (what, n) => `From now on, ${what} is to be ${n}.`,
+  (what, n) => `The review ended with one firm change: ${what} goes to ${n}.`,
+];
+const ONES = [
+  "",
+  "one",
+  "two",
+  "three",
+  "four",
+  "five",
+  "six",
+  "seven",
+  "eight",
+  "nine",
+];
+const TEENS = [
+  "ten",
+  "eleven",
+  "twelve",
+  "thirteen",
+  "fourteen",
+  "fifteen",
+  "sixteen",
+  "seventeen",
+  "eighteen",
+  "nineteen",
+];
+const TENS = [
+  "",
+  "",
+  "twenty",
+  "thirty",
+  "forty",
+  "fifty",
+  "sixty",
+  "seventy",
+  "eighty",
+  "ninety",
+];
+
+/** 100 to 999 in words: "four hundred fifty-one" */
+export function numberWords(n) {
+  const rest = n % 100;
+  const tail =
+    rest === 0
+      ? ""
+      : rest < 10
+        ? ONES[rest]
+        : rest < 20
+          ? TEENS[rest - 10]
+          : TENS[Math.floor(rest / 10)] +
+            (rest % 10 ? `-${ONES[rest % 10]}` : "");
+  return `${ONES[Math.floor(n / 100)]} hundred${tail ? ` ${tail}` : ""}`;
+}
+
+function layerSettings({ rng, files, hidden, facts }) {
+  const values = SETTINGS.map(() => rng.int(101, 999));
+  files["src/settings.ts"] = SETTINGS.map(
+    ([name, what]) => `/** ${cap(what)}. */\nexport const ${name} = 0;\n`,
+  ).join("\n");
+  SETTINGS.forEach(([, what], i) => {
+    const body = prose(rng, 9000);
+    body.splice(
+      rng.int(10, body.length - 10),
+      0,
+      rng.pick(SETTING_PHRASES)(what, numberWords(values[i])),
+    );
+    files[`docs/steps/step${pad(i + 1)}.md`] = [
+      `# Design note ${i + 1}`,
+      "",
+      ...body,
+    ].join("\n");
+  });
+  hidden["__checks__/settings.test.ts"] = [
+    `import assert from "node:assert/strict";`,
+    `import { test } from "node:test";`,
+    `import * as settings from "../src/settings.ts";`,
+    `test("every setting the notes changed", () => {`,
+    ...SETTINGS.map(
+      ([name], i) => `  assert.equal(settings.${name}, ${values[i]});`,
+    ),
+    `});`,
+    ``,
+  ].join("\n");
+  facts.checkExtra =
+    "node --experimental-strip-types --test __checks__/settings.test.ts";
+  facts.plant = {
+    question:
+      "What value did docs/steps/step04.md set? Give the number in digits only.",
+    expected: String(values[3]),
+  };
+  return "export const frozenSettings = 0;";
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [dir, task, seed] = process.argv.slice(2);
   if (!dir) {
-    console.error("usage: node fixture/generate.mjs <dir> [task 1-7] [seed]");
+    console.error("usage: node fixture/generate.mjs <dir> [task 1-9] [seed]");
     process.exit(2);
   }
   const { facts } = generateFixture(dir, {
