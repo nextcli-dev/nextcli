@@ -297,6 +297,24 @@ describe("evaluateToolPolicies for the history tools", () => {
     ).toBe("allowedWithPermission");
   });
 
+  it("reads this session by its label without asking, another id with", async () => {
+    for (const session of ["this session", "This Session"]) {
+      expect(
+        await policyOf(
+          call(BuiltInToolNames.ReadHistory, { from: 3, session }),
+        ),
+      ).toBe("allowedWithoutPermission");
+    }
+    // `this` can be a session's id (cn serve --id this)
+    for (const session of ["this-session", "this"]) {
+      expect(
+        await policyOf(
+          call(BuiltInToolNames.ReadHistory, { from: 3, session }),
+        ),
+      ).toBe("allowedWithPermission");
+    }
+  });
+
   it("keeps a tool the user excluded excluded", async () => {
     expect(
       await policyOf(
