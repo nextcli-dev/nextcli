@@ -11,9 +11,11 @@ import {
   decide,
   DecisionKind,
   type EngineState,
+  foldableTokens,
   hashText,
   initialEngineState,
   isPreparedValid,
+  type JournalSourceItem,
   makeAnchor,
   onCall,
   onCompacted,
@@ -216,20 +218,29 @@ function summaryRequest(
   };
 }
 
-/** Where the folded messages start and end, or undefined for nothing to fold */
+/**
+ * Where the folded messages start and end (no end: nothing to fold), and
+ * what folding them frees, sized as the trigger counts
+ */
 function planGuiCut(
   state: SessionCheckpoint,
   turn: CheckpointTurn,
-): { start: number; cut: number } | undefined {
+): { start: number; cut?: number; foldable: number } {
   const previous = turn.history.findLastIndex((i) => !!i.conversationSummary);
   const start = previous + 1;
   const ratio = anchorRatio(state.anchor);
-  const relative = planCut(turn.history.slice(start), {
+  const items = turn.history.slice(start);
+  const count = (item: JournalSourceItem) =>
+    Math.ceil((sizeOf(item as ChatHistoryItem) / CHARS_PER_TOKEN) * ratio);
+  const relative = planCut(items, {
     tailTokens: tailBudget(policyOf(turn.snapshot)),
-    count: (item) =>
-      Math.ceil((sizeOf(item as ChatHistoryItem) / CHARS_PER_TOKEN) * ratio),
+    count,
   });
-  return relative === undefined ? undefined : { start, cut: start + relative };
+  return {
+    start,
+    cut: relative === undefined ? undefined : start + relative,
+    foldable: foldableTokens(items, relative, count),
+  };
 }
 
 /** The checkpoint text of a summary of the messages from `start` to `cut` */
@@ -310,7 +321,11 @@ export function manualCheckpointRequest(
 
 /**
  * After a response past prepareAt: the summary is asked for while its tools
- * run, from the request just sent, so the provider reads it from its cache
+ * run, from the start of the request just sent, so the provider reads it
+ * from its cache. The turn's history is the session's, with the response:
+ * its tool calls still run, so it is kept, and what the request carried
+ * before it can be folded. Also from the check before a request, past the
+ * threshold while the request still fits.
  */
 export function startCheckpointPreparation(
   messenger: IIdeMessenger,
@@ -320,26 +335,28 @@ export function startCheckpointPreparation(
   if (state.preparation) {
     return;
   }
+  const plan = planGuiCut(state, turn);
   const { kind } = decide(state.engine, {
     tokens: tokensOf(state, turn),
+    foldable: plan.foldable,
     policy: policyOf(turn.snapshot),
     preparation: Preparation.None,
     canPrepare: true,
   });
-  if (kind !== DecisionKind.Prepare && kind !== DecisionKind.Compact) {
+  if (
+    (kind !== DecisionKind.Prepare && kind !== DecisionKind.Compact) ||
+    plan.cut === undefined
+  ) {
     return;
   }
-  const plan = planGuiCut(state, turn);
-  if (!plan) {
-    return;
-  }
+  const cut = plan.cut;
   const preparing: Preparing = {
-    prepared: prepareCheckpoint(turn.history, plan.cut, prefixKeyOf(turn)),
-    messageId: turn.history[plan.cut - 1].message.id,
+    prepared: prepareCheckpoint(turn.history, cut, prefixKeyOf(turn)),
+    messageId: turn.history[cut - 1].message.id,
     ready: false,
     result: Promise.resolve(undefined),
   };
-  preparing.result = summarize(messenger, turn, plan.start, plan.cut).then(
+  preparing.result = summarize(messenger, turn, plan.start, cut).then(
     (text) => {
       preparing.ready = true;
       return text;
@@ -405,11 +422,13 @@ async function unlessStopped<T>(
 }
 
 /**
- * Before a request: at the threshold, commits the prepared checkpoint
- * (waiting for it while it runs) or summarizes now. Whether the history
- * changed, so the caller builds the request again. A failure leaves the
- * conversation as it is, for the request's own fit; so does Stop, at any
- * point.
+ * Before a request: past the threshold, commits a prepared checkpoint that
+ * is ready. While the request still fits under `waitAt` it goes out as it
+ * is: one still running isn't waited for, and one is started if none runs.
+ * From `waitAt` on, it waits for the one running or summarizes now. Whether
+ * the history changed, so the caller builds the request again. A failure
+ * leaves the conversation as it is, for the request's own fit; so does
+ * Stop, at any point.
  */
 export async function checkpointBeforeRequest(
   messenger: IIdeMessenger,
@@ -426,17 +445,34 @@ export async function checkpointBeforeRequest(
   }
   const state = session(turn.sessionId);
   const policy = policyOf(turn.snapshot);
+  // One made for a history that changed since is of no use
+  if (
+    state.preparation &&
+    !isPreparedValid(
+      state.preparation.prepared,
+      turn.history,
+      prefixKeyOf(turn),
+    )
+  ) {
+    dropCheckpointPreparation(messenger, turn.sessionId);
+  }
   const status = !state.preparation
     ? Preparation.None
     : state.preparation.ready
       ? Preparation.Ready
       : Preparation.Running;
+  const plan = planGuiCut(state, turn);
   const { kind } = decide(state.engine, {
     tokens: tokensOf(state, turn),
+    foldable: plan.foldable,
     policy,
     preparation: status,
-    canPrepare: false,
+    canPrepare: true,
   });
+  if (kind === DecisionKind.Prepare) {
+    startCheckpointPreparation(messenger, turn);
+    return false;
+  }
   if (kind === DecisionKind.CommitPrepared && state.preparation) {
     const preparing = state.preparation;
     const settled = await unlessStopped(preparing.result, signal);
@@ -461,11 +497,11 @@ export async function checkpointBeforeRequest(
     return false;
   }
   // Nothing prepared, or it went stale: summarize now
-  const plan = planGuiCut(state, turn);
-  if (!plan) {
+  if (plan.cut === undefined) {
     return false;
   }
-  const messageId = turn.history[plan.cut - 1].message.id;
+  const cut = plan.cut;
+  const messageId = turn.history[cut - 1].message.id;
   const stop = () =>
     void messenger.request("conversation/compact/abort", {
       sessionId: turn.sessionId,
@@ -473,7 +509,7 @@ export async function checkpointBeforeRequest(
     });
   signal.addEventListener("abort", stop, { once: true });
   try {
-    const text = await summarize(messenger, turn, plan.start, plan.cut);
+    const text = await summarize(messenger, turn, plan.start, cut);
     if (signal.aborted) {
       return false;
     }
@@ -490,17 +526,10 @@ export async function checkpointBeforeRequest(
   }
 }
 
-/** After a compaction, the size it left: the engine's no-progress guard */
-export function checkpointCompacted(
-  sessionId: string,
-  snapshot: ContextSnapshot,
-) {
+/** After a compaction: the pause after a failure is over */
+export function checkpointCompacted(sessionId: string) {
   const state = session(sessionId);
-  state.engine = onCompacted(
-    state.engine,
-    Math.ceil(snapshot.used * anchorRatio(state.anchor)),
-    policyOf(snapshot),
-  );
+  state.engine = onCompacted(state.engine);
 }
 
 const PRUNED_MARKER =
@@ -519,4 +548,11 @@ export function withPrunedMarker(messages: ChatMessage[]): ChatMessage[] {
 /** Tests only */
 export function resetCheckpointSessions(): void {
   sessions.clear();
+}
+
+/** Tests only: the summary a session's preparation will give */
+export function checkpointPreparationResult(
+  sessionId: string,
+): Promise<string | undefined> | undefined {
+  return sessions.get(sessionId)?.preparation?.result;
 }

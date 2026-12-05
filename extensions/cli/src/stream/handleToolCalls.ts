@@ -37,6 +37,11 @@ interface HandleToolCallsOptions {
   signal?: AbortSignal;
   /** The permissions tool calls are checked against; the session's by default */
   getPermissions?: ToolPermissionsSource;
+  /**
+   * The step with the tool calls is in the history, its tools not run yet:
+   * the history as the next request will start
+   */
+  onStepAdded?: (history: ChatHistoryItem[]) => void;
 }
 
 function hasReasoning(reasoning: Reasoning | undefined): boolean {
@@ -134,6 +139,7 @@ export async function handleToolCalls(
     reasoning,
     signal,
     getPermissions,
+    onStepAdded,
   } = options;
   const chatHistorySvc = services.chatHistory;
   const useService =
@@ -227,6 +233,7 @@ export async function handleToolCalls(
       reasoning,
     });
   }
+  onStepAdded?.(useService ? chatHistorySvc.getHistory() : chatHistory);
 
   // Cancel calls that repeat the same tool with the same arguments, so a
   // model stuck in a loop gets told instead of re-running the tool

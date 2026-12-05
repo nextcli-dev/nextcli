@@ -6,7 +6,9 @@ import {
   checkpointMessage,
   collectFacts,
   contentText,
+  foldableTokens,
   isCheckpoint,
+  type JournalSourceItem,
   omitToolOutputs,
   planCut,
   readFacts,
@@ -115,6 +117,44 @@ function isContinuePrompt(item: ChatHistoryItem): boolean {
   );
 }
 
+/** Where a checkpoint made now would cut, counted in the provider's tokens */
+function cutOf(input: {
+  chatHistory: ChatHistoryItem[];
+  model: ModelConfig;
+  state: CheckpointState;
+}) {
+  const { model, state } = input;
+  const sent = historySentToModel(input.chatHistory);
+  // Sized in the provider's tokens, as the trigger counts them
+  const ratio = anchorRatio(state.anchor);
+  const count = (item: JournalSourceItem) =>
+    Math.ceil(countChatHistoryTokens([item as ChatHistoryItem], model) * ratio);
+  const cut = planCut(sent, {
+    tailTokens: tailBudget(policyFor(model)),
+    count,
+    canCutAt: (index) => !isContinuePrompt(sent[index]),
+  });
+  return { sent, cut, count };
+}
+
+/**
+ * What a checkpoint made now would free, in the provider's tokens: what its
+ * cut folds. With no cut, a compaction summarizes everything, as legacy;
+ * that counts only when the provider refused the request, never as a reason
+ * to fold a step the model hasn't read yet.
+ */
+export function foldableNow(
+  input: {
+    chatHistory: ChatHistoryItem[];
+    model: ModelConfig;
+    state: CheckpointState;
+  },
+  forced = false,
+): number {
+  const { sent, cut, count } = cutOf(input);
+  return foldableTokens(sent, cut ?? (forced ? sent.length : undefined), count);
+}
+
 /**
  * Where the checkpoint goes: the older messages to summarize and the newest
  * to keep, about 20% of the threshold, never splitting a tool call from its
@@ -127,19 +167,9 @@ export function planCheckpoint(input: {
   state: CheckpointState;
   tools: ChatCompletionTool[];
 }): CheckpointPlan | undefined {
-  const { model, state, tools } = input;
-  const sent = historySentToModel(input.chatHistory);
+  const { model, tools } = input;
+  const { sent, cut } = cutOf(input);
   const policy = policyFor(model);
-  // Sized in the provider's tokens, as the trigger counts them
-  const ratio = anchorRatio(state.anchor);
-  const cut = planCut(sent, {
-    tailTokens: tailBudget(policy),
-    count: (item) =>
-      Math.ceil(
-        countChatHistoryTokens([item as ChatHistoryItem], model) * ratio,
-      ),
-    canCutAt: (index) => !isContinuePrompt(sent[index]),
-  });
   if (cut === undefined) {
     return undefined;
   }

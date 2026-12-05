@@ -3,11 +3,12 @@ import { describe, expect, it } from "vitest";
 import {
   compactionPolicy,
   decide,
+  type DecideInput,
   DecisionKind,
   DecisionReason,
   FAILURE_COOLDOWN_CALLS,
   initialEngineState,
-  MAX_COMPACTIONS_PER_TURN,
+  MAX_FAILED_COMPACTIONS_PER_TURN,
   onCall,
   onCompacted,
   onFailed,
@@ -16,14 +17,17 @@ import {
   type EngineState,
 } from "../../src/index.js";
 
-// threshold 32,616, prepareAt 26,093
+// threshold 32,616, prepareAt 26,093, minFold 6,524, waitAt 40,116
 const policy = compactionPolicy({ window: 64_000, outputReserve: 16_384 });
 const input = (
   tokens: number,
   preparation = Preparation.None,
   canPrepare = true,
-) => ({
+  // Enough to fold, unless a test says otherwise
+  foldable = 20_000,
+): DecideInput => ({
   tokens,
+  foldable,
   policy,
   preparation,
   canPrepare,
@@ -51,18 +55,41 @@ describe("decide", () => {
     });
   });
 
-  it("commits a ready or running preparation at the threshold, and compacts without one", () => {
-    expect(decide(fresh, input(32_616, Preparation.Ready)).kind).toBe(
-      DecisionKind.CommitPrepared,
+  it("commits a ready preparation at the threshold", () => {
+    expect(decide(fresh, input(32_616, Preparation.Ready))).toEqual({
+      kind: DecisionKind.CommitPrepared,
+      reason: DecisionReason.Over,
+    });
+  });
+
+  it("sends the request while a summary is prepared, and awaits it only from waitAt", () => {
+    expect(decide(fresh, input(32_616, Preparation.Running))).toEqual({
+      kind: DecisionKind.None,
+      reason: DecisionReason.Prepared,
+    });
+    expect(decide(fresh, input(40_115, Preparation.Running)).kind).toBe(
+      DecisionKind.None,
     );
-    expect(decide(fresh, input(40_000, Preparation.Running)).kind).toBe(
-      DecisionKind.CommitPrepared,
-    );
-    expect(decide(fresh, input(32_616)).kind).toBe(DecisionKind.Compact);
+    expect(decide(fresh, input(40_116, Preparation.Running))).toEqual({
+      kind: DecisionKind.CommitPrepared,
+      reason: DecisionReason.Over,
+    });
+  });
+
+  it("starts a summary past the threshold while the request fits under waitAt, and compacts now from there", () => {
+    expect(decide(fresh, input(32_616))).toEqual({
+      kind: DecisionKind.Prepare,
+      reason: DecisionReason.Over,
+    });
+    expect(decide(fresh, input(40_116))).toEqual({
+      kind: DecisionKind.Compact,
+      reason: DecisionReason.Over,
+    });
     // The budget check guards background calls, not a needed compaction
-    expect(decide(fresh, input(32_616, Preparation.None, false)).kind).toBe(
-      DecisionKind.Compact,
-    );
+    expect(decide(fresh, input(32_616, Preparation.None, false))).toEqual({
+      kind: DecisionKind.Compact,
+      reason: DecisionReason.Over,
+    });
   });
 
   it("blocks when the policy leaves no room for input", () => {
@@ -73,13 +100,64 @@ describe("decide", () => {
     });
   });
 
-  it("allows at most three compactions in a turn, and a new user message resets the count", () => {
+  it("makes no summary that can't free minFold, and compacts in the same turn once a newer step makes enough foldable", () => {
+    // A fold just made kept only the newest step: nothing else to fold
+    expect(decide(fresh, input(36_000, Preparation.None, true, 0))).toEqual({
+      kind: DecisionKind.Blocked,
+      reason: DecisionReason.NoProgress,
+    });
+    expect(decide(fresh, input(30_000, Preparation.None, true, 6_523))).toEqual(
+      {
+        kind: DecisionKind.None,
+        reason: DecisionReason.NoProgress,
+      },
+    );
+    // The next step came: the large output before it can be folded now
+    expect(
+      decide(fresh, input(66_000, Preparation.None, true, 30_000)),
+    ).toEqual({
+      kind: DecisionKind.Compact,
+      reason: DecisionReason.Over,
+    });
+    expect(
+      decide(fresh, input(30_000, Preparation.None, true, 6_524)).kind,
+    ).toBe(DecisionKind.Prepare);
+  });
+
+  it("folds whatever helps when the provider refused the request, and doesn't defer it", () => {
+    const forced = (
+      tokens: number,
+      preparation: Preparation,
+      foldable = 1,
+    ) => ({
+      ...input(tokens, preparation, true, foldable),
+      forced: true,
+    });
+    expect(decide(fresh, forced(32_616, Preparation.None)).kind).toBe(
+      DecisionKind.Compact,
+    );
+    expect(decide(fresh, forced(32_616, Preparation.Running)).kind).toBe(
+      DecisionKind.CommitPrepared,
+    );
+    expect(decide(fresh, forced(32_616, Preparation.None, 0))).toEqual({
+      kind: DecisionKind.Blocked,
+      reason: DecisionReason.NoProgress,
+    });
+  });
+
+  it("counts failed compactions toward the turn's limit, not successful ones, and a new user message resets it", () => {
     let state: EngineState = fresh;
-    for (let i = 0; i < MAX_COMPACTIONS_PER_TURN; i++) {
-      expect(decide(state, input(33_000)).kind).toBe(DecisionKind.Compact);
-      state = onCompacted(state, 10_000, policy);
+    for (let i = 0; i < 2 * MAX_FAILED_COMPACTIONS_PER_TURN; i++) {
+      expect(decide(state, input(50_000)).kind).toBe(DecisionKind.Compact);
+      state = onCompacted(state);
     }
-    expect(decide(state, input(33_000))).toEqual({
+    for (let i = 0; i < MAX_FAILED_COMPACTIONS_PER_TURN; i++) {
+      state = onFailed(state);
+    }
+    for (let i = 0; i < FAILURE_COOLDOWN_CALLS; i++) {
+      state = onCall(state);
+    }
+    expect(decide(state, input(50_000))).toEqual({
       kind: DecisionKind.Blocked,
       reason: DecisionReason.TurnLimit,
     });
@@ -88,40 +166,29 @@ describe("decide", () => {
       kind: DecisionKind.None,
       reason: DecisionReason.TurnLimit,
     });
-    expect(decide(onUserTurn(state), input(33_000)).kind).toBe(
+    expect(decide(onUserTurn(state), input(50_000)).kind).toBe(
       DecisionKind.Compact,
     );
   });
 
-  it("waits three calls after a failure before compacting again", () => {
+  it("waits three calls after a failure before compacting again, and a compaction ends the wait", () => {
     let state = onFailed(fresh);
-    expect(state.turnCompactions).toBe(1);
+    expect(state.turnFailures).toBe(1);
     for (let i = 0; i < FAILURE_COOLDOWN_CALLS; i++) {
-      expect(decide(state, input(33_000))).toEqual({
+      expect(decide(state, input(50_000))).toEqual({
         kind: DecisionKind.Blocked,
         reason: DecisionReason.Cooldown,
       });
       state = onCall(state);
     }
-    expect(decide(state, input(33_000)).kind).toBe(DecisionKind.Compact);
-  });
-
-  it("stops compacting for the turn when a compaction left the input at or above prepareAt", () => {
-    const stalled = onCompacted(fresh, 26_093, policy);
-    expect(decide(stalled, input(33_000))).toEqual({
-      kind: DecisionKind.Blocked,
-      reason: DecisionReason.NoProgress,
-    });
-    expect(onCompacted(fresh, 26_092, policy).stalled).toBe(false);
-    expect(decide(onUserTurn(stalled), input(33_000)).kind).toBe(
-      DecisionKind.Compact,
-    );
+    expect(decide(state, input(50_000)).kind).toBe(DecisionKind.Compact);
+    expect(onCompacted(onFailed(fresh)).cooldown).toBe(0);
   });
 
   it("never changes the state it is given", () => {
     const state = initialEngineState();
     onFailed(state);
-    onCompacted(state, 30_000, policy);
+    onCompacted(state);
     onCall(onFailed(state));
     expect(state).toEqual(initialEngineState());
   });

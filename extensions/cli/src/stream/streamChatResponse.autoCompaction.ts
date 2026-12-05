@@ -11,10 +11,14 @@ import type { ChatHistoryItem } from "core/index.js";
 import type { ChatCompletionTool } from "openai/resources/chat/completions.mjs";
 import React from "react";
 
+import { foldableNow } from "../checkpoint/compact.js";
 import { isCheckpointMode } from "../checkpoint/mode.js";
 import {
+  allowsPreparation,
   awaitPreparation,
+  dropStale,
   DropReason,
+  maybePrepare,
   preparationStatus,
   tracePreparationUnused,
 } from "../checkpoint/preparation.js";
@@ -178,16 +182,17 @@ function handleCompactionError(
 
 /**
  * Checkpoint mode's trigger: the provider's count of the next request
- * against the threshold, with the engine's limits (three compactions a turn,
- * a pause after a failure, none after one that didn't free enough), and
- * whether a summary is being prepared. A blocked compaction leaves the
- * request to its own fit check.
+ * against the threshold, with the engine's limits (nothing worth folding,
+ * three failures a turn, a pause after a failure), and whether a summary is
+ * being prepared. A blocked compaction leaves the request to its own fit
+ * check.
  */
 function checkpointDecision(
   state: CheckpointState,
   request: Parameters<typeof requestTokens>[1],
-  force = false,
+  options: { foldable: number; force?: boolean; budget?: AgentLoopBudget },
 ): DecisionKind {
+  const { foldable, force = false } = options;
   const policy = policyFor(request.model);
   const counted = requestTokens(state, request);
   // A forced compaction counts as over the threshold
@@ -196,9 +201,11 @@ function checkpointDecision(
     : counted.tokens;
   const decision = decide(state.engine, {
     tokens,
+    foldable,
     policy,
     preparation: preparationStatus(state),
-    canPrepare: false,
+    canPrepare: allowsPreparation(request.model, tokens, options.budget),
+    forced: force,
   });
   if (decision.reason === DecisionReason.InvalidPolicy) {
     throw new Error(noInputRoomMessage(policy.outputReserve, policy.window));
@@ -213,6 +220,7 @@ function checkpointDecision(
         reason: decision.reason,
         tokensBefore: tokens,
         source: counted.source,
+        foldable,
       },
       { ts: Date.now() },
     );
@@ -220,6 +228,7 @@ function checkpointDecision(
   logger.debug("Checkpoint compaction check", {
     tokens,
     source: counted.source,
+    foldable,
     threshold: policy.threshold,
     decision: decision.kind,
     reason: decision.reason,
@@ -231,9 +240,12 @@ type Prepared = Awaited<ReturnType<typeof awaitPreparation>>;
 
 /**
  * Whether checkpoint mode compacts now, with the prepared summary to commit
- * when one is ready and still fits the history: awaited while it runs
- * (Escape stops the wait, and nothing changes). One that failed (the engine
- * then pauses) or went stale is decided on again without it.
+ * when one is ready and still fits the history. Past the threshold, while
+ * the request still fits under `waitAt`, it goes out as it is: a summary
+ * still being prepared isn't awaited, and one is started if none runs. From
+ * `waitAt` on, one still running is awaited (Escape stops the wait, and
+ * nothing changes). One that failed (the engine then pauses) or went stale
+ * is decided on again without it.
  */
 async function checkpointGate(
   state: CheckpointState,
@@ -241,18 +253,31 @@ async function checkpointGate(
     chatHistory: ChatHistoryItem[];
     followedBy?: ChatHistoryItem[];
     model: ModelConfig;
+    llmApi: BaseLlmApi;
     systemMessage: string;
     tools: ChatCompletionTool[];
     force?: boolean;
     signal?: AbortSignal;
+    budget?: AgentLoopBudget;
   },
 ): Promise<{ compact: boolean; prepared?: Prepared }> {
-  const { followedBy, force, signal, ...request } = input;
+  const { followedBy, force, signal, budget, llmApi, ...request } = input;
+  dropStale(state, request);
   const next = {
     ...request,
     chatHistory: [...request.chatHistory, ...(followedBy ?? [])],
   };
-  let kind = checkpointDecision(state, next, force);
+  const decideNow = () =>
+    checkpointDecision(state, next, {
+      foldable: foldableNow({ ...request, state }, force),
+      force,
+      budget,
+    });
+  let kind = decideNow();
+  if (kind === DecisionKind.Prepare) {
+    maybePrepare({ ...request, state, llmApi, signal, budget });
+    return { compact: false };
+  }
   if (kind !== DecisionKind.CommitPrepared) {
     return { compact: kind === DecisionKind.Compact };
   }
@@ -263,7 +288,7 @@ async function checkpointGate(
   if (prepared) {
     return { compact: true, prepared };
   }
-  kind = checkpointDecision(state, next, force);
+  kind = decideNow();
   return { compact: kind === DecisionKind.Compact };
 }
 
@@ -320,10 +345,12 @@ export async function handleAutoCompaction(
       chatHistory,
       followedBy,
       model,
+      llmApi,
       systemMessage,
       tools,
       force: options.force,
       signal: abortController?.signal,
+      budget: options.budget,
     });
     if (!gate.compact) {
       return { chatHistory, compactionIndex: null, wasCompacted: false };
@@ -374,17 +401,7 @@ export async function handleAutoCompaction(
     result ??= await compact();
 
     if (checkpoint) {
-      const after = requestTokens(checkpoint, {
-        chatHistory: [...result.compactedHistory, ...(followedBy ?? [])],
-        model,
-        systemMessage,
-        tools,
-      });
-      checkpoint.engine = onCompacted(
-        checkpoint.engine,
-        after.tokens,
-        policyFor(model),
-      );
+      checkpoint.engine = onCompacted(checkpoint.engine);
     }
 
     // Callers write the result through the history service once this

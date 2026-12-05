@@ -45,7 +45,9 @@ const readCall = (n: number, file: string) => ({
 });
 
 const isSummaryRequest = (messages: Message[]) =>
-  String(messages.at(-1)?.content ?? "").includes("Write a checkpoint");
+  /Write a (new )?checkpoint/.test(String(messages.at(-1)?.content ?? ""));
+
+const text = (messages: Message[]) => JSON.stringify(messages);
 
 // Checkpoint compaction through the built cn: a small window, three large
 // tool results, and a mock provider that records every request
@@ -108,7 +110,7 @@ describe("E2E: checkpoint compaction", () => {
     return { result, events };
   }
 
-  it("prepares the checkpoint while a tool runs and commits it with the steps since its cut verbatim", async () => {
+  it("prepares the checkpoint while a tool runs, sends on without waiting for it, and commits it with the steps since its cut verbatim", async () => {
     mockServer = await setupMockLLMTest(context, {
       customHandler: (req, res) => {
         let body = "";
@@ -121,9 +123,7 @@ describe("E2E: checkpoint compaction", () => {
             return;
           }
           const reads = messages.filter((m) => m.role === "tool").length;
-          const done = messages.some((m) =>
-            String(m.content ?? "").includes("[Checkpoint]"),
-          );
+          const done = text(messages).includes("[Checkpoint]");
           // The provider's count runs above cn's estimate, as on Qwen
           const promptTokens = 1_500 + reads * 2_000;
           if (done) {
@@ -145,17 +145,25 @@ describe("E2E: checkpoint compaction", () => {
     expect(summaryAt).toBeGreaterThan(0);
     const summaryRequest = requests[summaryAt];
     const before = requests[summaryAt - 1];
-    const after = requests[summaryAt + 1];
 
-    // The summary request is (a start of) the previous request plus the
-    // instruction, so the provider reads it from its cache
+    // Made while b.log was read: the request that read a.log, a start of
+    // which the provider reads from its cache, then the instruction. The
+    // step reading b.log was still running, so it stays out.
     const folded = summaryRequest.slice(0, -1);
     expect(folded).toEqual(before.slice(0, folded.length));
-    expect(JSON.stringify(folded)).toContain("A_LOG_START");
+    expect(text(folded)).toContain("A_LOG_START");
+    expect(text(folded)).not.toContain("B_LOG_START");
 
-    // Prepared past prepareAt while c.log was read: the next request is the
-    // system prompt, the checkpoint, then every step since the cut verbatim,
-    // the one the tool added since included
+    // The next request went out while the summary was made, as it was
+    const sentOn = requests[summaryAt + 1];
+    expect(isSummaryRequest(sentOn)).toBe(false);
+    expect(text(sentOn)).not.toContain("[Checkpoint]");
+
+    // Then committed: the system prompt, the checkpoint, and every step since
+    // the cut verbatim, the ones the tools added since included
+    const after = requests.find(
+      (m) => !isSummaryRequest(m) && text(m).includes("[Checkpoint]"),
+    )!;
     expect(after[1].role).toBe("user");
     expect(String(after[1].content)).toContain("[Checkpoint]");
     expect(String(after[1].content)).toContain("CHECKPOINT_SUMMARY");
@@ -167,12 +175,11 @@ describe("E2E: checkpoint compaction", () => {
       "assistant",
       "tool",
     ]);
-    expect(JSON.stringify(kept)).toContain("B_LOG_START");
-    expect(JSON.stringify(kept)).toContain("C_LOG_START");
-    expect(JSON.stringify(folded)).not.toContain("C_LOG_START");
-    expect(JSON.stringify(after)).not.toContain("A_LOG_START");
+    expect(text(kept)).toContain("B_LOG_START");
+    expect(text(kept)).toContain("C_LOG_START");
+    expect(text(after)).not.toContain("A_LOG_START");
     // No "continue from the summary" turn: the model goes on from the tail
-    expect(JSON.stringify(after)).not.toContain("Continue from where");
+    expect(text(after)).not.toContain("Continue from where");
 
     const compaction = events.find(
       (e) => e.name === "context.compaction" && e.attrs.outcome === "compacted",
@@ -180,13 +187,13 @@ describe("E2E: checkpoint compaction", () => {
     expect(compaction.attrs).toMatchObject({
       mode: "checkpoint",
       trigger: "prepared",
+      ready: true,
       foldedMessages: expect.any(Number),
       keptMessages: expect.any(Number),
     });
     const summaryCalls = events.filter(
       (e) => e.name === "llm.request" && e.attrs.purpose === "summary",
     );
-    expect(summaryCalls).toHaveLength(1);
     // The background call and the commit name the same preparation
     expect(summaryCalls[0].attrs.preparation).toBe(
       compaction.attrs.preparation,
@@ -213,6 +220,72 @@ describe("E2E: checkpoint compaction", () => {
     // Folded (recall reads it back) and kept, each written once
     expect(puts("A_LOG_START")).toHaveLength(1);
     expect(puts("C_LOG_START")).toHaveLength(1);
+  }, 70000);
+
+  // The eval's task 5 at a small scale: every log the model reads is larger
+  // than the room a fold keeps, so each fold can only free the log read
+  // before. A fold that kept one used to end compaction for the whole run.
+  it("folds each large log once the model has read it, so no request has to be cut to fit", async () => {
+    for (const name of ["d", "e", "f"]) {
+      await fs.writeFile(
+        path.join(context.testDir, `${name}.log`),
+        `${name.toUpperCase()}_LOG_START\n${` line ${name}`.repeat(1_500)}\n`,
+      );
+    }
+    let step = 0;
+    mockServer = await setupMockLLMTest(context, {
+      customHandler: (req, res) => {
+        let body = "";
+        req.on("data", (data) => (body += data));
+        req.on("end", () => {
+          const { messages } = JSON.parse(body) as { messages: Message[] };
+          requests.push(messages);
+          // About cn's own count of the request, tools included
+          const promptTokens = Math.ceil(body.length / 3.5);
+          if (isSummaryRequest(messages)) {
+            sse(res, { content: SUMMARY }, promptTokens);
+            return;
+          }
+          // Folds take the earlier calls out of the request: count steps
+          const read = step++;
+          if (read === 3) {
+            sse(res, { content: "All three logs read. DONE" }, promptTokens);
+          } else {
+            sse(res, readCall(read + 1, `${"def"[read]}.log`), promptTokens);
+          }
+        });
+      },
+    });
+    await smallWindow();
+
+    const { result, events } = await run();
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("DONE");
+    const compactions = events.filter((e) => e.name === "context.compaction");
+    // One fold per log the model went past, each prepared while a tool ran
+    const done = compactions.filter((e) => e.attrs.outcome === "compacted");
+    expect(done.length).toBeGreaterThanOrEqual(2);
+    expect(done.every((e) => e.attrs.trigger === "prepared")).toBe(true);
+    // Blocked only while the newest log is all a fold could free (minFold
+    // is 1,120 at this window), never once the model went past it
+    const blocked = compactions.filter((e) => e.attrs.outcome === "blocked");
+    expect(blocked.every((e) => e.attrs.foldable < 1_120)).toBe(true);
+    // No request was cut to fit the window
+    const conversation = requests.filter((m) => !isSummaryRequest(m));
+    for (const messages of conversation) {
+      expect(text(messages)).not.toContain(
+        "characters of tool output truncated",
+      );
+      expect(text(messages)).not.toContain(
+        "left out to fit the context window",
+      );
+    }
+    // The last request: the newest log verbatim, the older ones folded
+    const last = conversation.at(-1)!;
+    expect(text(last)).toContain("F_LOG_START");
+    expect(text(last)).not.toContain("D_LOG_START");
+    expect(text(last)).not.toContain("E_LOG_START");
   }, 70000);
 
   // Bodies as each provider sends them. DashScope's code is the one it uses

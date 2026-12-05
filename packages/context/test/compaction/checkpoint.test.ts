@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyCheckpoint,
   compactionPolicy,
+  foldableTokens,
   isPreparedValid,
   planCut,
   prepareCheckpoint,
@@ -106,6 +107,35 @@ describe("planCut", () => {
     expect(
       tailBudget(compactionPolicy({ window: 64_000, outputReserve: 16_384 })),
     ).toBe(6_523);
+  });
+});
+
+describe("foldableTokens", () => {
+  it("counts what the cut folds, without an earlier checkpoint, which is summarized again", () => {
+    const items = [
+      checkpoint(big(50)),
+      reply(big(40)),
+      user(big(10)),
+      reply(big(10)),
+    ];
+    expect(planCut(items, { tailTokens: 1_000, count })).toBe(2);
+    expect(foldableTokens(items, 2, count)).toBe(40);
+    expect(
+      foldableTokens([user(big(30)), reply(big(20)), user("x")], 2, count),
+    ).toBe(50);
+  });
+
+  it("is nothing when the newest step is all a fold would keep, until a newer step comes", () => {
+    const tail = { tailTokens: 6_524, count };
+    // A fold kept only the large output the model read last
+    const after = [
+      checkpoint("s"),
+      step("Read", { path: "a.log" }, big(30_000)),
+    ];
+    expect(foldableTokens(after, planCut(after, tail), count)).toBe(0);
+    // The next step makes it foldable
+    const next = [...after, step("Read", { path: "b.log" }, big(30_000))];
+    expect(foldableTokens(next, planCut(next, tail), count)).toBe(30_000);
   });
 });
 

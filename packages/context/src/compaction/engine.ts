@@ -1,7 +1,7 @@
 import type { CompactionPolicy } from "./policy.js";
 
-/** At most this many compactions (done or failed) per user turn */
-export const MAX_COMPACTIONS_PER_TURN = 3;
+/** At most this many failed compactions per user turn */
+export const MAX_FAILED_COMPACTIONS_PER_TURN = 3;
 /** Model calls to wait after a failed compaction before trying again */
 export const FAILURE_COOLDOWN_CALLS = 3;
 
@@ -16,7 +16,10 @@ export enum DecisionKind {
   None = "none",
   /** Start preparing a summary in the background */
   Prepare = "prepare",
-  /** At the threshold with a preparation: commit it, awaiting it if it still runs */
+  /**
+   * Commit the preparation: a ready one, or one still running when the
+   * request can't go out without it (awaited)
+   */
   CommitPrepared = "commitPrepared",
   /** At the threshold with no preparation: compact now */
   Compact = "compact",
@@ -29,6 +32,7 @@ export enum DecisionReason {
   InvalidPolicy = "invalid-policy",
   TurnLimit = "turn-limit",
   Cooldown = "cooldown",
+  /** Nothing the history holds now is worth a summary call */
   NoProgress = "no-progress",
   /** A preparation already exists */
   Prepared = "prepared",
@@ -45,32 +49,43 @@ export interface Decision {
 
 /** Per-session engine state. Plain data: the transitions return new objects. */
 export interface EngineState {
-  /** Compactions done or failed since the last user message */
-  turnCompactions: number;
+  /** Compactions that failed since the last user message */
+  turnFailures: number;
   /** Model calls left before compaction may be tried again */
   cooldown: number;
-  /** The last compaction left the input at or above `prepareAt` */
-  stalled: boolean;
 }
 
 export function initialEngineState(): EngineState {
-  return { turnCompactions: 0, cooldown: 0, stalled: false };
+  return { turnFailures: 0, cooldown: 0 };
 }
 
 export interface DecideInput {
   /** The next request's input tokens (anchored where possible) */
   tokens: number;
+  /**
+   * What a compaction now would free, in the units of `tokens`: the items
+   * its cut folds, an earlier checkpoint left out (`foldableTokens`)
+   */
+  foldable: number;
   policy: CompactionPolicy;
   preparation: Preparation;
   /** Whether the host's limits allow a background summary call */
   canPrepare: boolean;
+  /**
+   * The provider refused the request as too long: any fold may help, and
+   * the request can't go out without one
+   */
+  forced?: boolean;
 }
 
-function limit(state: EngineState): DecisionReason | undefined {
-  if (state.stalled) {
+function limit(
+  state: EngineState,
+  input: DecideInput,
+): DecisionReason | undefined {
+  if (input.foldable < (input.forced ? 1 : input.policy.minFold)) {
     return DecisionReason.NoProgress;
   }
-  if (state.turnCompactions >= MAX_COMPACTIONS_PER_TURN) {
+  if (state.turnFailures >= MAX_FAILED_COMPACTIONS_PER_TURN) {
     return DecisionReason.TurnLimit;
   }
   if (state.cooldown > 0) {
@@ -81,10 +96,15 @@ function limit(state: EngineState): DecisionReason | undefined {
 
 /**
  * What to do before the next request. Below `prepareAt` nothing; from it,
- * prepare a summary in the background; at the threshold, commit the
- * preparation or compact. The limits (per turn, after a failure, after a
- * compaction that didn't get below `prepareAt`) turn a needed compaction
- * into `Blocked`, so a host can't compact in a loop.
+ * prepare a summary in the background. At the threshold, commit a ready
+ * preparation; while the request still fits under `waitAt`, send it and let
+ * the summary finish (starting one if none runs); from `waitAt` on, await
+ * the preparation or compact now.
+ *
+ * The limits turn a needed compaction into `Blocked`, so a host can't
+ * compact in a loop: nothing worth folding (a fold just made leaves only
+ * the newest step, until the next one arrives), three failures in a user
+ * turn, and the pause after a failure.
  */
 export function decide(state: EngineState, input: DecideInput): Decision {
   const { tokens, policy, preparation, canPrepare } = input;
@@ -94,10 +114,21 @@ export function decide(state: EngineState, input: DecideInput): Decision {
   if (tokens < policy.prepareAt) {
     return { kind: DecisionKind.None, reason: DecisionReason.Below };
   }
-  const limited = limit(state);
+  const limited = limit(state, input);
   if (tokens >= policy.threshold) {
     if (limited) {
       return { kind: DecisionKind.Blocked, reason: limited };
+    }
+    if (preparation === Preparation.Ready) {
+      return { kind: DecisionKind.CommitPrepared, reason: DecisionReason.Over };
+    }
+    if (tokens < policy.waitAt && !input.forced) {
+      if (preparation === Preparation.Running) {
+        return { kind: DecisionKind.None, reason: DecisionReason.Prepared };
+      }
+      if (canPrepare) {
+        return { kind: DecisionKind.Prepare, reason: DecisionReason.Over };
+      }
     }
     return preparation === Preparation.None
       ? { kind: DecisionKind.Compact, reason: DecisionReason.Over }
@@ -116,7 +147,7 @@ export function decide(state: EngineState, input: DecideInput): Decision {
 
 /** A new user message: the per-turn limits start over */
 export function onUserTurn(state: EngineState): EngineState {
-  return { ...state, turnCompactions: 0, cooldown: 0, stalled: false };
+  return { ...state, turnFailures: 0, cooldown: 0 };
 }
 
 /** A model call of the conversation (not a summary call) */
@@ -124,24 +155,16 @@ export function onCall(state: EngineState): EngineState {
   return { ...state, cooldown: Math.max(0, state.cooldown - 1) };
 }
 
-/** A compaction committed; `after` is the input it left */
-export function onCompacted(
-  state: EngineState,
-  after: number,
-  policy: CompactionPolicy,
-): EngineState {
-  return {
-    turnCompactions: state.turnCompactions + 1,
-    cooldown: 0,
-    stalled: after >= policy.prepareAt,
-  };
+/** A compaction committed: the pause after a failure is over */
+export function onCompacted(state: EngineState): EngineState {
+  return { ...state, cooldown: 0 };
 }
 
 /** A compaction failed or was rejected; it counts toward the turn's limit */
 export function onFailed(state: EngineState): EngineState {
   return {
     ...state,
-    turnCompactions: state.turnCompactions + 1,
+    turnFailures: state.turnFailures + 1,
     cooldown: FAILURE_COOLDOWN_CALLS,
   };
 }

@@ -121,6 +121,30 @@ const checklistStep = (checklist: string): ChatHistoryItem => {
   } as unknown as ChatHistoryItem;
 };
 
+/** A Read that ran, its output on the item, or one whose tools run now (cn) */
+const readStep = (output: string, status = "done"): ChatHistoryItem => {
+  const toolCall = {
+    id: `call-read-${status}`,
+    type: "function",
+    function: { name: "Read", arguments: '{"filepath":"app.log"}' },
+  };
+  return {
+    message: { role: "assistant", content: "", toolCalls: [toolCall] },
+    contextItems: [],
+    toolCallStates: [
+      {
+        toolCallId: toolCall.id,
+        toolCall,
+        status,
+        parsedArgs: { filepath: "app.log" },
+        ...(status === "done" && {
+          output: [{ name: "Read", description: "", content: output }],
+        }),
+      },
+    ],
+  } as unknown as ChatHistoryItem;
+};
+
 // threshold 14,400 and prepareAt 11,520; tail 2,880
 const model = {
   name: "small",
@@ -222,8 +246,9 @@ describe("checkpoint preparation", () => {
   const prepare = (llmApi: BaseLlmApi, extra = {}) =>
     maybePrepare({ ...shape, state, chatHistory: history, llmApi, ...extra });
 
+  // Past waitAt (16,200): the request can't go out without a compaction
   const commit = (llmApi: BaseLlmApi, items = grown, extra = {}) => {
-    measured(state, items, 15_000, extra);
+    measured(state, items, 17_000, extra);
     return handleAutoCompaction(items, model, llmApi, {
       isHeadless: true,
       ...shape,
@@ -265,9 +290,35 @@ describe("checkpoint preparation", () => {
       outcome: "compacted",
       ready: true,
     });
-    // It counts toward the turn's compactions
-    expect(state.engine.turnCompactions).toBe(1);
+    // Only failures count toward the turn's limit
+    expect(state.engine.turnFailures).toBe(0);
     expect(state.preparation).toBeUndefined();
+  });
+
+  it("folds the output the request just sent carried, and keeps the step whose tools run now", async () => {
+    // The request just sent ended with a large output; the answer to it
+    // called another tool, still running
+    const sent = [
+      user("Fix the TASK_MARKER bug"),
+      assistant(words("plan", 200)),
+      readStep(words("LOGLINE", 6_000)),
+    ];
+    const running = readStep("", "generated");
+    measured(state, sent, 12_000);
+    const llmApi = summaryProvider();
+
+    maybePrepare({ ...shape, state, chatHistory: [...sent, running], llmApi });
+
+    expect(state.preparation?.plan.tail).toEqual([running]);
+    await state.preparation!.result;
+    const body = vi.mocked(llmApi.chatCompletionStream).mock.calls[0][0];
+    expect(JSON.stringify(body)).toContain("LOGLINE");
+
+    // From the request alone, the newest output is all a fold could free
+    const alone = createCheckpointState();
+    measured(alone, sent, 12_000);
+    maybePrepare({ ...shape, state: alone, chatHistory: sent, llmApi });
+    expect(alone.preparation).toBeUndefined();
   });
 
   it("puts a Checklist written while it was prepared into the committed facts", async () => {
@@ -291,7 +342,11 @@ describe("checkpoint preparation", () => {
   it.each([
     [
       "an edit inside what it summarizes",
-      () => [history[0], assistant("edited"), ...grown.slice(2)],
+      () => [
+        history[0],
+        assistant(`${words("reasoning", 6_000)} edited`),
+        ...grown.slice(2),
+      ],
       {},
     ],
     [
@@ -353,7 +408,7 @@ describe("checkpoint preparation", () => {
 
     const result = await commit(llmApi, [
       history[0],
-      assistant("edited"),
+      assistant(`${words("reasoning", 6_000)} edited`),
       ...grown.slice(2),
     ]);
 
@@ -363,6 +418,32 @@ describe("checkpoint preparation", () => {
       trigger: "auto",
       outcome: "compacted",
     });
+  });
+
+  it("sends the request without waiting for a summary still running while it fits under waitAt", async () => {
+    measured(state, history, 12_000);
+    let started = () => {};
+    const inFlight = new Promise<void>((resolve) => (started = resolve));
+    const llmApi = stalledProvider(started);
+    prepare(llmApi);
+    await inFlight;
+    const running = state.preparation;
+
+    // Past the threshold (14,400), under waitAt (16,200)
+    measured(state, grown, 15_000);
+    const result = await handleAutoCompaction(grown, model, llmApi, {
+      isHeadless: true,
+      ...shape,
+      checkpoint: state,
+    });
+
+    expect(result).toMatchObject({ wasCompacted: false, chatHistory: grown });
+    expect(state.preparation).toBe(running);
+    expect(calls(llmApi)).toBe(1);
+    expect(trace.events.some((e) => e.name === "context.compaction")).toBe(
+      false,
+    );
+    running!.cancel();
   });
 
   it("compacts now when the prepared checkpoint doesn't fit, without counting a failed compaction", async () => {
@@ -538,7 +619,7 @@ describe("checkpoint preparation", () => {
       loop.responded(
         { ...shape, chatHistory: history, llmApi: stalledProvider() },
         1,
-      );
+      )?.(history);
       const preparation = sessionCheckpointState().preparation!;
       loop.end();
       // The TUI aborts a finished turn's controller
@@ -587,7 +668,7 @@ describe("checkpoint preparation", () => {
       // step from preparing
       state = sessionCheckpointState();
       state.engine = onFailed(state.engine);
-      loop.responded({ ...shape, chatHistory: history, llmApi }, 1);
+      loop.responded({ ...shape, chatHistory: history, llmApi }, 1)?.(history);
       expect(state.preparation).toBeUndefined();
 
       // The calls after it end the pause; the last one fails (a 5xx, a 429)
@@ -615,7 +696,7 @@ describe("checkpoint preparation", () => {
       measured(state, long, count(long));
       const llmApi = summaryProvider();
       const loop = loopOf();
-      loop.responded({ ...shape, chatHistory: long, llmApi }, 1);
+      loop.responded({ ...shape, chatHistory: long, llmApi }, 1)?.(long);
       await state.preparation!.result;
       const { chatHistory: after } = await commit(llmApi, [
         ...long,
@@ -648,7 +729,7 @@ describe("checkpoint preparation", () => {
         budget: undefined as unknown as AgentLoopBudget,
       });
       // A response with tool calls: prepared while they run
-      loop.responded({ ...shape, chatHistory: history, llmApi }, 1);
+      loop.responded({ ...shape, chatHistory: history, llmApi }, 1)?.(history);
       expect(sessionCheckpointState().preparation).toBeDefined();
       loop.end();
 

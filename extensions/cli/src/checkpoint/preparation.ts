@@ -27,7 +27,7 @@ import { registerAbortController } from "../util/abortRegistry.js";
 import { logger } from "../util/logger.js";
 import { historySentToModel } from "../util/tokenizer.js";
 
-import { type CheckpointPlan, planCheckpoint } from "./compact.js";
+import { type CheckpointPlan, foldableNow, planCheckpoint } from "./compact.js";
 import { isCheckpointMode } from "./mode.js";
 import {
   type CheckpointState,
@@ -73,7 +73,10 @@ export interface CheckpointPreparation {
 
 export interface PrepareRequest {
   state: CheckpointState;
-  /** The history of the request just sent: the summary request extends it */
+  /**
+   * The history of the request just sent, with the step whose tools run now
+   * when there is one: the summary request extends the request just sent
+   */
   chatHistory: ChatHistoryItem[];
   model: ModelConfig;
   llmApi: BaseLlmApi;
@@ -113,7 +116,7 @@ export function preparationStatus(state: CheckpointState): Preparation {
  * prefix changed since it started (an undo, an edit, a model or mode
  * switch, a manual /compact)
  */
-function dropStale(
+export function dropStale(
   state: CheckpointState,
   request: Pick<
     PrepareRequest,
@@ -132,12 +135,33 @@ function dropStale(
 }
 
 /**
- * Starts preparing a checkpoint when the request just sent is past
- * `prepareAt` (or already over the threshold: it starts now rather than at
- * the commit), none is running for this history, the engine's limits allow
- * a compaction and the run's limits leave room for the call. Not awaited:
- * the summary is made while the tools run, or between messages in the TUI
- * and `cn serve`, from the prefix the provider cached moments earlier.
+ * Whether the run's limits leave room for a summary call beside its own: at
+ * most a request of `tokens`, with the summary's output on top
+ */
+export function allowsPreparation(
+  model: ModelConfig,
+  tokens: number,
+  budget: AgentLoopBudget | undefined,
+): boolean {
+  const output = summaryOutputCap(summaryBudget(policyFor(model)));
+  return (
+    budget?.allowsBackgroundCall({
+      tokens: tokens + output,
+      cost: estimateFinalAnswerCost(model, tokens, output),
+    }) ?? true
+  );
+}
+
+/**
+ * Starts preparing a checkpoint when the request is past `prepareAt` (or
+ * already over the threshold: it starts now rather than at the commit), none
+ * is running for this history, enough of it can be folded, the engine's
+ * limits allow a compaction and the run's limits leave room for the call.
+ * Not awaited: the summary is made while the tools run, or between messages
+ * in the TUI and `cn serve`, from the prefix the provider cached moments
+ * earlier. While tools run, the history ends with the step that called them:
+ * still running, so it is kept, and the output the model read before it can
+ * be folded.
  */
 export function maybePrepare(request: PrepareRequest): void {
   const { state, model, chatHistory, systemMessage, tools } = request;
@@ -148,19 +172,13 @@ export function maybePrepare(request: PrepareRequest): void {
   if (state.preparation) {
     return;
   }
-  const policy = policyFor(model);
   const shape = { model, chatHistory, systemMessage, tools };
   const tokens = requestTokens(state, shape).tokens;
-  // At most the request's size, with the summary's output on top
-  const output = summaryOutputCap(summaryBudget(policy));
-  const canPrepare =
-    request.budget?.allowsBackgroundCall({
-      tokens: tokens + output,
-      cost: estimateFinalAnswerCost(model, tokens, output),
-    }) ?? true;
+  const canPrepare = allowsPreparation(model, tokens, request.budget);
   const { kind } = decide(state.engine, {
     tokens,
-    policy,
+    foldable: foldableNow({ chatHistory, model, state }),
+    policy: policyFor(model),
     preparation: Preparation.None,
     canPrepare,
   });
@@ -335,10 +353,17 @@ export interface CheckpointRun {
   /** Before each of the run's model calls: ends the pause after a failure */
   nextCall(): void;
   /**
-   * A response came back for this request: with tool calls, the summary is
-   * prepared while they run
+   * A response came back for this request. With tool calls, the hook to
+   * call once the step that made them is in the history, before they run:
+   * the summary is prepared while they run, from that history (the step
+   * still runs, so it is kept, and the output the request carried before it
+   * can be folded). With none, the request is kept for a preparation between
+   * messages.
    */
-  responded(request: RequestShape, toolCalls: number): void;
+  responded(
+    request: RequestShape,
+    toolCalls: number,
+  ): ((history: ChatHistoryItem[]) => void) | undefined;
   /**
    * The run ended. The TUI and cn serve keep the preparation for the next
    * message, and the end of the turn doesn't stop it (the TUI aborts a
@@ -376,10 +401,18 @@ export function startCheckpointLoop(input: {
     responded: (request, toolCalls) => {
       // A final answer's request: the one to prepare from between messages
       last = toolCalls === 0 ? request : undefined;
-      if (state && toolCalls > 0) {
-        const { signal, budget } = input;
-        maybePrepare({ ...request, state, signal, budget });
+      if (!state || toolCalls === 0) {
+        return undefined;
       }
+      const { signal, budget } = input;
+      return (history) =>
+        maybePrepare({
+          ...request,
+          chatHistory: history,
+          state,
+          signal,
+          budget,
+        });
     },
     end: () => {
       if (!state) {
