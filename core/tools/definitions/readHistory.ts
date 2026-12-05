@@ -1,4 +1,5 @@
 import { ToolPolicy } from "@continuedev/terminal-security";
+import { isCurrentSessionLabel } from "@nextcli/context";
 import { Tool } from "../..";
 import { BUILT_IN_GROUP_NAME, BuiltInToolNames } from "../builtIn";
 
@@ -30,7 +31,7 @@ export const readHistoryTool: Tool = {
         session: {
           type: "string",
           description:
-            "The session id from a search_history result. Leave out to read this conversation; reading another one asks the user first",
+            "The session id from a search_history result. Leave out (or pass 'this session') to read this conversation; reading another one asks the user first",
         },
         from: {
           type: "number",
@@ -63,13 +64,13 @@ export const readHistoryTool: Tool = {
     basePolicy: ToolPolicy,
     parsedArgs: Record<string, unknown>,
   ): ToolPolicy => {
-    // A session named here is another one: search_history shows "this
-    // session" for the open one, and the call leaves `session` out for it
+    // A session named here is another one, except the label search_history
+    // shows for the open one, which models pass back
     const session = parsedArgs?.session;
     if (
       basePolicy === "allowedWithoutPermission" &&
       typeof session === "string" &&
-      session.trim() !== ""
+      !isCurrentSessionLabel(session)
     ) {
       return "allowedWithPermission";
     }

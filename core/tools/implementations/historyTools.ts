@@ -1,6 +1,7 @@
 import * as path from "node:path";
 
 import { redactSecretText } from "@continuedev/terminal-security";
+import { CURRENT_SESSION_LABEL, isCurrentSessionLabel } from "@nextcli/context";
 import type { HistoryStore } from "@nextcli/context/history-store";
 
 import { ContextItem, ToolExtras } from "../..";
@@ -116,7 +117,7 @@ export const searchHistoryImpl: ToolImpl = async (args, extras) => {
   const lines = result.hits.map((hit) => {
     const where =
       hit.sessionId === extras.sessionId
-        ? "this session"
+        ? CURRENT_SESSION_LABEL
         : `session ${hit.sessionId} (${new Date(hit.ts).toISOString().slice(0, 10)})`;
     const state = describeState(hit.state);
     const what = [hit.role, hit.tool].filter(Boolean).join(" ");
@@ -169,7 +170,7 @@ export const readHistoryImpl: ToolImpl = async (args, extras) => {
   const name = "Read History";
   // Before anything else: the outline path must not skip this check
   const sessionId =
-    typeof args?.session === "string" && args.session.trim()
+    typeof args?.session === "string" && !isCurrentSessionLabel(args.session)
       ? args.session.trim()
       : extras.sessionId;
   if (!sessionId) {

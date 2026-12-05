@@ -318,6 +318,26 @@ describe("search_history and read_history", () => {
     ).toMatch(/^Error: .*not a session id/);
   });
 
+  it.each(["this session", "This Session", "this"])(
+    "read_history reads the current session for the label search_history prints (%j)",
+    async (label) => {
+      const sessionId = uuidv4();
+      save(sessionId, [item("user", "first ask"), item("assistant", "answer")]);
+
+      const found = await search({ query: "answer" }, extrasFor(sessionId));
+      expect(found).toMatch(/^this session #1 /);
+      expect(
+        await read({ session: label, from: 1 }, extrasFor(sessionId)),
+      ).toBe(await read({ from: 1 }, extrasFor(sessionId)));
+      expect(
+        await read({ session: label, from: 1 }, extrasFor(sessionId)),
+      ).toContain("answer");
+      expect(
+        await read({ session: label, outline: true }, extrasFor(sessionId)),
+      ).toContain("first ask");
+    },
+  );
+
   it("rejects a session id that is not a file name", async () => {
     expect(
       await read({ session: "../x", from: 0 }, extrasFor(uuidv4())),
@@ -353,6 +373,17 @@ describe("history tool policies", () => {
     );
     expect(evaluateToolCallPolicy!("disabled", { scope: "all" })).toBe(
       "disabled",
+    );
+  });
+
+  it("read_history does not ask for the label search_history prints", () => {
+    const { evaluateToolCallPolicy } = tool(BuiltInToolNames.ReadHistory);
+    const base = "allowedWithoutPermission";
+    for (const session of ["this session", "This Session", "this", "  "]) {
+      expect(evaluateToolCallPolicy!(base, { from: 1, session })).toBe(base);
+    }
+    expect(evaluateToolCallPolicy!(base, { from: 1, session: "abc" })).toBe(
+      "allowedWithPermission",
     );
   });
 
