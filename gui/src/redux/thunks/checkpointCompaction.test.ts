@@ -251,6 +251,16 @@ describe("checkpoint compaction in the GUI", () => {
     expect(compactCalls(request)).toHaveLength(2);
   });
 
+  it("below the threshold, starts no summary before the request: the one after the response can fold what the model reads now", async () => {
+    const { messenger, request } = fakeMessenger();
+    measured(turnOf(), 13_000);
+
+    expect(
+      await checkpointBeforeRequest(messenger, dispatch, turnOf(), signal()),
+    ).toBe(false);
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it("sends the request without waiting for a summary still running while it fits under waitAt", async () => {
     const { messenger, request } = fakeMessenger();
     // A summary still running
@@ -500,19 +510,14 @@ describe("checkpoint compaction in the GUI", () => {
   it("anchors only a request that was sent whole", async () => {
     const { messenger, request } = fakeMessenger();
     recordCheckpointAnchor(
-      turnOf(history, 11_000),
+      turnOf(),
       { usage: { promptTokens: 15_000 } } as never,
       true,
     );
 
-    await checkpointBeforeRequest(
-      messenger,
-      dispatch,
-      turnOf(history, 11_000),
-      signal(),
-    );
+    await checkpointBeforeRequest(messenger, dispatch, turnOf(), signal());
 
-    // The estimate (11,000) alone is under prepareAt
+    // The estimate (12,000) alone is under the threshold
     expect(request).not.toHaveBeenCalled();
   });
 

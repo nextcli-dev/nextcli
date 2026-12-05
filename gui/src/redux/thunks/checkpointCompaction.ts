@@ -10,6 +10,7 @@ import {
   type ContextSnapshot,
   decide,
   DecisionKind,
+  DecisionReason,
   type EngineState,
   foldableTokens,
   hashText,
@@ -462,7 +463,7 @@ export async function checkpointBeforeRequest(
       ? Preparation.Ready
       : Preparation.Running;
   const plan = planGuiCut(state, turn);
-  const { kind } = decide(state.engine, {
+  const { kind, reason } = decide(state.engine, {
     tokens: tokensOf(state, turn),
     foldable: plan.foldable,
     policy,
@@ -470,7 +471,11 @@ export async function checkpointBeforeRequest(
     canPrepare: true,
   });
   if (kind === DecisionKind.Prepare) {
-    startCheckpointPreparation(messenger, turn);
+    // Past the threshold: started now rather than summarizing now. Below it,
+    // one starts after the response, which can fold what the model reads now
+    if (reason === DecisionReason.Over) {
+      startCheckpointPreparation(messenger, turn);
+    }
     return false;
   }
   if (kind === DecisionKind.CommitPrepared && state.preparation) {

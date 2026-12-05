@@ -86,6 +86,11 @@ export interface PrepareRequest {
   signal?: AbortSignal;
   /** The run's limits, which must leave room for the call beside its own */
   budget?: AgentLoopBudget;
+  /**
+   * The user's message the request sends after the history (the TUI's, a
+   * headless turn's): a cut may fold everything before it
+   */
+  followers?: ChatHistoryItem[];
 }
 
 let keepsAcrossTurns = false;
@@ -164,7 +169,8 @@ export function allowsPreparation(
  * be folded.
  */
 export function maybePrepare(request: PrepareRequest): void {
-  const { state, model, chatHistory, systemMessage, tools } = request;
+  const { state, model, chatHistory, systemMessage, tools, followers } =
+    request;
   if (!isCheckpointMode()) {
     return;
   }
@@ -177,18 +183,26 @@ export function maybePrepare(request: PrepareRequest): void {
   const canPrepare = allowsPreparation(model, tokens, request.budget);
   const { kind } = decide(state.engine, {
     tokens,
-    foldable: foldableNow({ chatHistory, model, state }),
+    foldable: foldableNow({ chatHistory, model, state, followers }),
     policy: policyFor(model),
     preparation: Preparation.None,
     canPrepare,
   });
   if (
-    kind !== DecisionKind.Prepare &&
-    !(kind === DecisionKind.Compact && canPrepare)
+    kind === DecisionKind.Prepare ||
+    (kind === DecisionKind.Compact && canPrepare)
   ) {
-    return;
+    prepareNow(request);
   }
-  const plan = planCheckpoint({ chatHistory, model, state, tools });
+}
+
+/**
+ * Starts the preparation the caller decided on: the cut planned on what the
+ * request sends, the summary made in the background
+ */
+export function prepareNow(request: PrepareRequest): void {
+  const { state, model, chatHistory, tools, followers } = request;
+  const plan = planCheckpoint({ chatHistory, model, state, tools, followers });
   if (plan) {
     start(request, plan);
   }
@@ -230,7 +244,11 @@ function start(request: PrepareRequest, plan: CheckpointPlan): void {
     plan,
     model,
     llmApi: request.llmApi,
-    next: { systemMessage, tools, followedBy: plan.tail },
+    next: {
+      systemMessage,
+      tools,
+      followedBy: [...plan.tail, ...(request.followers ?? [])],
+    },
     controller,
     budget: request.budget,
     preparation: preparation.id,

@@ -1,6 +1,7 @@
 import { ModelConfig } from "@nextcli/config-yaml";
 import {
   decide,
+  type Decision,
   DecisionKind,
   DecisionReason,
   onCompacted,
@@ -11,15 +12,15 @@ import type { ChatHistoryItem } from "core/index.js";
 import type { ChatCompletionTool } from "openai/resources/chat/completions.mjs";
 import React from "react";
 
-import { foldableNow } from "../checkpoint/compact.js";
+import { foldableNow, userFollowers } from "../checkpoint/compact.js";
 import { isCheckpointMode } from "../checkpoint/mode.js";
 import {
   allowsPreparation,
   awaitPreparation,
   dropStale,
   DropReason,
-  maybePrepare,
   preparationStatus,
+  prepareNow,
   tracePreparationUnused,
 } from "../checkpoint/preparation.js";
 import {
@@ -191,7 +192,7 @@ function checkpointDecision(
   state: CheckpointState,
   request: Parameters<typeof requestTokens>[1],
   options: { foldable: number; force?: boolean; budget?: AgentLoopBudget },
-): DecisionKind {
+): Decision {
   const { foldable, force = false } = options;
   const policy = policyFor(request.model);
   const counted = requestTokens(state, request);
@@ -233,7 +234,7 @@ function checkpointDecision(
     decision: decision.kind,
     reason: decision.reason,
   });
-  return decision.kind;
+  return decision;
 }
 
 type Prepared = Awaited<ReturnType<typeof awaitPreparation>>;
@@ -242,10 +243,12 @@ type Prepared = Awaited<ReturnType<typeof awaitPreparation>>;
  * Whether checkpoint mode compacts now, with the prepared summary to commit
  * when one is ready and still fits the history. Past the threshold, while
  * the request still fits under `waitAt`, it goes out as it is: a summary
- * still being prepared isn't awaited, and one is started if none runs. From
- * `waitAt` on, one still running is awaited (Escape stops the wait, and
- * nothing changes). One that failed (the engine then pauses) or went stale
- * is decided on again without it.
+ * still being prepared isn't awaited, and one is started if none runs
+ * (below the threshold one waits for the response, which can fold what the
+ * model reads now). From `waitAt` on, one still running is awaited (Escape
+ * stops the wait, and nothing changes). One that failed (the engine then
+ * pauses) or went stale is decided on again without it. The user's message
+ * in `followedBy` counts as the newest item; cn's own prompts don't.
  */
 async function checkpointGate(
   state: CheckpointState,
@@ -267,15 +270,19 @@ async function checkpointGate(
     ...request,
     chatHistory: [...request.chatHistory, ...(followedBy ?? [])],
   };
+  const followers = userFollowers(followedBy);
   const decideNow = () =>
     checkpointDecision(state, next, {
-      foldable: foldableNow({ ...request, state }, force),
+      foldable: foldableNow({ ...request, state, followers }, force),
       force,
       budget,
     });
-  let kind = decideNow();
+  const decision = decideNow();
+  let kind = decision.kind;
   if (kind === DecisionKind.Prepare) {
-    maybePrepare({ ...request, state, llmApi, signal, budget });
+    if (decision.reason === DecisionReason.Over) {
+      prepareNow({ ...request, state, llmApi, signal, budget, followers });
+    }
     return { compact: false };
   }
   if (kind !== DecisionKind.CommitPrepared) {
@@ -288,7 +295,7 @@ async function checkpointGate(
   if (prepared) {
     return { compact: true, prepared };
   }
-  kind = decideNow();
+  kind = decideNow().kind;
   return { compact: kind === DecisionKind.Compact };
 }
 

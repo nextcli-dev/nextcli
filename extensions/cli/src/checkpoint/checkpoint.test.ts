@@ -414,6 +414,24 @@ describe("checkpoint compaction", () => {
     expect(plan?.folded).toContain(prompt);
   });
 
+  it("plans the cut on what the request sends: a user's message after the history lets the last item be folded", async () => {
+    const answered = [
+      user("Fix the TASK_MARKER bug"),
+      assistant(`REPORT_START${words("report", 3_000)}`),
+    ];
+
+    const result = await compactChatHistory(answered, model, llmApi, {
+      checkpoint: createCheckpointState(),
+      followedBy: [user("And the next step?")],
+    });
+
+    expect(result.checkpoint?.foldedMessages).toBe(2);
+    expect(result.checkpoint?.keptMessages).toBe(0);
+    expect(JSON.stringify(result.compactedHistory)).not.toContain(
+      "REPORT_START",
+    );
+  });
+
   it("summarizes everything, as legacy, when there is nothing older to fold", async () => {
     const legacySummary = {
       ...assistant("Earlier summary"),
@@ -599,6 +617,86 @@ describe("the checkpoint trigger", () => {
       outcome: "compacted",
       ready: true,
     });
+  });
+
+  it("counts the user's message sent after the history, so a large last item can be folded, and not cn's continue prompt", async () => {
+    // A checkpoint, then one item larger than a fold keeps: nothing older
+    const resumed = [
+      {
+        ...assistant("Earlier summary"),
+        conversationSummary: "Earlier summary",
+      },
+      assistant(`REPORT_START${words("report", 9_000)}`),
+    ];
+    recordAnchor(state, {
+      ...shape,
+      chatHistory: resumed,
+      estimate: countTotalInputTokens({ ...shape, chatHistory: resumed }),
+      promptTokens: policy.waitAt,
+    });
+    const check = (next: ChatHistoryItem) =>
+      handleAutoCompaction(resumed, model, llmApi, {
+        isHeadless: true,
+        ...shape,
+        checkpoint: state,
+        followedBy: [next],
+        beginsTurn: true,
+      });
+
+    // cn's own prompt: the model hasn't answered the last item yet
+    const continued = await check(user(COMPACTION_NEXT_PROMPT));
+    expect(continued).toMatchObject({
+      wasCompacted: false,
+      chatHistory: resumed,
+    });
+    expect(calls()).toBe(0);
+    expect(trace.events.at(-1)?.attrs.reason).toBe(DecisionReason.NoProgress);
+
+    // The user's next message (the TUI's send, a headless turn)
+    const result = await check(user("And the next step?"));
+    expect(result.wasCompacted).toBe(true);
+    expect(JSON.stringify(result.chatHistory)).not.toContain("REPORT_START");
+  });
+
+  it("starts a summary of everything before a user's message that takes the request past the threshold", async () => {
+    const before = history.slice(0, -1);
+    measured(state, policy.prepareAt - 500, history);
+    const message = user(`Also check this:${words("detail", 4_000)}`);
+    const tokens = requestTokens(state, {
+      ...shape,
+      chatHistory: [...before, message],
+    }).tokens;
+    expect(tokens).toBeGreaterThanOrEqual(policy.threshold);
+    expect(tokens).toBeLessThan(policy.waitAt);
+
+    const result = await handleAutoCompaction(before, model, llmApi, {
+      isHeadless: true,
+      ...shape,
+      checkpoint: state,
+      followedBy: [message],
+      beginsTurn: true,
+    });
+
+    expect(result.wasCompacted).toBe(false);
+    expect(state.preparation?.plan.folded).toHaveLength(before.length);
+    await state.preparation!.result;
+    expect(calls()).toBe(1);
+  });
+
+  it("below the threshold, leaves the summary to the response, which can fold what the model reads now", async () => {
+    measured(state, 12_000);
+    const tokens = requestTokens(state, {
+      ...shape,
+      chatHistory: history,
+    }).tokens;
+    expect(tokens).toBeGreaterThanOrEqual(policy.prepareAt);
+    expect(tokens).toBeLessThan(policy.threshold);
+
+    const result = await compact();
+
+    expect(result.wasCompacted).toBe(false);
+    expect(state.preparation).toBeUndefined();
+    expect(calls()).toBe(0);
   });
 
   it("makes no summary that can't free enough, and compacts in the same turn once a newer message makes the large one foldable", async () => {
