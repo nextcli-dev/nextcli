@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // Hand-run context eval: runs long agent tasks through `cn -p`, then asks
 // recall probes in the resumed session. It spends the API key in --config
 // (unless --mock). See README.md.
@@ -9,13 +8,18 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { redactSecretText } from "@continuedev/terminal-security";
+
 import { generateFixture } from "./fixture/generate.mjs";
 import {
   answerOf,
   holdsAnswer,
   liveSessionText,
   gradeProbe,
+  cellProviderError,
   parseSummaryLine,
+  providerError,
+  readTrace,
   summarizeTrace,
 } from "./metrics.mjs";
 import { startMockServer } from "./mock-server.mjs";
@@ -30,6 +34,10 @@ const USAGE = `usage: node eval/context/run.mjs --config <cn config.yaml> --mode
   --windows 64000,128000   context windows to test (contextLength)
   --reps 3                 repetitions per task and window
   --tasks 1,2,...          task numbers (default all 9)
+  --only t5-w64000-r1,...  run exactly these cells (ids as in the results folder; they must
+                           fall within --tasks, --windows and --reps)
+  --resume                 skip cells that already have a valid row in --out's results.jsonl
+                           (no provider error); a cell that runs again starts from an empty folder
   --max-cost <usd>         cap for each cn call, passed to cn --max-cost (default 5)
   --max-total-cost <usd>   stop starting runs once the runs so far cost this much
   --cn <path>              dist/cn.js to test (default this repo's extensions/cli/dist/cn.js)
@@ -55,7 +63,7 @@ function parseArgs(argv) {
     seed: 1,
     timeoutMin: 40,
   };
-  const flags = new Set(["--keep-work", "--mock", "--dry-run"]);
+  const flags = new Set(["--keep-work", "--mock", "--dry-run", "--resume"]);
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i];
     if (key === "--help" || key === "-h") {
@@ -84,6 +92,12 @@ function parseArgs(argv) {
         break;
       case "--tasks":
         opts.tasks = nums(value);
+        break;
+      case "--only":
+        opts.only = value
+          .split(",")
+          .map((id) => id.trim())
+          .filter(Boolean);
         break;
       case "--max-cost":
         opts.maxCost = Number(value);
@@ -128,6 +142,58 @@ function parseArgs(argv) {
 function fail(message) {
   console.error(`${message}\n\n${USAGE}`);
   process.exit(2);
+}
+
+/**
+ * The cells --only names, as a Set of run ids. Throws on an id that isn't one
+ * of the selected tasks x windows x reps.
+ */
+export function parseOnly(ids, selectedTasks, windows, reps) {
+  const known = new Set(
+    windows.flatMap((w) =>
+      selectedTasks.flatMap((t) =>
+        Array.from({ length: reps }, (_, i) => runIdOf(t, w, i + 1)),
+      ),
+    ),
+  );
+  const unknown = ids.filter((id) => !known.has(id));
+  if (unknown.length) {
+    throw new Error(
+      `--only has cells outside --tasks, --windows and --reps: ${unknown.join(", ")}`,
+    );
+  }
+  return new Set(ids);
+}
+
+/**
+ * The run ids with a valid row in outDir's results.jsonl: not invalid and not
+ * a runner error and, for a row written before rows carried `invalid`, no
+ * provider error in the cell's saved files. The last row of a cell wins.
+ */
+export function validCells(outDir) {
+  const file = path.join(outDir, "results.jsonl");
+  if (!fs.existsSync(file)) return new Set();
+  const last = new Map();
+  for (const line of fs.readFileSync(file, "utf8").split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const row = JSON.parse(line);
+      if (row.runId) last.set(row.runId, row);
+    } catch {
+      // a line cut short by a killed run
+    }
+  }
+  const valid = new Set();
+  for (const [runId, row] of last) {
+    if (row.invalid || row.error) continue;
+    if (
+      row.invalid === undefined &&
+      cellProviderError(path.join(outDir, runId), runId)
+    )
+      continue;
+    valid.add(runId);
+  }
+  return valid;
 }
 
 function hashTree(dir) {
@@ -221,7 +287,7 @@ function secretValues(file) {
     .filter((value) => value.length >= 8);
 }
 
-const runIdOf = (task, window, rep) => `t${task.id}-w${window}-r${rep}`;
+const runIdOf = (task, window, rep) => `t${task.id ?? task}-w${window}-r${rep}`;
 
 const RECALL_TOOLS = ["SearchHistory", "ReadHistory"];
 
@@ -237,6 +303,8 @@ async function runOne({
 }) {
   const runId = runIdOf(task, window, rep);
   const runDir = path.join(outDir, runId);
+  // An earlier try's traces would mix with this one's (same session id)
+  fs.rmSync(runDir, { recursive: true, force: true });
   fs.mkdirSync(runDir, { recursive: true });
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), `eval-work-${runId}-`));
   const globalDir = fs.mkdtempSync(path.join(os.tmpdir(), "eval-cn-"));
@@ -358,6 +426,8 @@ async function runOne({
     const live = resumable ? liveSessionText(sessionsDir, sessionId) : "";
     const probes = [];
     let probeCostUsd = 0;
+    // The first provider error of the run, then of the probes
+    let providerFailure;
     for (const probe of resumable ? task.probes(facts) : []) {
       for (const dir of kept) {
         fs.rmSync(dir, { recursive: true, force: true });
@@ -395,6 +465,22 @@ async function runOne({
       const reply = redact(answerOf(result.stdout));
       const grade = gradeProbe(probe, reply, edited);
       const probeTrace = summarizeTrace(probeTraceDir, sessionId, workDir);
+      fs.mkdirSync(probeTraceDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(probeTraceDir, "stderr.txt"),
+        redact(result.stderr),
+      );
+      const probeError = providerError({
+        stderr: result.stderr,
+        trace: readTrace(probeTraceDir, sessionId),
+      });
+      if (probeError) {
+        providerFailure ??= recordedError(
+          probeError,
+          `probe:${probe.id}`,
+          redact,
+        );
+      }
       probeCostUsd += probeTrace.costUsd;
       probes.push({
         id: probe.id,
@@ -413,6 +499,11 @@ async function runOne({
     }
 
     const summary = parseSummaryLine(main.stderr);
+    const mainError = providerError({
+      stderr: main.stderr,
+      trace: readTrace(path.join(runDir, "trace"), sessionId),
+    });
+    if (mainError) providerFailure = recordedError(mainError, "run", redact);
     const calls = trace.calls;
     const graded = probes.filter((p) => !p.na && !p.searchOnly);
     // Facts the session no longer held: answerable only through the history
@@ -454,6 +545,11 @@ async function runOne({
       probeCostUsd,
       probes,
     };
+    // A quota or rate-limit failure measures the provider, not the strategy
+    if (providerFailure) {
+      record.providerError = providerFailure;
+      record.invalid = true;
+    }
     delete record.calls;
     if (opts.keepWork) {
       fs.cpSync(workDir, path.join(runDir, "work"), { recursive: true });
@@ -465,6 +561,27 @@ async function runOne({
     tempDirs.delete(globalDir);
     tempDirs.delete(workDir);
   }
+}
+
+/**
+ * A provider error as results.jsonl and the console show it: a 401 can quote
+ * the key, so the run's own secrets and anything that looks like a key are
+ * redacted, and the message is cut to 500 characters
+ */
+export function recordedError(error, where, redact = (text) => text) {
+  const message = redactSecretText(redact(error.message ?? "")).slice(0, 500);
+  return { ...error, message, where };
+}
+
+/** The command that continues this run: the same arguments plus --resume */
+export function resumeCommand(args, outDir) {
+  const quote = (a) =>
+    /^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replaceAll("'", "'\\''")}'`;
+  const rest = args.filter((a) => a !== "--resume");
+  if (!rest.includes("--out")) rest.push("--out", outDir);
+  return ["node", "eval/context/run.mjs", ...rest, "--resume"]
+    .map(quote)
+    .join(" ");
 }
 
 async function main() {
@@ -483,7 +600,22 @@ async function main() {
   }
   const selected = tasks.filter((t) => opts.tasks.includes(t.id));
   if (selected.length === 0) fail("no such task");
-  const runs = selected.length * opts.windows.length * opts.reps;
+  let only;
+  try {
+    if (opts.only) {
+      only = parseOnly(
+        opts.only,
+        selected.map((t) => t.id),
+        opts.windows,
+        opts.reps,
+      );
+    }
+  } catch (error) {
+    fail(error.message);
+  }
+  const runs = only
+    ? only.size
+    : selected.length * opts.windows.length * opts.reps;
   const outDir = path.resolve(
     opts.out ??
       path.join(
@@ -532,10 +664,22 @@ async function main() {
   const mock = opts.mock ? await startMockServer() : null;
   const results = path.join(outDir, "results.jsonl");
   let spent = 0;
+  const done = opts.resume ? validCells(outDir) : new Set();
+  if (opts.resume) {
+    console.log(
+      `--resume: ${done.size} cells in ${outDir} already have a valid row`,
+    );
+  }
   try {
     for (const window of opts.windows) {
       for (const task of selected) {
         for (let rep = 1; rep <= opts.reps; rep++) {
+          const runId = runIdOf(task, window, rep);
+          if (only && !only.has(runId)) continue;
+          if (done.has(runId)) {
+            console.log(`${runId}: skipped, already has a valid row`);
+            continue;
+          }
           if (opts.maxTotalCost !== undefined && spent >= opts.maxTotalCost) {
             console.log(
               `Stopping: spent $${spent.toFixed(2)} of --max-total-cost $${opts.maxTotalCost}`,
@@ -558,7 +702,7 @@ async function main() {
           } catch (error) {
             // One broken run is a row, not the end of the matrix
             record = {
-              runId: runIdOf(task, window, rep),
+              runId,
               task: task.id,
               taskName: task.name,
               window,
@@ -566,6 +710,7 @@ async function main() {
               model: opts.model,
               label: opts.label,
               success: false,
+              invalid: true,
               error: String(error?.stack ?? error).split("\n")[0],
               wallMs: 0,
             };
@@ -574,9 +719,21 @@ async function main() {
           fs.appendFileSync(results, JSON.stringify(record) + "\n");
           spent += (record.costUsd ?? 0) + (record.probeCostUsd ?? 0);
           if (record.error) continue;
+          if (record.providerError) {
+            const { status, message, where } = record.providerError;
+            console.log(
+              `${record.runId}: INVALID, provider error in ${where}: ${status ?? ""} ${message}`.trimEnd(),
+            );
+          }
           console.log(
             `${record.runId}: ${record.success ? "ok" : "FAIL"} exit=${record.exitCode} compactions=${record.compactions} recall=${record.recallCorrect}/${record.recallTotal} cost=$${(record.costUsd ?? 0).toFixed(3)} ${(record.wallMs / 1000).toFixed(0)}s`,
           );
+          if (/quota/i.test(record.providerError?.message ?? "")) {
+            console.log(
+              `Stopping: the provider's quota is exhausted (${record.providerError.message}). Continue after it resets with:\n  ${resumeCommand(process.argv.slice(2), outDir)}`,
+            );
+            return;
+          }
         }
       }
     }
@@ -592,8 +749,10 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  cleanupAll();
-  console.error(error);
-  process.exit(1);
-});
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    cleanupAll();
+    console.error(error);
+    process.exit(1);
+  });
+}

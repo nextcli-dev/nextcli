@@ -5,9 +5,11 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
+  cellProviderError,
   gradeProbe,
   holdsAnswer,
   liveSessionText,
+  providerError,
   summarizeTrace,
 } from "./metrics.mjs";
 
@@ -398,5 +400,142 @@ describe("what a resumed session still holds", () => {
 
   it("holds nothing when the session has no file", () => {
     expect(liveSessionText(dir, "missing")).toBe("");
+  });
+});
+
+describe("providerError", () => {
+  const quota =
+    "429 Your token-plan 1-month quota has been exhausted. The quota will reset at 12-20 16:00:00 UTC.";
+  const summary = (message) =>
+    `Warning: estimated price\n${JSON.stringify({ status: "error", message, usage: { cost: 0 } })}\n`;
+  const llm = (attrs) => ({ name: "llm.request", attrs });
+
+  it("flags the quota line cn writes to stderr", () => {
+    expect(providerError({ stderr: summary(quota) })).toEqual({
+      status: 429,
+      message: quota,
+    });
+  });
+
+  it("flags a message that names a quota or a rate limit without a status", () => {
+    expect(
+      providerError({ stderr: summary("Monthly Quota exceeded") }),
+    ).toMatchObject({ message: "Monthly Quota exceeded" });
+    expect(
+      providerError({ stderr: summary("Rate limit reached") }),
+    ).toBeDefined();
+  });
+
+  it("flags a trace llm.request with status 429 or 503", () => {
+    expect(
+      providerError({ trace: [llm({ status: 429, error: quota })] }),
+    ).toEqual({ status: 429, message: quota });
+    expect(
+      providerError({ trace: [llm({ status: 503, error: "overloaded" })] }),
+    ).toEqual({ status: 503, message: "overloaded" });
+  });
+
+  it("does not flag a 429 or 503 that cn retried to an answer", () => {
+    expect(
+      providerError({
+        stderr: '{"status":"done","usage":{}}\n',
+        trace: [
+          llm({ status: 429, error: "Rate limit reached" }),
+          llm({ status: 503, error: "overloaded" }),
+          llm({ usage: {} }),
+        ],
+      }),
+    ).toBeUndefined();
+  });
+
+  it("does not flag a background summary that failed after the run's last call", () => {
+    expect(
+      providerError({
+        stderr: '{"status":"done","usage":{}}\n',
+        trace: [
+          llm({ usage: {} }),
+          llm({ purpose: "summary", status: 429, error: "Rate limit reached" }),
+        ],
+      }),
+    ).toBeUndefined();
+    // A failed answer after it still counts
+    expect(
+      providerError({
+        trace: [
+          llm({ purpose: "summary", status: 429, error: "quota" }),
+          llm({ status: 429, error: "quota" }),
+        ],
+      }),
+    ).toEqual({ status: 429, message: "quota" });
+  });
+
+  it("does not flag cn's own errors or a clean run", () => {
+    const own = "The model finished without writing an answer.";
+    expect(providerError({ stderr: summary(own) })).toBeUndefined();
+    expect(
+      providerError({ stderr: summary("Timed out after 40 minutes") }),
+    ).toBeUndefined();
+    expect(
+      providerError({
+        stderr: '{"status":"done","usage":{}}\n',
+        trace: [llm({ usage: {} }), llm({ status: 400, error: "bad" })],
+      }),
+    ).toBeUndefined();
+    expect(providerError({})).toBeUndefined();
+  });
+
+  it("re-derives a cell's error from its saved files, probes included", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "eval-cell-"));
+    try {
+      fs.mkdirSync(path.join(dir, "trace"), { recursive: true });
+      fs.mkdirSync(path.join(dir, "probe-trace", "oncall"), {
+        recursive: true,
+      });
+      fs.writeFileSync(path.join(dir, "stderr.txt"), '{"status":"done"}\n');
+      fs.writeFileSync(
+        path.join(dir, "probe-trace", "oncall", "eval-t1-w1-r1-ab.jsonl"),
+        JSON.stringify({
+          name: "llm.request",
+          attrs: { status: 429, error: quota },
+        }) + "\n",
+      );
+
+      expect(cellProviderError(dir, "t1-w1-r1")).toMatchObject({
+        status: 429,
+        where: "probe:oncall",
+      });
+      expect(cellProviderError(path.join(dir, "none"), "t1-w1-r1")).toBe(
+        undefined,
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("summarizeTrace prepared commits", () => {
+  it("keeps the wait of each commit that wasn't ready", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "eval-prep-"));
+    try {
+      const commit = (ready, waitedMs) =>
+        JSON.stringify({
+          ts: 1,
+          name: "context.compaction",
+          attrs: { outcome: "compacted", trigger: "prepared", ready, waitedMs },
+        });
+      fs.writeFileSync(
+        path.join(dir, "eval-t1-run1.jsonl"),
+        [commit(true, 0), commit(false, 8000), commit(false, 2000)].join("\n") +
+          "\n",
+      );
+
+      expect(summarizeTrace(dir, "eval-t1", dir)).toMatchObject({
+        preparedCommits: 3,
+        preparedReady: 1,
+        preparedWaitedMs: [8000, 2000],
+      });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

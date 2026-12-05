@@ -4,7 +4,10 @@
 //
 //   node eval/context/report.mjs results/a/results.jsonl results/b/results.jsonl
 import fs from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { cellProviderError } from "./metrics.mjs";
 
 const mean = (xs) => xs.reduce((a, b) => a + b, 0) / (xs.length || 1);
 const median = (xs) => {
@@ -65,6 +68,30 @@ const COLUMNS = [
   ["unused prep $", (r) => r.preparedUnusedCostUsd, 3],
 ];
 
+/** A run that measures the strategy: no provider error, no runner failure */
+export const isValid = (r) => !r.invalid && !r.error;
+
+/**
+ * One row per cell (label, model, window, task, repetition): the last valid
+ * one, or the last one when none is valid. A re-run replaces the row before
+ * it, and an invalid row never replaces a valid one.
+ */
+export function latestRows(runs) {
+  const byCell = new Map();
+  for (const r of runs) {
+    const key = JSON.stringify([
+      r.label ?? "default",
+      r.model,
+      r.window,
+      r.task,
+      r.rep,
+    ]);
+    const before = byCell.get(key);
+    if (!before || isValid(r) || !isValid(before)) byCell.set(key, r);
+  }
+  return [...byCell.values()];
+}
+
 function cell(runs, pick, digits) {
   const values = runs.map(pick).filter((v) => typeof v === "number");
   if (values.length === 0) return "n/a";
@@ -75,6 +102,7 @@ function table(runs) {
   const head = [
     "task",
     "runs",
+    "invalid",
     "success",
     "limit",
     "loops",
@@ -82,12 +110,16 @@ function table(runs) {
   ];
   const rows = [head, head.map(() => "---")];
   const byTask = Map.groupBy(runs, (r) => r.task);
-  for (const [task, group] of [...byTask].sort((a, b) => a[0] - b[0])) {
+  for (const [task, cells] of [...byTask].sort((a, b) => a[0] - b[0])) {
+    // The metrics are of the valid runs; a cell with none is counted only
+    const group = cells.filter(isValid);
     const count = (pred) => group.filter(pred).length;
-    const errors = count((r) => r.error);
+    const errors = cells.filter((r) => r.error).length;
+    const invalid = cells.length - group.length;
     rows.push([
-      `${task} ${group[0].taskName}`,
-      errors ? `${group.length} (${errors} failed to run)` : group.length,
+      `${task} ${cells[0].taskName}`,
+      group.length,
+      errors ? `${invalid} (${errors} failed to run)` : invalid,
       `${count((r) => r.success)}/${group.length}`,
       count((r) => r.limitReached),
       // Loops need the request files (NEXTCLI_TRACE=full, adapters that
@@ -101,10 +133,15 @@ function table(runs) {
   return rows.map((row) => `| ${row.join(" | ")} |`).join("\n");
 }
 
-export function buildReport(runs) {
+export function buildReport(allRuns) {
   const out = ["# Context eval report", ""];
+  // What was spent includes every row; the metrics count each cell once
+  const spentOn = Map.groupBy(allRuns, (r) =>
+    JSON.stringify([r.window, r.label ?? "default"]),
+  );
+  const runs = latestRows(allRuns);
   out.push(
-    `${runs.length} runs. Cells are median / mean over the repetitions. "limit" counts runs that ended on a --max-* limit (exit 3), "loops" runs that repeated an identical tool call 4 times or more. \`n/a\` means the trace had no tool arguments (run with --trace full).`,
+    `${runs.filter(isValid).length} valid runs. Cells are median / mean over the valid repetitions; "invalid" counts repetitions with no valid run (a provider error, or the runner failed), and a re-run replaces the row before it. "limit" counts runs that ended on a --max-* limit (exit 3), "loops" runs that repeated an identical tool call 4 times or more. \`n/a\` means the trace had no tool arguments (run with --trace full).`,
     "",
   );
   const labels = [...new Set(runs.map((r) => r.label ?? "default"))];
@@ -120,7 +157,9 @@ export function buildReport(runs) {
         "",
       );
       out.push(table(group), "");
-      const probeCost = group.reduce((s, r) => s + (r.probeCostUsd ?? 0), 0);
+      const probeCost = (
+        spentOn.get(JSON.stringify([window, label])) ?? []
+      ).reduce((s, r) => s + (r.probeCostUsd ?? 0), 0);
       out.push(
         `The recall probes are not in the metrics above; they cost $${probeCost.toFixed(3)} in total.`,
         "",
@@ -140,8 +179,25 @@ export function readRuns(files) {
   );
 }
 
+/**
+ * The rows of results files, each row written before rows carried `invalid`
+ * judged from its cell folder next to its file
+ */
+export function readJudgedRuns(files) {
+  return files.flatMap((file) =>
+    readRuns([file]).map((row) => {
+      if (row.invalid !== undefined || !row.runId) return row;
+      const found = cellProviderError(
+        path.join(path.dirname(file), row.runId),
+        row.runId,
+      );
+      return found ? { ...row, invalid: true, providerError: found } : row;
+    }),
+  );
+}
+
 export function writeReport(resultFiles, outFile) {
-  fs.writeFileSync(outFile, buildReport(readRuns(resultFiles)));
+  fs.writeFileSync(outFile, buildReport(readJudgedRuns(resultFiles)));
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -150,5 +206,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.error("usage: node eval/context/report.mjs <results.jsonl>...");
     process.exit(2);
   }
-  console.log(buildReport(readRuns(files)));
+  console.log(buildReport(readJudgedRuns(files)));
 }

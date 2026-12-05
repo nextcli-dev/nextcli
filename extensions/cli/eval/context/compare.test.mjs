@@ -104,3 +104,116 @@ describe("the flip rule", () => {
     expect(text).toContain("No legacy runs to compare with.");
   });
 });
+
+describe("provider errors", () => {
+  const bad = { invalid: true, providerError: { status: 429, message: "q" } };
+
+  it("drops a cell from both sides when either run is invalid", () => {
+    const legacy = reps({ costUsd: 1 });
+    const checkpoint = reps({ costUsd: 2 }).map((r) =>
+      r.rep === 2 ? { ...r, ...bad } : r,
+    );
+
+    const { text } = compare(legacy, checkpoint);
+
+    expect(text).toContain("(2 legacy runs, 2 checkpoint runs)");
+    expect(text).toContain("| cost | $2.00 | $4.00 (2.00x)");
+    // and the other way: a legacy cell that is invalid
+    const other = compare(
+      legacy.map((r) => (r.rep === 1 ? { ...r, ...bad } : r)),
+      reps({ costUsd: 2 }),
+    ).text;
+    expect(other).toContain("(2 legacy runs, 2 checkpoint runs)");
+  });
+
+  it("doesn't decide the flip when a task has fewer than two valid repetitions on both sides", () => {
+    // The provider voided two of task 2's three cells
+    const legacy = [...reps({}), ...reps({ task: 2 })];
+    const checkpoint = [
+      ...reps({}),
+      ...reps({ task: 2 }).map((r) => (r.rep === 3 ? r : { ...r, ...bad })),
+    ];
+
+    const { flip, text } = compare(legacy, checkpoint);
+
+    expect(flip).toBe(false);
+    expect(text).toContain("Too few valid cells to decide: task 2");
+    // One voided cell of three leaves enough
+    const one = compare(
+      legacy,
+      [...reps({}), ...reps({ task: 2 })].map((r) =>
+        r.task === 2 && r.rep === 1 ? { ...r, ...bad } : r,
+      ),
+    );
+    expect(one.flip).toBe(true);
+  });
+
+  it("takes a later valid re-run over an earlier invalid row", () => {
+    const legacy = reps({});
+    const first = reps({}).map((r) => (r.rep === 3 ? { ...r, ...bad } : r));
+    const rerun = run({ rep: 3, costUsd: 3 });
+
+    const { text } = compare(legacy, [...first, rerun]);
+
+    expect(text).toContain("(3 legacy runs, 3 checkpoint runs)");
+    expect(text).not.toContain("skipped");
+    expect(text).toContain("| cost | $3.00 | $5.00 (1.67x)");
+
+    // an invalid row after a valid one doesn't replace it
+    const after = compare(legacy, [
+      ...first,
+      rerun,
+      { ...rerun, ...bad, costUsd: 9 },
+    ]).text;
+    expect(after).toContain("(3 legacy runs, 3 checkpoint runs)");
+    expect(after).toContain("| cost | $3.00 | $5.00 (1.67x)");
+  });
+
+  it("shows how many cells it skipped in the header", () => {
+    const checkpoint = reps({}).map((r) =>
+      r.rep === 1 ? { ...r, ...bad } : r,
+    );
+
+    const { text } = compare(reps({}), checkpoint);
+
+    expect(text).toContain(
+      "(2 legacy runs, 2 checkpoint runs) (1 cells skipped: provider errors or missing)",
+    );
+  });
+
+  it("skips a cell the other side never ran", () => {
+    const { text } = compare(reps({}).slice(0, 2), reps({}));
+
+    expect(text).toContain("(1 cells skipped: provider errors or missing)");
+  });
+
+  it("has nothing to judge when no cell is valid on both sides", () => {
+    const { flip, text } = compare(
+      reps({}),
+      reps({}).map((r) => ({ ...r, ...bad })),
+    );
+
+    expect(flip).toBe(false);
+    expect(text).toContain("No cell has a valid run on both sides.");
+  });
+});
+
+describe("prepared commits not ready", () => {
+  it("prints how many there were and the median wait", () => {
+    const checkpoint = reps({
+      preparedCommits: 2,
+      preparedReady: 1,
+      preparedWaitedMs: [4_000],
+    }).map((r) => (r.rep === 1 ? { ...r, preparedWaitedMs: [10_000] } : r));
+
+    const { text } = compare(reps({}), checkpoint);
+
+    expect(text).toContain(
+      "Prepared commits not ready: 3 of 6, median wait 4.0 s.",
+    );
+  });
+
+  it("prints nothing when no commit was prepared", () => {
+    expect(compare(reps({}), reps({})).text).not.toContain("not ready");
+  });
+});
