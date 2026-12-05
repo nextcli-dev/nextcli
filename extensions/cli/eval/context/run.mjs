@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // Hand-run context eval: runs long agent tasks through `cn -p`, then asks
 // recall probes in the resumed session. It spends the API key in --config
 // (unless --mock). See README.md.
