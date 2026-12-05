@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.1](https://github.com/nextcli-dev/nextcli/compare/cli-v0.23.0...cli-v0.23.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* **context,cli,vscode:** compact again once there is something worth folding, without waiting while the request fits ([#270](https://github.com/nextcli-dev/nextcli/issues/270)) ([20e4997](https://github.com/nextcli-dev/nextcli/commit/20e49970a2eb9c2080d7b0372b313abee373b60c))
+
 ## [0.23.0](https://github.com/nextcli-dev/nextcli/compare/cli-v0.22.1...cli-v0.23.0) (2026-12-04)
 
 
