@@ -156,8 +156,9 @@ describe("E2E: checkpoint compaction", () => {
     expect(text(folded)).toContain("B_LOG_START");
     expect(text(folded)).not.toContain("C_LOG_START");
 
-    // Committed with no wait: the system prompt, the checkpoint, and the
-    // step since the cut verbatim, with what its tool added
+    // Committed (ready or not depends on the runner's speed; the unit tests
+    // pin that): the system prompt, the checkpoint, and the step since the
+    // cut verbatim, with what its tool added
     const after = requests.find(
       (m) => !isSummaryRequest(m) && text(m).includes("[Checkpoint]"),
     )!;
@@ -179,8 +180,6 @@ describe("E2E: checkpoint compaction", () => {
     expect(compaction.attrs).toMatchObject({
       mode: "checkpoint",
       trigger: "prepared",
-      ready: true,
-      waitedMs: 0,
       foldedMessages: expect.any(Number),
       keptMessages: expect.any(Number),
     });
