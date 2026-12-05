@@ -11,11 +11,9 @@
 // nothing about the strategy: it is dropped from both sides. Rows written
 // before they carried `invalid` are re-judged from the cell folders next to
 // their results file.
-import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { cellProviderError } from "./metrics.mjs";
-import { readRuns } from "./report.mjs";
+import { readJudgedRuns } from "./report.mjs";
 
 const sum = (runs, pick) =>
   runs.reduce((total, r) => total + (pick(r) ?? 0), 0);
@@ -28,6 +26,8 @@ const pct = (x) => (x === null ? "n/a" : `${(100 * x).toFixed(0)}%`);
 const times = (x) => (x === null ? "n/a" : `${x.toFixed(2)}x`);
 const key = (r) => `${r.task}/${r.rep}`;
 const valid = (r) => !r.invalid && !r.error;
+/** Repetitions of every task a model and window needs on both sides to decide */
+const MIN_PAIRED_REPS = 2;
 const ok = (cond) => (cond === null ? "n/a" : cond ? "pass" : "fail");
 
 /** Recall over the regular probes: correct of graded */
@@ -258,6 +258,11 @@ export function compare(legacyRuns, checkpointRuns) {
       flip = false;
       continue;
     }
+    // Cells voided by the provider leave too little to judge a task by
+    const thin = [...new Set([...cells].map((k) => k.split("/")[0]))].filter(
+      (task) =>
+        paired.filter((k) => k.split("/")[0] === task).length < MIN_PAIRED_REPS,
+    );
     const rows = judge(legacy, checkpoint);
     out.push(
       "| criterion | legacy | checkpoint | rule | verdict |",
@@ -270,12 +275,19 @@ export function compare(legacyRuns, checkpointRuns) {
     );
     const waitLine = preparedWaitLine(checkpoint);
     if (waitLine) out.push(waitLine, "");
+    if (thin.length) {
+      out.push(
+        `Too few valid cells to decide: task ${thin.join(", ")} has fewer than ${MIN_PAIRED_REPS} repetitions valid on both sides.`,
+        "",
+      );
+      flip = false;
+    }
     flip &&= rows.every((r) => r.verdict !== "fail");
   }
   out.push(
     flip
       ? "**Flip: yes.** No criterion fails on any model and window."
-      : "**Flip: no.** At least one criterion fails, or a model and window has no legacy runs.",
+      : "**Flip: no.** At least one criterion fails, or a model and window has no legacy runs or too few valid cells.",
   );
   return { flip, text: out.join("\n") };
 }
@@ -299,17 +311,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     );
     process.exit(2);
   }
-  // Rows from before `invalid` existed: judge them from their cell folders
-  const read = (files) =>
-    files.flatMap((file) =>
-      readRuns([file]).map((row) => {
-        if (row.invalid !== undefined || !row.runId) return row;
-        const found = cellProviderError(
-          path.join(path.dirname(file), row.runId),
-          row.runId,
-        );
-        return found ? { ...row, invalid: true, providerError: found } : row;
-      }),
-    );
-  console.log(compare(read(legacy), read(checkpoint)).text);
+  console.log(compare(readJudgedRuns(legacy), readJudgedRuns(checkpoint)).text);
 }

@@ -9,6 +9,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { redactSecretText } from "@continuedev/terminal-security";
+
 import { generateFixture } from "./fixture/generate.mjs";
 import {
   answerOf,
@@ -474,7 +476,11 @@ async function runOne({
         trace: readTrace(probeTraceDir, sessionId),
       });
       if (probeError) {
-        providerFailure ??= { ...probeError, where: `probe:${probe.id}` };
+        providerFailure ??= recordedError(
+          probeError,
+          `probe:${probe.id}`,
+          redact,
+        );
       }
       probeCostUsd += probeTrace.costUsd;
       probes.push({
@@ -498,7 +504,7 @@ async function runOne({
       stderr: main.stderr,
       trace: readTrace(path.join(runDir, "trace"), sessionId),
     });
-    if (mainError) providerFailure = { ...mainError, where: "run" };
+    if (mainError) providerFailure = recordedError(mainError, "run", redact);
     const calls = trace.calls;
     const graded = probes.filter((p) => !p.na && !p.searchOnly);
     // Facts the session no longer held: answerable only through the history
@@ -556,6 +562,16 @@ async function runOne({
     tempDirs.delete(globalDir);
     tempDirs.delete(workDir);
   }
+}
+
+/**
+ * A provider error as results.jsonl and the console show it: a 401 can quote
+ * the key, so the run's own secrets and anything that looks like a key are
+ * redacted, and the message is cut to 500 characters
+ */
+export function recordedError(error, where, redact = (text) => text) {
+  const message = redactSecretText(redact(error.message ?? "")).slice(0, 500);
+  return { ...error, message, where };
 }
 
 /** The command that continues this run: the same arguments plus --resume */

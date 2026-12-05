@@ -126,6 +126,28 @@ describe("provider errors", () => {
     expect(other).toContain("(2 legacy runs, 2 checkpoint runs)");
   });
 
+  it("doesn't decide the flip when a task has fewer than two valid repetitions on both sides", () => {
+    // The provider voided two of task 2's three cells
+    const legacy = [...reps({}), ...reps({ task: 2 })];
+    const checkpoint = [
+      ...reps({}),
+      ...reps({ task: 2 }).map((r) => (r.rep === 3 ? r : { ...r, ...bad })),
+    ];
+
+    const { flip, text } = compare(legacy, checkpoint);
+
+    expect(flip).toBe(false);
+    expect(text).toContain("Too few valid cells to decide: task 2");
+    // One voided cell of three leaves enough
+    const one = compare(
+      legacy,
+      [...reps({}), ...reps({ task: 2 })].map((r) =>
+        r.task === 2 && r.rep === 1 ? { ...r, ...bad } : r,
+      ),
+    );
+    expect(one.flip).toBe(true);
+  });
+
   it("takes a later valid re-run over an earlier invalid row", () => {
     const legacy = reps({});
     const first = reps({}).map((r) => (r.rep === 3 ? { ...r, ...bad } : r));

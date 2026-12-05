@@ -296,15 +296,21 @@ const providerStatus = (status) =>
 
 /**
  * The provider's error that ended a cn call, or undefined: an HTTP status
- * 429, 401, 403 or 500+ on the trace's last `llm.request` line (`trace` is
- * the parsed lines; one cn retried to an answer says nothing), or a summary
+ * 429, 401, 403 or 500+ on the last `llm.request` line of the conversation's
+ * own calls (`trace` is the parsed lines; one cn retried to an answer says
+ * nothing, nor does a background summary that failed after it), or a summary
  * line on stderr whose message starts with such a status or names a quota or
  * rate limit. cn's own errors ("The model finished without writing an
  * answer.", a timeout) are not the provider's and give undefined.
- * Returns { status?, message }.
+ * Returns { status?, message }, the message as the provider wrote it.
  */
 export function providerError({ stderr = "", trace = [] } = {}) {
-  const last = trace.filter((line) => line.name === "llm.request").at(-1);
+  const last = trace
+    .filter(
+      (line) =>
+        line.name === "llm.request" && line.attrs?.purpose !== "summary",
+    )
+    .at(-1);
   if (last && providerStatus(last.attrs?.status)) {
     return {
       status: last.attrs.status,

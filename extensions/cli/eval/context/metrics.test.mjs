@@ -448,6 +448,27 @@ describe("providerError", () => {
     ).toBeUndefined();
   });
 
+  it("does not flag a background summary that failed after the run's last call", () => {
+    expect(
+      providerError({
+        stderr: '{"status":"done","usage":{}}\n',
+        trace: [
+          llm({ usage: {} }),
+          llm({ purpose: "summary", status: 429, error: "Rate limit reached" }),
+        ],
+      }),
+    ).toBeUndefined();
+    // A failed answer after it still counts
+    expect(
+      providerError({
+        trace: [
+          llm({ purpose: "summary", status: 429, error: "quota" }),
+          llm({ status: 429, error: "quota" }),
+        ],
+      }),
+    ).toEqual({ status: 429, message: "quota" });
+  });
+
   it("does not flag cn's own errors or a clean run", () => {
     const own = "The model finished without writing an answer.";
     expect(providerError({ stderr: summary(own) })).toBeUndefined();

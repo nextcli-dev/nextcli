@@ -4,7 +4,29 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { parseOnly, resumeCommand, validCells } from "./run.mjs";
+import { parseOnly, recordedError, resumeCommand, validCells } from "./run.mjs";
+
+describe("recordedError", () => {
+  it("redacts the run's secrets and anything that looks like a key, and cuts the message", () => {
+    const own = "plan-key-0123456789";
+    const redact = (text) => text.split(own).join("[redacted]");
+    const recorded = recordedError(
+      {
+        status: 401,
+        message: `401 Incorrect API key provided: sk-proj-abcdef1234567890XYZ (${own})${"x".repeat(600)}`,
+      },
+      "run",
+      redact,
+    );
+
+    expect(recorded.status).toBe(401);
+    expect(recorded.where).toBe("run");
+    expect(recorded.message).not.toContain("sk-proj-abcdef");
+    expect(recorded.message).not.toContain(own);
+    expect(recorded.message).toContain("[redacted]");
+    expect(recorded.message.length).toBeLessThanOrEqual(500);
+  });
+});
 
 describe("--only", () => {
   it("takes exact cells within the selected tasks, windows and reps", () => {
