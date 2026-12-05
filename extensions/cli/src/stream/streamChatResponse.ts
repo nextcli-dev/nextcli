@@ -542,12 +542,6 @@ async function runAgentLoop(
       // Handle content display
       handleContentDisplay(content, callbacks, isHeadless);
 
-      // Checkpoint mode: the summary is prepared while the tools run
-      checkpointRun.responded(
-        { chatHistory, model, llmApi, systemMessage, tools },
-        toolCalls.length,
-      );
-
       // Handle tool calls and check for early return. This updates history via ChatHistoryService.
       const shouldReturn = await handleToolCalls({
         toolCalls,
@@ -559,6 +553,11 @@ async function runAgentLoop(
         reasoning,
         signal: abortController.signal,
         getPermissions,
+        // Checkpoint mode: the summary is prepared while the tools run
+        onStepAdded: checkpointRun.responded(
+          { chatHistory, model, llmApi, systemMessage, tools },
+          toolCalls.length,
+        ),
       });
 
       if (shouldReturn || abortController.signal.aborted) {

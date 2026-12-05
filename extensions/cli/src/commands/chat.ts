@@ -226,14 +226,18 @@ function processAndOutputResponse(
   }
 }
 
+const user = (content: string) => ({ role: "user" as const, content });
+
 // Helper function to handle auto-compaction for headless mode
 async function handleAutoCompaction(
   chatHistory: ChatHistoryItem[],
   model: ModelConfig,
   llmApi: BaseLlmApi,
-  isHeadless: boolean,
-  format?: "json",
+  options: { isHeadless: boolean; format?: "json"; userInput: string },
 ): Promise<number | null> {
+  const { isHeadless, format } = options;
+  // The message sent once this returns: the request the check counts
+  const followedBy = [{ message: user(options.userInput), contextItems: [] }];
   const { handleAutoCompaction: coreAutoCompaction } = await import(
     "../stream/streamChatResponse.autoCompaction.js"
   );
@@ -295,7 +299,7 @@ async function handleAutoCompaction(
     services.chatHistory.getHistory(),
     model,
     llmApi,
-    { isHeadless, format, callbacks, beginsTurn: true },
+    { isHeadless, format, callbacks, followedBy, beginsTurn: true },
   );
 
   // Update service-driven history
@@ -372,8 +376,7 @@ async function processMessage(
     chatHistory,
     model,
     llmApi,
-    isHeadless,
-    format,
+    { isHeadless, format, userInput },
   );
   if (autoCompactionResult !== null) {
     compactionIndex = autoCompactionResult;

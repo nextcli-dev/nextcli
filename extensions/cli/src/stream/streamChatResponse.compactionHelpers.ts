@@ -39,9 +39,12 @@ export interface CompactionHelperOptions {
  * What follows the summary in the next request: the user turn that
  * commitCompacted appends after a summary of everything. A checkpoint gets
  * none, so sizing it for one leaves a little room. Not built with
- * resumeAfterCompaction, which writes to the history service.
+ * resumeAfterCompaction, which writes to the history service. Built when
+ * used: in the bundle this module can load before the prompt is defined,
+ * and a module-level copy then had no text, so it passed for the user's
+ * message.
  */
-const NEXT_AFTER_SUMMARY: ChatHistoryItem[] = [
+const nextAfterSummary = (): ChatHistoryItem[] => [
   {
     message: { role: "user", content: COMPACTION_NEXT_PROMPT },
     contextItems: [],
@@ -134,7 +137,7 @@ export async function handlePreApiCompaction(
     tools,
     abortController,
     budget,
-    followedBy: NEXT_AFTER_SUMMARY,
+    followedBy: nextAfterSummary(),
     checkpoint: options.checkpoint,
   });
 
@@ -222,7 +225,7 @@ export async function handlePostToolValidation(
       tools,
       abortController,
       budget,
-      followedBy: NEXT_AFTER_SUMMARY,
+      followedBy: nextAfterSummary(),
       checkpoint: options.checkpoint,
     });
 
@@ -298,7 +301,7 @@ export async function handleNormalAutoCompaction(
     tools,
     abortController,
     budget,
-    followedBy: NEXT_AFTER_SUMMARY,
+    followedBy: nextAfterSummary(),
     checkpoint: options.checkpoint,
   });
 

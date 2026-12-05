@@ -9,6 +9,7 @@ import {
   checkpointItem,
   planAtCommit,
   planCheckpoint,
+  userFollowers,
 } from "./checkpoint/compact.js";
 import { compactionMode, isCheckpointMode } from "./checkpoint/mode.js";
 import {
@@ -190,6 +191,7 @@ export async function compactChatHistory(
             model,
             state: options?.checkpoint ?? sessionCheckpointState(),
             tools: next.tools,
+            followers: userFollowers(next.followedBy),
           })
         : undefined;
     const summary =

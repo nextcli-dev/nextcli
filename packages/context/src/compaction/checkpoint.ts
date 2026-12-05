@@ -78,6 +78,25 @@ export function planCut(
   return fitting ?? shortest;
 }
 
+/**
+ * What a compaction at `cut` would free: the items before it, without an
+ * earlier checkpoint, which is summarized again rather than freed. 0 with
+ * no cut.
+ */
+export function foldableTokens(
+  items: JournalSourceItem[],
+  cut: number | undefined,
+  count: (item: JournalSourceItem) => number,
+): number {
+  let tokens = 0;
+  for (let i = 0; i < (cut ?? 0); i++) {
+    if (!isCheckpoint(items[i])) {
+      tokens += count(items[i]);
+    }
+  }
+  return tokens;
+}
+
 /** A summary being made (or made) for a cut, checked again at commit */
 export interface PreparedCheckpoint {
   cutIndex: number;

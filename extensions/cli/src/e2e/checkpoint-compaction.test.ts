@@ -45,7 +45,9 @@ const readCall = (n: number, file: string) => ({
 });
 
 const isSummaryRequest = (messages: Message[]) =>
-  String(messages.at(-1)?.content ?? "").includes("Write a checkpoint");
+  /Write a (new )?checkpoint/.test(String(messages.at(-1)?.content ?? ""));
+
+const text = (messages: Message[]) => JSON.stringify(messages);
 
 // Checkpoint compaction through the built cn: a small window, three large
 // tool results, and a mock provider that records every request
@@ -108,7 +110,7 @@ describe("E2E: checkpoint compaction", () => {
     return { result, events };
   }
 
-  it("prepares the checkpoint while a tool runs and commits it with the steps since its cut verbatim", async () => {
+  it("prepares the checkpoint while a tool runs, folding the output the model read before it, and commits it with the steps since its cut verbatim", async () => {
     mockServer = await setupMockLLMTest(context, {
       customHandler: (req, res) => {
         let body = "";
@@ -121,9 +123,7 @@ describe("E2E: checkpoint compaction", () => {
             return;
           }
           const reads = messages.filter((m) => m.role === "tool").length;
-          const done = messages.some((m) =>
-            String(m.content ?? "").includes("[Checkpoint]"),
-          );
+          const done = text(messages).includes("[Checkpoint]");
           // The provider's count runs above cn's estimate, as on Qwen
           const promptTokens = 1_500 + reads * 2_000;
           if (done) {
@@ -145,34 +145,34 @@ describe("E2E: checkpoint compaction", () => {
     expect(summaryAt).toBeGreaterThan(0);
     const summaryRequest = requests[summaryAt];
     const before = requests[summaryAt - 1];
-    const after = requests[summaryAt + 1];
 
-    // The summary request is (a start of) the previous request plus the
-    // instruction, so the provider reads it from its cache
+    // Made while c.log was read: the request that read b.log, which the
+    // provider reads from its cache, then the instruction. Both logs the
+    // model had read are folded; the step reading c.log still ran, so it
+    // stays out.
     const folded = summaryRequest.slice(0, -1);
     expect(folded).toEqual(before.slice(0, folded.length));
-    expect(JSON.stringify(folded)).toContain("A_LOG_START");
+    expect(text(folded)).toContain("A_LOG_START");
+    expect(text(folded)).toContain("B_LOG_START");
+    expect(text(folded)).not.toContain("C_LOG_START");
 
-    // Prepared past prepareAt while c.log was read: the next request is the
-    // system prompt, the checkpoint, then every step since the cut verbatim,
-    // the one the tool added since included
+    // Committed (ready or not depends on the runner's speed; the unit tests
+    // pin that): the system prompt, the checkpoint, and the step since the
+    // cut verbatim, with what its tool added
+    const after = requests.find(
+      (m) => !isSummaryRequest(m) && text(m).includes("[Checkpoint]"),
+    )!;
     expect(after[1].role).toBe("user");
     expect(String(after[1].content)).toContain("[Checkpoint]");
     expect(String(after[1].content)).toContain("CHECKPOINT_SUMMARY");
     expect(String(after[1].content)).toContain("Read a.log, b.log and c.log");
     const kept = after.slice(2);
-    expect(kept.map((m) => m.role)).toEqual([
-      "assistant",
-      "tool",
-      "assistant",
-      "tool",
-    ]);
-    expect(JSON.stringify(kept)).toContain("B_LOG_START");
-    expect(JSON.stringify(kept)).toContain("C_LOG_START");
-    expect(JSON.stringify(folded)).not.toContain("C_LOG_START");
-    expect(JSON.stringify(after)).not.toContain("A_LOG_START");
+    expect(kept.map((m) => m.role)).toEqual(["assistant", "tool"]);
+    expect(text(kept)).toContain("C_LOG_START");
+    expect(text(after)).not.toContain("A_LOG_START");
+    expect(text(after)).not.toContain("B_LOG_START");
     // No "continue from the summary" turn: the model goes on from the tail
-    expect(JSON.stringify(after)).not.toContain("Continue from where");
+    expect(text(after)).not.toContain("Continue from where");
 
     const compaction = events.find(
       (e) => e.name === "context.compaction" && e.attrs.outcome === "compacted",
@@ -213,6 +213,152 @@ describe("E2E: checkpoint compaction", () => {
     // Folded (recall reads it back) and kept, each written once
     expect(puts("A_LOG_START")).toHaveLength(1);
     expect(puts("C_LOG_START")).toHaveLength(1);
+  }, 70000);
+
+  // The eval's task 5 at a small scale: every log the model reads is larger
+  // than the room a fold keeps, so each fold can only free the log read
+  // before. A fold that kept one used to end compaction for the whole run.
+  it("folds each large log once the model has read it, so no request has to be cut to fit", async () => {
+    for (const name of ["d", "e", "f"]) {
+      await fs.writeFile(
+        path.join(context.testDir, `${name}.log`),
+        `${name.toUpperCase()}_LOG_START\n${` line ${name}`.repeat(1_500)}\n`,
+      );
+    }
+    let step = 0;
+    mockServer = await setupMockLLMTest(context, {
+      customHandler: (req, res) => {
+        let body = "";
+        req.on("data", (data) => (body += data));
+        req.on("end", () => {
+          const { messages } = JSON.parse(body) as { messages: Message[] };
+          requests.push(messages);
+          // About cn's own count of the request, tools included
+          const promptTokens = Math.ceil(body.length / 3.5);
+          if (isSummaryRequest(messages)) {
+            sse(res, { content: SUMMARY }, promptTokens);
+            return;
+          }
+          // Folds take the earlier calls out of the request: count steps
+          const read = step++;
+          if (read === 3) {
+            sse(res, { content: "All three logs read. DONE" }, promptTokens);
+          } else {
+            sse(res, readCall(read + 1, `${"def"[read]}.log`), promptTokens);
+          }
+        });
+      },
+    });
+    await smallWindow();
+
+    const { result, events } = await run();
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("DONE");
+    const compactions = events.filter((e) => e.name === "context.compaction");
+    // One fold per log the model went past, each prepared while a tool ran
+    const done = compactions.filter((e) => e.attrs.outcome === "compacted");
+    expect(done.length).toBeGreaterThanOrEqual(2);
+    expect(done.every((e) => e.attrs.trigger === "prepared")).toBe(true);
+    // Blocked only while the newest log is all a fold could free (minFold
+    // is 1,120 at this window), never once the model went past it
+    const blocked = compactions.filter((e) => e.attrs.outcome === "blocked");
+    expect(blocked.every((e) => e.attrs.foldable < 1_120)).toBe(true);
+    // No request was cut to fit the window
+    const conversation = requests.filter((m) => !isSummaryRequest(m));
+    for (const messages of conversation) {
+      expect(text(messages)).not.toContain(
+        "characters of tool output truncated",
+      );
+      expect(text(messages)).not.toContain(
+        "left out to fit the context window",
+      );
+    }
+    // The last request: the newest log verbatim, the older ones folded
+    const last = conversation.at(-1)!;
+    expect(text(last)).toContain("F_LOG_START");
+    expect(text(last)).not.toContain("D_LOG_START");
+    expect(text(last)).not.toContain("E_LOG_START");
+  }, 70000);
+
+  it("folds a large last answer once the next message of a resumed headless run is sent", async () => {
+    let step = 0;
+    mockServer = await setupMockLLMTest(context, {
+      customHandler: (req, res) => {
+        let body = "";
+        req.on("data", (data) => (body += data));
+        req.on("end", () => {
+          const { messages } = JSON.parse(body) as { messages: Message[] };
+          requests.push(messages);
+          const promptTokens = Math.ceil(body.length / 3.5);
+          if (isSummaryRequest(messages)) {
+            sse(res, { content: SUMMARY }, promptTokens);
+            return;
+          }
+          step++;
+          if (step === 1) {
+            sse(
+              res,
+              { content: `REPORT_START\n${" line r".repeat(1_750)}` },
+              promptTokens,
+            );
+          } else if (step === 2) {
+            sse(res, readCall(1, "a.log"), promptTokens);
+          } else {
+            sse(res, { content: "Short answer. DONE" }, promptTokens);
+          }
+        });
+      },
+    });
+    await smallWindow();
+    const traceDir = path.join(context.testDir, "traces");
+    const send = (args: string[]) =>
+      runCLI(context, {
+        args: ["-p", "--auto", "--config", context.configPath, ...args],
+        timeout: 60000,
+        env: {
+          NEXTCLI_COMPACTION: "checkpoint",
+          NEXTCLI_TRACE: "basic",
+          NEXTCLI_TRACE_DIR: traceDir,
+        },
+      });
+
+    expect((await send(["Write the report"])).exitCode).toBe(0);
+    await fs.rm(traceDir, { recursive: true, force: true });
+    const second = await send(["--resume", "And the next step?"]);
+
+    expect(second.exitCode).toBe(0);
+    expect(second.stdout).toContain("DONE");
+    // The answer was the newest message: the next one makes it foldable.
+    // That request lands past the threshold, under waitAt, so it goes out
+    // while the summary is made, and the next one carries the checkpoint.
+    const summary = requests.find(isSummaryRequest)!;
+    expect(text(summary)).toContain("REPORT_START");
+    expect(text(summary)).not.toContain("And the next step?");
+    const last = requests.filter((m) => !isSummaryRequest(m)).at(-1)!;
+    expect(text(last)).toContain("[Checkpoint]");
+    expect(text(last)).not.toContain("REPORT_START");
+    expect(text(last)).toContain("And the next step?");
+    expect(text(last)).toContain("A_LOG_START");
+    // The check before the message counted it: never blocked with nothing
+    // to fold
+    const traced = (await fs.readdir(traceDir)).filter((name) =>
+      name.endsWith(".jsonl"),
+    );
+    const lines = (
+      await Promise.all(
+        traced.map((name) => fs.readFile(path.join(traceDir, name), "utf-8")),
+      )
+    )
+      .join("\n")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    expect(
+      lines.filter(
+        (e) => e.name === "context.compaction" && e.attrs.outcome === "blocked",
+      ),
+    ).toEqual([]);
   }, 70000);
 
   // Bodies as each provider sends them. DashScope's code is the one it uses

@@ -185,6 +185,7 @@ describe("checkpoint compaction in the agent loop", () => {
         const state = options.checkpoint as CheckpointState;
         const { kind } = decide(state.engine, {
           tokens: policy.threshold,
+          foldable: policy.minFold,
           policy,
           preparation: Preparation.None,
           canPrepare: false,

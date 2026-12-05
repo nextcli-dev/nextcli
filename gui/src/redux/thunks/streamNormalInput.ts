@@ -164,12 +164,7 @@ export const streamNormalInput = createAsyncThunk<
       ({ constructed, compiled: precompiledRes } = await compile(
         getState().session.history,
       ));
-      if (
-        precompiledRes.status === "success" &&
-        precompiledRes.content.snapshot
-      ) {
-        checkpointCompacted(sessionId, precompiledRes.content.snapshot);
-      }
+      checkpointCompacted(sessionId);
     }
     // Stopped while the request was built, or the session was left (which
     // aborts the turn too): send nothing. Stop has already moved the prompt
@@ -313,7 +308,12 @@ export const streamNormalInput = createAsyncThunk<
     // prepared while the tools run
     if (checkpointTurn && !streamAborter.signal.aborted) {
       recordCheckpointAnchor(checkpointTurn, promptLog, didPrune);
-      startCheckpointPreparation(extra.ideMessenger, checkpointTurn);
+      // With the response: its tool calls still run, so what the request
+      // carried before it can be folded
+      startCheckpointPreparation(extra.ideMessenger, {
+        ...checkpointTurn,
+        history: getState().session.history,
+      });
     }
 
     // Tool call sequence:

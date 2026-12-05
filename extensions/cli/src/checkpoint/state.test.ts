@@ -104,7 +104,7 @@ describe("a run's checkpoint state", () => {
     expect(subagent?.engine.cooldown).toBe(0);
     // The subagent's run leaves the session's limits alone
     subagent!.engine = onFailed(subagent!.engine);
-    expect(session.engine.turnCompactions).toBe(1);
+    expect(session.engine.turnFailures).toBe(1);
 
     expect(startCheckpointRun(true)).toBe(session);
   });

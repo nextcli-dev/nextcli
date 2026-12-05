@@ -9,6 +9,7 @@ export {
 } from "./anchor.js";
 export {
   applyCheckpoint,
+  foldableTokens,
   isCheckpoint,
   isPreparedValid,
   planCut,
@@ -24,7 +25,7 @@ export {
   DecisionReason,
   FAILURE_COOLDOWN_CALLS,
   initialEngineState,
-  MAX_COMPACTIONS_PER_TURN,
+  MAX_FAILED_COMPACTIONS_PER_TURN,
   onCall,
   onCompacted,
   onFailed,
@@ -48,6 +49,7 @@ export {
   COMPACTION_BUFFER_CAP,
   COMPACTION_BUFFER_RATIO,
   compactionPolicy,
+  MIN_FOLD_RATIO,
   PREPARE_RATIO,
   type CompactionPolicy,
 } from "./policy.js";

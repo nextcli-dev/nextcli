@@ -1,8 +1,10 @@
 import { ModelConfig } from "@nextcli/config-yaml";
 import {
   DecisionReason,
-  MAX_COMPACTIONS_PER_TURN,
-  onCompacted,
+  FAILURE_COOLDOWN_CALLS,
+  MAX_FAILED_COMPACTIONS_PER_TURN,
+  onCall,
+  onFailed,
   verbatimBudget,
 } from "@nextcli/context";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
@@ -412,6 +414,24 @@ describe("checkpoint compaction", () => {
     expect(plan?.folded).toContain(prompt);
   });
 
+  it("plans the cut on what the request sends: a user's message after the history lets the last item be folded", async () => {
+    const answered = [
+      user("Fix the TASK_MARKER bug"),
+      assistant(`REPORT_START${words("report", 3_000)}`),
+    ];
+
+    const result = await compactChatHistory(answered, model, llmApi, {
+      checkpoint: createCheckpointState(),
+      followedBy: [user("And the next step?")],
+    });
+
+    expect(result.checkpoint?.foldedMessages).toBe(2);
+    expect(result.checkpoint?.keptMessages).toBe(0);
+    expect(JSON.stringify(result.compactedHistory)).not.toContain(
+      "REPORT_START",
+    );
+  });
+
   it("summarizes everything, as legacy, when there is nothing older to fold", async () => {
     const legacySummary = {
       ...assistant("Earlier summary"),
@@ -531,35 +551,178 @@ describe("the checkpoint trigger", () => {
     resetCompactionMode();
   });
 
-  const compact = () =>
-    handleAutoCompaction(history, model, llmApi, {
+  const compact = (items = history) =>
+    handleAutoCompaction(items, model, llmApi, {
       isHeadless: true,
       ...shape,
       checkpoint: state,
     });
+  /** The provider counted `promptTokens` for the request of all but the last item */
+  const measured = (
+    target: CheckpointState,
+    promptTokens: number,
+    items = history,
+  ) =>
+    recordAnchor(target, {
+      ...shape,
+      chatHistory: items.slice(0, -1),
+      estimate: countTotalInputTokens({
+        ...shape,
+        chatHistory: items.slice(0, -1),
+      }),
+      promptTokens,
+    });
+  const calls = () => vi.mocked(llmApi.chatCompletionStream).mock.calls.length;
 
   it("stays below the threshold by cn's estimate", () => {
     expect(estimate).toBeLessThan(policy.threshold);
     expect(estimate * 1.5).toBeGreaterThan(policy.threshold);
   });
 
-  it("compacts when the provider's count is over the threshold though the estimate is under it", async () => {
-    // The provider counted half again what cn estimated for the same request
-    recordAnchor(state, {
-      ...shape,
-      chatHistory: history.slice(0, 4),
-      estimate: estimate - 10,
-      promptTokens: Math.ceil((estimate - 10) * 1.5),
-    });
+  it("compacts now when the provider's count is past waitAt though the estimate is under the threshold", async () => {
+    measured(state, policy.waitAt);
     expect(
       requestTokens(state, { ...shape, chatHistory: history }).tokens,
-    ).toBeGreaterThanOrEqual(policy.threshold);
+    ).toBeGreaterThanOrEqual(policy.waitAt);
 
     const result = await compact();
 
     expect(result.wasCompacted).toBe(true);
     expect(result.keptMessages).toBeGreaterThan(0);
     expect(result.chatHistory.at(-1)).toBe(history.at(-1));
+  });
+
+  it("past the threshold, under waitAt, starts a summary and sends the request as it is, then commits it with no call of its own", async () => {
+    measured(state, policy.threshold);
+    const tokens = requestTokens(state, {
+      ...shape,
+      chatHistory: history,
+    }).tokens;
+    expect(tokens).toBeGreaterThanOrEqual(policy.threshold);
+    expect(tokens).toBeLessThan(policy.waitAt);
+
+    const sent = await compact();
+
+    expect(sent).toMatchObject({ wasCompacted: false, chatHistory: history });
+    expect(state.preparation).toBeDefined();
+    await state.preparation!.result;
+    expect(calls()).toBe(1);
+
+    const committed = await compact();
+
+    expect(committed.wasCompacted).toBe(true);
+    expect(calls()).toBe(1);
+    expect(trace.events.at(-1)?.attrs).toMatchObject({
+      trigger: "prepared",
+      outcome: "compacted",
+      ready: true,
+    });
+  });
+
+  it("counts the user's message sent after the history, so a large last item can be folded, and not cn's continue prompt", async () => {
+    // A checkpoint, then one item larger than a fold keeps: nothing older
+    const resumed = [
+      {
+        ...assistant("Earlier summary"),
+        conversationSummary: "Earlier summary",
+      },
+      assistant(`REPORT_START${words("report", 9_000)}`),
+    ];
+    recordAnchor(state, {
+      ...shape,
+      chatHistory: resumed,
+      estimate: countTotalInputTokens({ ...shape, chatHistory: resumed }),
+      promptTokens: policy.waitAt,
+    });
+    const check = (next: ChatHistoryItem) =>
+      handleAutoCompaction(resumed, model, llmApi, {
+        isHeadless: true,
+        ...shape,
+        checkpoint: state,
+        followedBy: [next],
+        beginsTurn: true,
+      });
+
+    // cn's own prompt: the model hasn't answered the last item yet
+    const continued = await check(user(COMPACTION_NEXT_PROMPT));
+    expect(continued).toMatchObject({
+      wasCompacted: false,
+      chatHistory: resumed,
+    });
+    expect(calls()).toBe(0);
+    expect(trace.events.at(-1)?.attrs.reason).toBe(DecisionReason.NoProgress);
+
+    // The user's next message (the TUI's send, a headless turn)
+    const result = await check(user("And the next step?"));
+    expect(result.wasCompacted).toBe(true);
+    expect(JSON.stringify(result.chatHistory)).not.toContain("REPORT_START");
+  });
+
+  it("starts a summary of everything before a user's message that takes the request past the threshold", async () => {
+    const before = history.slice(0, -1);
+    measured(state, policy.prepareAt - 500, history);
+    const message = user(`Also check this:${words("detail", 4_000)}`);
+    const tokens = requestTokens(state, {
+      ...shape,
+      chatHistory: [...before, message],
+    }).tokens;
+    expect(tokens).toBeGreaterThanOrEqual(policy.threshold);
+    expect(tokens).toBeLessThan(policy.waitAt);
+
+    const result = await handleAutoCompaction(before, model, llmApi, {
+      isHeadless: true,
+      ...shape,
+      checkpoint: state,
+      followedBy: [message],
+      beginsTurn: true,
+    });
+
+    expect(result.wasCompacted).toBe(false);
+    expect(state.preparation?.plan.folded).toHaveLength(before.length);
+    await state.preparation!.result;
+    expect(calls()).toBe(1);
+  });
+
+  it("below the threshold, leaves the summary to the response, which can fold what the model reads now", async () => {
+    measured(state, 12_000);
+    const tokens = requestTokens(state, {
+      ...shape,
+      chatHistory: history,
+    }).tokens;
+    expect(tokens).toBeGreaterThanOrEqual(policy.prepareAt);
+    expect(tokens).toBeLessThan(policy.threshold);
+
+    const result = await compact();
+
+    expect(result.wasCompacted).toBe(false);
+    expect(state.preparation).toBeUndefined();
+    expect(calls()).toBe(0);
+  });
+
+  it("makes no summary that can't free enough, and compacts in the same turn once a newer message makes the large one foldable", async () => {
+    // The newest message is all a fold could free
+    const large = [
+      user("Fix the TASK_MARKER bug"),
+      assistant(words("reasoning", 9_000)),
+    ];
+    measured(state, policy.waitAt, large);
+
+    const blocked = await compact(large);
+
+    expect(blocked).toMatchObject({ wasCompacted: false, chatHistory: large });
+    expect(calls()).toBe(0);
+    expect(trace.events.at(-1)?.attrs).toMatchObject({
+      outcome: "blocked",
+      reason: DecisionReason.NoProgress,
+    });
+    expect(trace.events.at(-1)?.attrs.foldable).toBeLessThan(policy.minFold);
+
+    // No user turn in between: a newer message is enough
+    const grown = [...large, user("go on")];
+    const result = await compact(grown);
+
+    expect(result.wasCompacted).toBe(true);
+    expect(result.chatHistory.at(-1)).toBe(grown.at(-1));
   });
 
   it("does nothing by the estimate alone, with no measured count", async () => {
@@ -569,9 +732,12 @@ describe("the checkpoint trigger", () => {
     expect(llmApi.chatCompletionStream).not.toHaveBeenCalled();
   });
 
-  it("stops after three compactions in a turn and leaves the history as it is", async () => {
-    for (let i = 0; i < MAX_COMPACTIONS_PER_TURN; i++) {
-      state.engine = onCompacted(state.engine, 1_000, policy);
+  it("stops after three failed compactions in a turn and leaves the history as it is", async () => {
+    for (let i = 0; i < MAX_FAILED_COMPACTIONS_PER_TURN; i++) {
+      state.engine = onFailed(state.engine);
+    }
+    for (let i = 0; i < FAILURE_COOLDOWN_CALLS; i++) {
+      state.engine = onCall(state.engine);
     }
 
     const result = await handleAutoCompaction(history, model, llmApi, {
@@ -593,16 +759,17 @@ describe("the checkpoint trigger", () => {
   it("starts a user's turn before the compaction ahead of the message, and the run answering it keeps what that recorded", async () => {
     clearSessionCheckpointState();
     const session = sessionCheckpointState();
-    recordAnchor(session, {
-      ...shape,
-      chatHistory: history.slice(0, 4),
-      estimate: estimate - 10,
-      promptTokens: Math.ceil((estimate - 10) * 1.5),
-    });
-    // The last turn used up its compactions
-    for (let i = 0; i < MAX_COMPACTIONS_PER_TURN; i++) {
-      session.engine = onCompacted(session.engine, 1_000, policy);
+    measured(session, policy.waitAt);
+    // The last turn used up its failures
+    for (let i = 0; i < MAX_FAILED_COMPACTIONS_PER_TURN; i++) {
+      session.engine = onFailed(session.engine);
     }
+    // This one fails too: an empty summary
+    vi.mocked(llmApi.chatCompletionStream).mockImplementation(
+      async function* () {
+        yield chunk("");
+      },
+    );
 
     // The TUI's send, or a headless turn, with no state of its own
     const result = await handleAutoCompaction(history, model, llmApi, {
@@ -610,12 +777,13 @@ describe("the checkpoint trigger", () => {
       ...shape,
       beginsTurn: true,
     });
-    expect(result.wasCompacted).toBe(true);
+    expect(result.wasCompacted).toBe(false);
+    expect(calls()).toBeGreaterThan(0);
 
-    // The run for that message counts the compaction toward its turn
-    expect(startCheckpointRun(true)?.engine.turnCompactions).toBe(1);
+    // The run for that message counts the failure toward its turn
+    expect(startCheckpointRun(true)?.engine.turnFailures).toBe(1);
     // A run with no compaction before it starts its own turn
-    expect(startCheckpointRun(true)?.engine.turnCompactions).toBe(0);
+    expect(startCheckpointRun(true)?.engine.turnFailures).toBe(0);
   });
 
   it("pauses for three calls after a failed compaction", async () => {

@@ -41,7 +41,8 @@ const log: PromptLog = {
   modelTitle: "DeepSeek V4 Pro",
 };
 
-// A window of 20,000 with 2,000 for the answer: threshold 14,400
+// A window of 20,000 with 2,000 for the answer: threshold 14,400, and past
+// waitAt (16,200) a request waits for its checkpoint
 const snapshot = (used: number) => ({
   window: 20_000,
   used,
@@ -62,7 +63,7 @@ const snapshot = (used: number) => ({
  */
 function setup({
   compaction,
-  sizes = [15_000, 5_000],
+  sizes = [17_000, 5_000],
   promptTokens,
 }: {
   compaction?: "checkpoint";
@@ -183,11 +184,11 @@ describe("a VS Code turn over the threshold", () => {
   it("counts the next message from the provider's count of the last request", async () => {
     // The first request measures 6,000 and the provider counts 11,000, over
     // 1.5 times as many, so a scaled estimate under-counts. The next one
-    // measures 9,000: 11,000 + 3,000 x 1.5 = 15,500 from the anchor, over
-    // the threshold (14,400); 9,000 x 1.5 = 13,500 without it.
+    // measures 9,500: 11,000 + 3,500 x 1.5 = 16,250 from the anchor, past
+    // waitAt (16,200); 9,500 x 1.5 = 14,250 without it, under the threshold.
     const turn = setup({
       compaction: "checkpoint",
-      sizes: [6_000, 9_000, 4_000],
+      sizes: [6_000, 9_500, 4_000],
       promptTokens: 11_000,
     });
     // The answer streams into the empty assistant message the turn added

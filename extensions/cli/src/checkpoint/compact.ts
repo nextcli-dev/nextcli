@@ -6,7 +6,9 @@ import {
   checkpointMessage,
   collectFacts,
   contentText,
+  foldableTokens,
   isCheckpoint,
+  type JournalSourceItem,
   omitToolOutputs,
   planCut,
   readFacts,
@@ -116,30 +118,78 @@ function isContinuePrompt(item: ChatHistoryItem): boolean {
 }
 
 /**
+ * The messages a request sends after the history that count for a cut: the
+ * user's, not the prompts cn writes itself (legacy's continue prompt among
+ * them). The model answered everything before a user's new message, so the
+ * step before it can be folded.
+ */
+export function userFollowers(
+  followedBy: ChatHistoryItem[] | undefined,
+): ChatHistoryItem[] {
+  return (followedBy ?? []).filter(
+    (item) =>
+      item.message.role === "user" &&
+      !isHostMessage(contentText(item.message.content)),
+  );
+}
+
+interface CutInput {
+  chatHistory: ChatHistoryItem[];
+  model: ModelConfig;
+  state: CheckpointState;
+  /** The user's messages the request sends after the history (`userFollowers`) */
+  followers?: ChatHistoryItem[];
+}
+
+/**
+ * Where a checkpoint made now would cut the history, counted in the
+ * provider's tokens. Planned on what the request sends: a user's message
+ * after the history is its newest item, so the history's last step can be
+ * folded too.
+ */
+function cutOf(input: CutInput) {
+  const { model, state } = input;
+  const sent = historySentToModel(input.chatHistory);
+  const items = [...sent, ...(input.followers ?? [])];
+  // Sized in the provider's tokens, as the trigger counts them
+  const ratio = anchorRatio(state.anchor);
+  const count = (item: JournalSourceItem) =>
+    Math.ceil(countChatHistoryTokens([item as ChatHistoryItem], model) * ratio);
+  const cut = planCut(items, {
+    tailTokens: tailBudget(policyFor(model)),
+    count,
+    canCutAt: (index) => !isContinuePrompt(items[index]),
+  });
+  return {
+    sent,
+    cut: cut === undefined ? undefined : Math.min(cut, sent.length),
+    count,
+  };
+}
+
+/**
+ * What a checkpoint made now would free, in the provider's tokens: what its
+ * cut folds. With no cut, a compaction summarizes everything, as legacy;
+ * that counts only when the provider refused the request, never as a reason
+ * to fold a step the model hasn't read yet.
+ */
+export function foldableNow(input: CutInput, forced = false): number {
+  const { sent, cut, count } = cutOf(input);
+  return foldableTokens(sent, cut ?? (forced ? sent.length : undefined), count);
+}
+
+/**
  * Where the checkpoint goes: the older messages to summarize and the newest
  * to keep, about 20% of the threshold, never splitting a tool call from its
  * result or a step still running. Undefined when there is nothing older to
  * summarize; the caller then summarizes the whole conversation.
  */
-export function planCheckpoint(input: {
-  chatHistory: ChatHistoryItem[];
-  model: ModelConfig;
-  state: CheckpointState;
-  tools: ChatCompletionTool[];
-}): CheckpointPlan | undefined {
-  const { model, state, tools } = input;
-  const sent = historySentToModel(input.chatHistory);
+export function planCheckpoint(
+  input: CutInput & { tools: ChatCompletionTool[] },
+): CheckpointPlan | undefined {
+  const { model, tools } = input;
+  const { sent, cut } = cutOf(input);
   const policy = policyFor(model);
-  // Sized in the provider's tokens, as the trigger counts them
-  const ratio = anchorRatio(state.anchor);
-  const cut = planCut(sent, {
-    tailTokens: tailBudget(policy),
-    count: (item) =>
-      Math.ceil(
-        countChatHistoryTokens([item as ChatHistoryItem], model) * ratio,
-      ),
-    canCutAt: (index) => !isContinuePrompt(sent[index]),
-  });
   if (cut === undefined) {
     return undefined;
   }

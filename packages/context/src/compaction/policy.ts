@@ -6,6 +6,8 @@ export const COMPACTION_BUFFER_CAP = 15_000;
 export const COMPACTION_BUFFER_RATIO = 0.8;
 /** A summary is prepared from this share of the threshold on */
 export const PREPARE_RATIO = 0.8;
+/** A compaction must be able to free this share of the threshold */
+export const MIN_FOLD_RATIO = 0.2;
 
 export interface CompactionPolicy {
   window: number;
@@ -15,6 +17,13 @@ export interface CompactionPolicy {
   threshold: number;
   /** A summary may be prepared in the background from this on */
   prepareAt: number;
+  /** A compaction that can't free this much isn't worth a summary call */
+  minFold: number;
+  /**
+   * Past the threshold, requests go on while a summary is prepared, up to
+   * this: half the buffer runs ahead, half stays as margin for the count
+   */
+  waitAt: number;
   /** False when the output reserve leaves no room for input */
   valid: boolean;
   steps: ThresholdStep[];
@@ -49,6 +58,8 @@ export function compactionPolicy(input: {
     // The first whole token at or above 80%, so `used >= prepareAt` (the
     // CLI's amber line) means the same as `used >= 0.8 * threshold`
     prepareAt: Math.ceil(PREPARE_RATIO * threshold),
+    minFold: Math.ceil(MIN_FOLD_RATIO * threshold),
+    waitAt: threshold + Math.floor(buffer / 2),
     valid: threshold > 0,
     steps: [
       { label: "model context length", tokens: window },

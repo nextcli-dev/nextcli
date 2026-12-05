@@ -121,6 +121,46 @@ describe("handleToolCalls - duplicate tool_result prevention", () => {
     expect(services.chatHistory.addHistoryItem).not.toHaveBeenCalled();
   });
 
+  it("hands over the history with the step that called the tools before any of them runs", async () => {
+    vi.mocked(services.chatHistory.isReady).mockReturnValue(false);
+    mockPreprocess.mockResolvedValue({
+      preprocessedCalls: [],
+      errorChatEntries: [],
+    });
+    mockExecute.mockResolvedValue({
+      hasRejection: false,
+      chatHistoryEntries: [],
+    });
+    const seen: { last?: ChatHistoryItem; toolWork: number }[] = [];
+
+    await handleToolCalls({
+      toolCalls: [
+        {
+          id: "call-1",
+          name: "Read",
+          arguments: { filepath: "app.log" },
+          argumentsStr: '{"filepath":"app.log"}',
+          startNotified: false,
+        },
+      ],
+      chatHistory,
+      content: "Reading the log",
+      callbacks: undefined,
+      isHeadless: true,
+      onStepAdded: (history) =>
+        seen.push({
+          last: history.at(-1),
+          toolWork:
+            mockPreprocess.mock.calls.length + mockExecute.mock.calls.length,
+        }),
+    });
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0].toolWork).toBe(0);
+    expect(seen[0].last?.message.content).toBe("Reading the log");
+    expect(seen[0].last?.toolCallStates?.[0].status).toBe("generated");
+  });
+
   it("passes the injected permissions source on to tool execution", async () => {
     const getPermissions = vi.fn(async () => ({ policies: [] }));
     const toolCalls = [
