@@ -6,8 +6,15 @@
 //
 //   node eval/context/compare.mjs --legacy results/legacy/results.jsonl \
 //     --checkpoint results/checkpoint/results.jsonl
+//
+// A cell whose run or probes hit a provider error (a spent quota, a 429) says
+// nothing about the strategy: it is dropped from both sides. Rows written
+// before they carried `invalid` are re-judged from the cell folders next to
+// their results file.
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { cellProviderError } from "./metrics.mjs";
 import { readRuns } from "./report.mjs";
 
 const sum = (runs, pick) =>
@@ -20,6 +27,7 @@ const ratio = (a, b) => (b > 0 ? a / b : null);
 const pct = (x) => (x === null ? "n/a" : `${(100 * x).toFixed(0)}%`);
 const times = (x) => (x === null ? "n/a" : `${x.toFixed(2)}x`);
 const key = (r) => `${r.task}/${r.rep}`;
+const valid = (r) => !r.invalid && !r.error;
 const ok = (cond) => (cond === null ? "n/a" : cond ? "pass" : "fail");
 
 /** Recall over the regular probes: correct of graded */
@@ -191,6 +199,25 @@ export function judge(legacy, checkpoint) {
   return rows;
 }
 
+/** The last valid row of each task and repetition */
+const lastValid = (runs) => {
+  const byKey = new Map();
+  for (const r of runs) if (valid(r)) byKey.set(key(r), r);
+  return byKey;
+};
+
+/** The waits of the prepared commits that weren't ready, as an info line */
+function preparedWaitLine(checkpoint) {
+  const commits = sum(checkpoint, (r) => r.preparedCommits);
+  if (commits === 0) return undefined;
+  const waits = checkpoint.flatMap((r) =>
+    Array.isArray(r.preparedWaitedMs) ? r.preparedWaitedMs : [],
+  );
+  const late = commits - sum(checkpoint, (r) => r.preparedReady);
+  const wait = waits.length ? `${(median(waits) / 1000).toFixed(1)} s` : "n/a";
+  return `Prepared commits not ready: ${late} of ${commits}, median wait ${wait}.`;
+}
+
 /** One section per model and window, and whether every criterion holds */
 export function compare(legacyRuns, checkpointRuns) {
   const out = ["# Checkpoint vs legacy: the flip rule", ""];
@@ -204,14 +231,30 @@ export function compare(legacyRuns, checkpointRuns) {
   for (const [model, window] of ordered) {
     const of = (runs) =>
       runs.filter((r) => r.model === model && r.window === window);
-    const legacy = of(legacyRuns);
-    const checkpoint = of(checkpointRuns);
+    const legacyAll = of(legacyRuns);
+    // Both sides keep one valid row per cell, the last one in the files, and
+    // only the cells both have
+    const legacyBy = lastValid(legacyAll);
+    const checkpointBy = lastValid(of(checkpointRuns));
+    const cells = new Set([
+      ...legacyAll.map(key),
+      ...of(checkpointRuns).map(key),
+    ]);
+    const paired = [...checkpointBy.keys()].filter((k) => legacyBy.has(k));
+    const legacy = paired.map((k) => legacyBy.get(k));
+    const checkpoint = paired.map((k) => checkpointBy.get(k));
+    const skipped = cells.size - paired.length;
     out.push(
-      `## ${model}, window ${window.toLocaleString("en-US")} (${legacy.length} legacy runs, ${checkpoint.length} checkpoint runs)`,
+      `## ${model}, window ${window.toLocaleString("en-US")} (${legacy.length} legacy runs, ${checkpoint.length} checkpoint runs)${skipped ? ` (${skipped} cells skipped: provider errors or missing)` : ""}`,
       "",
     );
-    if (legacy.length === 0) {
+    if (legacyAll.length === 0) {
       out.push("No legacy runs to compare with.", "");
+      flip = false;
+      continue;
+    }
+    if (paired.length === 0) {
+      out.push("No cell has a valid run on both sides.", "");
       flip = false;
       continue;
     }
@@ -225,6 +268,8 @@ export function compare(legacyRuns, checkpointRuns) {
       ),
       "",
     );
+    const waitLine = preparedWaitLine(checkpoint);
+    if (waitLine) out.push(waitLine, "");
     flip &&= rows.every((r) => r.verdict !== "fail");
   }
   out.push(
@@ -254,5 +299,17 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     );
     process.exit(2);
   }
-  console.log(compare(readRuns(legacy), readRuns(checkpoint)).text);
+  // Rows from before `invalid` existed: judge them from their cell folders
+  const read = (files) =>
+    files.flatMap((file) =>
+      readRuns([file]).map((row) => {
+        if (row.invalid !== undefined || !row.runId) return row;
+        const found = cellProviderError(
+          path.join(path.dirname(file), row.runId),
+          row.runId,
+        );
+        return found ? { ...row, invalid: true, providerError: found } : row;
+      }),
+    );
+  console.log(compare(read(legacy), read(checkpoint)).text);
 }

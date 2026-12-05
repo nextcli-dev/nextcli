@@ -75,6 +75,7 @@ function table(runs) {
   const head = [
     "task",
     "runs",
+    "invalid",
     "success",
     "limit",
     "loops",
@@ -88,6 +89,7 @@ function table(runs) {
     rows.push([
       `${task} ${group[0].taskName}`,
       errors ? `${group.length} (${errors} failed to run)` : group.length,
+      count((r) => r.invalid),
       `${count((r) => r.success)}/${group.length}`,
       count((r) => r.limitReached),
       // Loops need the request files (NEXTCLI_TRACE=full, adapters that

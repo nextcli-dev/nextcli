@@ -62,6 +62,14 @@ node eval/context/run.mjs --config ~/cn-eval.yaml --model my-model \
   --label legacy --out eval/context/results/legacy
 ```
 
+A provider error voids a cell. A run or probe whose trace has an `llm.request` with HTTP status 429, 401, 403 or 5xx, or whose stderr summary line starts with such a status or mentions a quota or rate limit, gets `invalid: true` and a `providerError` (`status`, `message`, `where`: `run` or `probe:<id>`) in its row. cn's own errors (such as "The model finished without writing an answer.") and failed checks are not provider errors. Each probe's stderr is saved in `probe-trace/<id>/stderr.txt`. A runner exception is `invalid` too. When the message says the quota is exhausted, the runner stops starting cells and prints the exact command that continues once it resets.
+
+To continue or redo cells in an existing `--out`:
+
+- `--resume` skips the cells that already have a valid row in `results.jsonl` (last row of a cell wins). A row without the `invalid` flag, written before it existed, is judged again from the cell's `stderr.txt`, `trace/` and `probe-trace/`.
+- `--only t5-w64000-r1,t6-w48000-r2` runs exactly those cells. The ids must fall within `--tasks`, `--windows` and `--reps`.
+- A cell that runs again starts from an empty folder, so old and new traces don't mix. New rows are appended; `report.mjs` counts every row and shows the invalid ones in its `invalid` column.
+
 Options: `--tasks 1,2,...`, `--cn <dist/cn.js>`, `--seed`, `--timeout-min`, `--keep-work` (keep each project folder under the run's folder), `--trace basic|full`.
 
 Output in `--out` (default `eval/context/results/<time>/`, which git ignores): `results.jsonl` (one line per run), `report.md` (a table per window, one row per task, median / mean per metric), and per run `stdout.txt`, `stderr.txt`, `check.txt`, `trace/`, `probe-trace/`.
@@ -88,7 +96,7 @@ node eval/context/compare.mjs --legacy eval/context/results/legacy/results.jsonl
   --checkpoint eval/context/results/checkpoint/results.jsonl
 ```
 
-It pairs runs by task and repetition. Checkpoint becomes the default only if, on every model and window, nothing fails:
+It pairs runs by task and repetition. Per model and window it keeps the last valid row of each cell across all files and drops a cell from both sides when either has none (a provider error or a missing run); the section header says `(N cells skipped: provider errors or missing)`. Rows without the `invalid` flag are judged from the cell folders next to their results file, so an old run that hit a quota compares correctly. Below each table, an info line (not a criterion) gives the prepared commits that weren't ready and their median wait (`preparedWaitedMs`, recorded by newer runs). Checkpoint becomes the default only if, on every model and window, nothing fails:
 
 - it succeeds at least as often;
 - no task is worse (failed where legacy succeeded, or recalled less) in 2 of 3 repetitions;

@@ -242,6 +242,10 @@ export function summarizeTrace(traceDir, sessionId, workDir, window) {
     preparedReady: outcomes("compacted").filter(
       (c) => c.attrs.trigger === "prepared" && c.attrs.ready === true,
     ).length,
+    // How long each commit that wasn't ready waited for its summary
+    preparedWaitedMs: outcomes("compacted")
+      .filter((c) => c.attrs.trigger === "prepared" && c.attrs.ready === false)
+      .map((c) => c.attrs.waitedMs ?? 0),
     preparedUnused: unused.length,
     preparedUnusedCostUsd: sum(
       llm.filter((l) => unusedIds.has(l.attrs.preparation)),
@@ -284,6 +288,64 @@ export function parseSummaryLine(stderr) {
     }
   }
   return null;
+}
+
+const providerStatus = (status) =>
+  Number.isInteger(status) &&
+  (status === 401 || status === 403 || status === 429 || status >= 500);
+
+/**
+ * The provider's error that ended a cn call, or undefined: an HTTP status
+ * 429, 401, 403 or 500+ on the trace's last `llm.request` line (`trace` is
+ * the parsed lines; one cn retried to an answer says nothing), or a summary
+ * line on stderr whose message starts with such a status or names a quota or
+ * rate limit. cn's own errors ("The model finished without writing an
+ * answer.", a timeout) are not the provider's and give undefined.
+ * Returns { status?, message }.
+ */
+export function providerError({ stderr = "", trace = [] } = {}) {
+  const last = trace.filter((line) => line.name === "llm.request").at(-1);
+  if (last && providerStatus(last.attrs?.status)) {
+    return {
+      status: last.attrs.status,
+      message: String(last.attrs.error ?? ""),
+    };
+  }
+  const message = parseSummaryLine(stderr)?.message;
+  if (typeof message !== "string") return undefined;
+  const status = Number(/^\s*(\d{3})\b/.exec(message)?.[1]);
+  if (providerStatus(status)) return { status, message };
+  if (/quota|rate limit/i.test(message)) return { message };
+  return undefined;
+}
+
+/**
+ * Re-derives a cell's provider error from the files its folder holds: the
+ * run's stderr.txt and trace, and each probe's stderr.txt and trace. For
+ * cells written before records carried `providerError`.
+ * Returns { status?, message, where } or undefined.
+ */
+export function cellProviderError(cellDir, runId) {
+  const sessionId = `eval-${runId}`;
+  const read = (file) =>
+    fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+  const main = providerError({
+    stderr: read(path.join(cellDir, "stderr.txt")),
+    trace: readTrace(path.join(cellDir, "trace"), sessionId),
+  });
+  if (main) return { ...main, where: "run" };
+  const probesDir = path.join(cellDir, "probe-trace");
+  if (!fs.existsSync(probesDir)) return undefined;
+  for (const id of fs.readdirSync(probesDir).sort()) {
+    const dir = path.join(probesDir, id);
+    if (!fs.statSync(dir).isDirectory()) continue;
+    const found = providerError({
+      stderr: read(path.join(dir, "stderr.txt")),
+      trace: readTrace(dir, sessionId),
+    });
+    if (found) return { ...found, where: `probe:${id}` };
+  }
+  return undefined;
 }
 
 /** The answer text of a `--format json` run */
