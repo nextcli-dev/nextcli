@@ -20,3 +20,18 @@ export function isValidSessionId(sessionId: string): boolean {
     !/^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(sessionId)
   );
 }
+
+/** How SearchHistory names the current session in its results */
+export const CURRENT_SESSION_LABEL = "this session";
+
+/**
+ * Whether a `session` argument of ReadHistory means the current session:
+ * empty, or the label SearchHistory prints for current-session hits
+ * (`this session`, in any case). Models copy that label from a result into
+ * the argument. It has a space, so no session id is ever this label; a bare
+ * `this` is a session id (`cn serve --id this`), so it names that session.
+ */
+export function isCurrentSessionLabel(value: string): boolean {
+  const v = value.trim().toLowerCase();
+  return v === "" || v === CURRENT_SESSION_LABEL;
+}

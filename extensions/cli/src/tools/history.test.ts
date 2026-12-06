@@ -255,6 +255,20 @@ describe("SearchHistory and ReadHistory", () => {
     );
   });
 
+  it.each(["this session", "This Session"])(
+    "read this session when the model passes the label %j, even headless",
+    async (label) => {
+      startNewSession();
+      updateSessionHistory([user("first ask"), reply("first answer")]);
+      vi.spyOn(services.toolPermissions, "isHeadless").mockReturnValue(true);
+
+      expect(await call(readHistoryTool, { session: label, from: 1 })).toBe(
+        "#1 assistant: first answer",
+      );
+      vi.restoreAllMocks();
+    },
+  );
+
   it("say where to read on when the size limit stops a read", async () => {
     startNewSession();
     updateSessionHistory([
@@ -324,6 +338,21 @@ describe("SearchHistory and ReadHistory permissions", () => {
     expect(
       permission("SearchHistory", { query: "x" }, getPlanModePolicies()),
     ).toBe("allow");
+  });
+
+  it("run without asking when ReadHistory gets the label SearchHistory prints", () => {
+    for (const session of ["this session", "This Session"]) {
+      expect(permission("ReadHistory", { session, from: 0, to: 3 })).toBe(
+        "allow",
+      );
+      expect(
+        permission(
+          "ReadHistory",
+          { session, from: 0, to: 3 },
+          getAutoModePolicies(),
+        ),
+      ).toBe("allow");
+    }
   });
 
   it("ask before reaching every session or another session's turns", () => {
@@ -442,6 +471,45 @@ describe("SearchHistory and ReadHistory with checkpoint compaction", () => {
         from: 0,
       }),
     ).resolves.toBeDefined();
+  });
+
+  it("let a headless run read the current session by its label, not another by id", async () => {
+    checkpointMode();
+    vi.spyOn(services.toolPermissions, "isHeadless").mockReturnValue(true);
+
+    for (const session of ["this session", "This Session"]) {
+      await expect(
+        readHistoryTool.preprocess!({ session, from: 0 }),
+      ).resolves.toMatchObject({
+        args: { session: getCurrentSession().sessionId },
+      });
+      expect(
+        permission(
+          "ReadHistory",
+          { session, from: 0, to: 3 },
+          getAutoModePolicies(true),
+        ),
+      ).toBe("allow");
+    }
+    await expect(
+      readHistoryTool.preprocess!({ session: "another", from: 0 }),
+    ).rejects.toThrow("Only this session's history can be read");
+  });
+
+  it("take a bare `this` as the id of a session so named, not this one", async () => {
+    // cn serve --id this makes one; SearchHistory prints its hits as `this #4`
+    expect(
+      permission(
+        "ReadHistory",
+        { session: "this", from: 0 },
+        getDefaultToolPolicies(),
+      ),
+    ).toBe("ask");
+    checkpointMode();
+    vi.spyOn(services.toolPermissions, "isHeadless").mockReturnValue(true);
+    await expect(
+      readHistoryTool.preprocess!({ session: "this", from: 0 }),
+    ).rejects.toThrow("Only this session's history can be read");
   });
 
   it("still search the folder's sessions freely with someone present", () => {

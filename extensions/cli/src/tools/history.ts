@@ -1,6 +1,7 @@
 import * as path from "path";
 
 import { redactSecretText } from "@continuedev/terminal-security";
+import { CURRENT_SESSION_LABEL, isCurrentSessionLabel } from "@nextcli/context";
 import {
   HistoryStore,
   type HistoryOutline,
@@ -94,7 +95,7 @@ export const searchHistoryTool: Tool = {
       thisSessionOnly("searched", ": search again with scope session");
     }
     const where = {
-      session: "this session",
+      session: CURRENT_SESSION_LABEL,
       workspace: "sessions in this folder",
       all: "every session",
     }[scope];
@@ -123,7 +124,8 @@ export const searchHistoryTool: Tool = {
       limit: Math.min(Math.max(1, args.limit ?? 10), MAX_RESULTS),
     });
     const lines = result.hits.map((hit) => {
-      const where = hit.sessionId === current ? "this session" : hit.sessionId;
+      const where =
+        hit.sessionId === current ? CURRENT_SESSION_LABEL : hit.sessionId;
       const what = hit.tool ? `${hit.role} ${hit.tool}` : hit.role;
       const state = { live: "", folded: ", compacted", cut: ", undone" }[
         hit.state
@@ -169,7 +171,7 @@ export const readHistoryTool: Tool = {
       session: {
         type: "string",
         description:
-          "The session id from SearchHistory; this session by default",
+          "A session id from SearchHistory. Leave it out to read this session (or pass the label SearchHistory shows, 'this session')",
       },
       from: {
         type: "number",
@@ -192,17 +194,20 @@ export const readHistoryTool: Tool = {
   // Another session can be another project's
   requiresHumanApproval: (args) =>
     typeof args.session === "string" &&
+    !isCurrentSessionLabel(args.session) &&
     args.session !== getCurrentSession().sessionId,
   preprocess: async (args) => {
     const session =
-      typeof args.session === "string" && args.session
+      typeof args.session === "string" && !isCurrentSessionLabel(args.session)
         ? args.session
         : getCurrentSession().sessionId;
     if (session !== getCurrentSession().sessionId) {
       thisSessionOnly("read");
     }
     const where =
-      session === getCurrentSession().sessionId ? "this session" : session;
+      session === getCurrentSession().sessionId
+        ? CURRENT_SESSION_LABEL
+        : session;
     if (args.outline === true || args.outline === "true") {
       const from = args.from === undefined ? 0 : Number(args.from);
       if (!Number.isInteger(from) || from < 0) {
