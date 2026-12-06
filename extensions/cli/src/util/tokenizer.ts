@@ -364,6 +364,12 @@ export interface ValidateContextLengthParams {
   safetyBuffer?: number;
   systemMessage?: string;
   tools?: ChatCompletionTool[];
+  /**
+   * Checkpoint mode: how much the provider counted above this estimate at
+   * the conversation's anchor (`anchorRatio`), so the input is checked as
+   * the provider will count it. 1 by default.
+   */
+  ratio?: number;
 }
 
 /**
@@ -379,14 +385,23 @@ export function validateContextLength(params: ValidateContextLengthParams): {
   contextLimit?: number;
   maxTokens?: number;
 } {
-  const { chatHistory, model, safetyBuffer = 0, systemMessage, tools } = params;
-
-  const inputTokens = countTotalInputTokens({
+  const {
     chatHistory,
+    model,
+    safetyBuffer = 0,
     systemMessage,
     tools,
-    model,
-  });
+    ratio = 1,
+  } = params;
+
+  const inputTokens = Math.ceil(
+    countTotalInputTokens({
+      chatHistory,
+      systemMessage,
+      tools,
+      model,
+    }) * ratio,
+  );
   const contextLimit = getModelContextLimit(model);
   // The same reserve compaction plans with, so a history that compaction
   // let through also passes here

@@ -153,6 +153,28 @@ describe("compactConversation", () => {
     }
   });
 
+  it("fits a checkpoint request to the window as the provider counts it, by the anchor the GUI sends", async () => {
+    // Fits a 12,000 window with the 1,800 cap by core's estimate; at half
+    // again it doesn't
+    const request: ChatMessage[] = [
+      { role: "system", content: "The agent prompt" },
+      { role: "user", content: "REQUIREMENT: keep the public API unchanged." },
+      ...toolTurn("t1", log("server", 400)),
+      ...toolTurn("t2", log("worker", 400)),
+      { role: "user", content: "Write a checkpoint of the conversation." },
+    ];
+    const compact = (anchorRatio?: number) =>
+      compactConversation({
+        messages: request,
+        currentModel: new SummaryModel(12_000),
+        signal: new AbortController().signal,
+        checkpoint: { options: { maxTokens: 1_800 }, anchorRatio },
+      });
+
+    expect((await compact()).shortenedOutputs).toBe(0);
+    expect((await compact(1.5)).shortenedOutputs).toBe(2);
+  });
+
   it("stops fitting when the compaction is cancelled", async () => {
     const model = new SummaryModel(4_000);
     const controller = new AbortController();

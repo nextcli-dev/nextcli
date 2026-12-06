@@ -55,15 +55,22 @@ const COMPACTION_PROMPT =
 
 /**
  * Tokens the next request leaves for the summary: the window less the answer
- * reserve, the safety buffer, the system prompt, the tools and what follows
+ * reserve, the safety buffer, the system prompt, the tools and what follows,
+ * counted as the provider counts them (`ratio`, as validateContextLength)
  */
-function roomForSummary(model: ModelConfig, next: NextRequest): number {
-  const rest = countTotalInputTokens({
-    chatHistory: next.followedBy,
-    systemMessage: next.systemMessage,
-    tools: next.tools,
-    model,
-  });
+function roomForSummary(
+  model: ModelConfig,
+  next: NextRequest,
+  ratio: number,
+): number {
+  const rest = Math.ceil(
+    countTotalInputTokens({
+      chatHistory: next.followedBy,
+      systemMessage: next.systemMessage,
+      tools: next.tools,
+      model,
+    }) * ratio,
+  );
   return (
     getModelContextLimit(model) -
     getModelMaxTokens(model) -
@@ -171,6 +178,12 @@ export interface SummaryCall {
   budget?: AgentLoopBudget;
   /** Prepared in the background: its id, and traced apart from the turn */
   preparation?: string;
+  /**
+   * Checkpoint mode: how much the provider counts above cn's estimate (the
+   * conversation's `anchorRatio`), so the request is fit to the window as
+   * the provider counts it. 1 by default.
+   */
+  ratio?: number;
 }
 
 /**
@@ -182,10 +195,10 @@ export interface SummaryCall {
 export async function summarizeForCompaction(
   call: SummaryCall,
 ): Promise<CompactionSummary> {
-  const { plan, model, next, controller, callbacks } = call;
+  const { plan, model, next, controller, callbacks, ratio = 1 } = call;
   // The summary replaces the session, so it must fit the next request: that
   // request's room caps the summary's length
-  const room = roomForSummary(model, next);
+  const room = roomForSummary(model, next, ratio);
   if (room < MIN_SUMMARY_TOKENS) {
     throw new Error(noRoomForSummary(model, next, room));
   }
@@ -218,6 +231,7 @@ export async function summarizeForCompaction(
       systemMessage: next.systemMessage,
       tools: next.tools,
       safetyBuffer: REQUEST_SAFETY_BUFFER,
+      ratio,
     });
   const fitInput = (input: ChatHistoryItem[]) => {
     const fitted = fitHistory(input, (history) => validate(history).isValid);

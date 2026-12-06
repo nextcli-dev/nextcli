@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import type { ModelConfig } from "@nextcli/config-yaml";
 import {
+  anchorRatio,
   decide,
   DecisionKind,
   isPreparedValid,
@@ -252,6 +253,7 @@ function start(request: PrepareRequest, plan: CheckpointPlan): void {
     controller,
     budget: request.budget,
     preparation: preparation.id,
+    ratio: anchorRatio(state.anchor),
   })
     .then(
       (summary) => {

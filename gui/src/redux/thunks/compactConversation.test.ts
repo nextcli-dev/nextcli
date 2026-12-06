@@ -273,15 +273,21 @@ describe("compactConversation", () => {
           largestToolResults: [],
         },
       };
+      // The provider counted a quarter more than core's estimate
       recordCheckpointAnchor(
         turn,
-        { usage: { promptTokens: 12_000 } } as never,
+        { usage: { promptTokens: 15_000 } } as never,
         false,
       );
       startCheckpointPreparation(store.mockIdeMessenger, turn);
       expect(sent("conversation/compact")).toHaveLength(1);
 
       await store.dispatch(compactConversation({ index: 3 }) as any);
+
+      // Core fits Compact now's request as the provider counts it too
+      expect(sent("conversation/compact")[1].data.checkpoint.anchorRatio).toBe(
+        1.25,
+      );
 
       expect(sent("conversation/compact/abort")).toEqual([
         {

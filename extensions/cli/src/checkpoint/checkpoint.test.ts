@@ -432,6 +432,36 @@ describe("checkpoint compaction", () => {
     );
   });
 
+  it("fits the summary request as the provider counts it, by the conversation's anchor", async () => {
+    // About 13.8K tokens to fold: under the 18,100 a summary request may
+    // hold by cn's estimate, over it at the provider's half again
+    const steps = [
+      user("Fix the TASK_MARKER bug"),
+      step("Read", { path: "a" }, words("a", 6_800)),
+      step("Read", { path: "b" }, words("b", 6_800)),
+      user("the NEXT_ASK"),
+      assistant("ok"),
+    ];
+    const anchored = createCheckpointState();
+    anchored.anchor = {
+      promptTokens: 1_500,
+      estimate: 1_000,
+      prefixKey: "",
+      length: 0,
+      key: "",
+    };
+
+    const whole = await compactChatHistory(steps, model, llmApi, {
+      checkpoint: createCheckpointState(),
+    });
+    const fitted = await compactChatHistory(steps, model, llmApi, {
+      checkpoint: anchored,
+    });
+
+    expect(whole.shortenedOutputs).toBe(0);
+    expect(fitted.shortenedOutputs).toBeGreaterThan(0);
+  });
+
   it("summarizes everything, as legacy, when there is nothing older to fold", async () => {
     const legacySummary = {
       ...assistant("Earlier summary"),

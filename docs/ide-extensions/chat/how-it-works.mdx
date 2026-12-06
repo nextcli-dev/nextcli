@@ -72,7 +72,7 @@ The summary appears under the response it covers. The latest one comes after a *
 
 Turn on **Checkpoint compaction** in the extension's settings, under experimental settings. `NEXTCLI_COMPACTION=checkpoint` (or `legacy`) in VS Code's environment overrides the setting. Then, before each request, the chat compacts itself when it reaches the compaction threshold:
 
-- It counts in the tokens the provider measured for the last request, plus an estimate of what was added since.
+- It counts in the tokens the provider measured for the last request, plus an estimate of what was added since. The summary request is fit to the window by that count too.
 - It summarizes the older messages and keeps the newest ones, about a fifth of the threshold, as they were. The summary is stored on the last message it covers, like one you make yourself.
 - The summary request is the chat's own request, with its system prompt, rules and tools, plus an instruction, so the provider reads it from its prompt cache. Its length is capped.
 - From 80% of the threshold, the summary is prepared while tools run. Past the threshold, requests go on while it is made, and wait for it only when they would no longer fit. A summary that no longer matches the chat, after an edit or a model switch, is made again. **Stop** while the request waits for it, or deleting the session, cancels it.
