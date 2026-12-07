@@ -233,8 +233,9 @@ describe("E2E: checkpoint compaction", () => {
         req.on("end", () => {
           const { messages } = JSON.parse(body) as { messages: Message[] };
           requests.push(messages);
-          // About cn's own count of the request, tools included
-          const promptTokens = Math.ceil(body.length / 3.5);
+          // No prompt count: cn has no anchor and counts by its estimate,
+          // so this is about the folds, not the provider's count
+          const promptTokens = 0;
           if (isSummaryRequest(messages)) {
             sse(res, { content: SUMMARY }, promptTokens);
             return;

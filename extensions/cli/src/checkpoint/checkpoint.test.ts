@@ -432,6 +432,110 @@ describe("checkpoint compaction", () => {
     );
   });
 
+  it("fits the summary request as the provider counts it, by the conversation's anchor", async () => {
+    // About 13.8K tokens to fold: under the 18,100 a summary request may
+    // hold by cn's estimate, over it at the provider's half again
+    const steps = [
+      user("Fix the TASK_MARKER bug"),
+      step("Read", { path: "a" }, words("a", 6_800)),
+      step("Read", { path: "b" }, words("b", 6_800)),
+      user("the NEXT_ASK"),
+      assistant("ok"),
+    ];
+    const anchored = createCheckpointState();
+    anchored.anchor = {
+      promptTokens: 1_500,
+      estimate: 1_000,
+      prefixKey: "",
+      length: 0,
+      key: "",
+    };
+
+    const whole = await compactChatHistory(steps, model, llmApi, {
+      checkpoint: createCheckpointState(),
+    });
+    const fitted = await compactChatHistory(steps, model, llmApi, {
+      checkpoint: anchored,
+    });
+
+    expect(whole.shortenedOutputs).toBe(0);
+    expect(fitted.shortenedOutputs).toBeGreaterThan(0);
+  });
+
+  describe("an anchored summary sized for the request after it", () => {
+    const anchored = () => {
+      const state = createCheckpointState();
+      state.anchor = {
+        promptTokens: 1_500,
+        estimate: 1_000,
+        prefixKey: "",
+        length: 0,
+        key: "",
+      };
+      return state;
+    };
+    // The user's message after the history, so big that the room it leaves,
+    // not the checkpoint's 1,800 output cap, sets the summary's max_tokens
+    const followedBy = (tokens: number) => [
+      user(`the NEXT_ASK${words("detail", tokens)}`),
+    ];
+
+    it("commits a summary written as long as its max_tokens allows", async () => {
+      // The model writes to the cap it is sent
+      vi.mocked(llmApi.chatCompletionStream).mockImplementation(
+        async function* (body) {
+          yield chunk(words("note", body.max_tokens ?? 0));
+        },
+      );
+
+      const result = await compactChatHistory(history, model, llmApi, {
+        checkpoint: anchored(),
+        followedBy: followedBy(10_500),
+      });
+
+      const [request] = sent(llmApi);
+      expect(request.max_tokens).toBeLessThan(1_800);
+      expect(result.checkpoint?.foldedMessages).toBe(history.length);
+    });
+
+    it("refuses with sizes that add up to the window as cn's estimate counts it", async () => {
+      const refusal = compactChatHistory(history, model, llmApi, {
+        checkpoint: anchored(),
+        followedBy: followedBy(11_000),
+      });
+
+      await expect(refusal).rejects.toThrow(
+        "of the 20,000 tokens window (13,333 by cn's estimate: the provider counts this conversation 1.50× higher) for a summary",
+      );
+      const message = await refusal.then(
+        () => "",
+        (error: Error) => error.message,
+      );
+      // The system prompt, what follows, the checkpoint's facts and the
+      // answer's room by cn's estimate, then the room left
+      const parts = [
+        ...message.matchAll(
+          /\(([\d,]+) tokens(?:, ([\d,]+) by cn's estimate)?\)/g,
+        ),
+      ].map(([, size, estimate]) =>
+        Number((estimate ?? size).replace(/,/g, "")),
+      );
+      expect(message).toContain("the checkpoint's facts (");
+      expect(message).toContain(
+        "the room kept for the answer (2,000 tokens, 1,333 by cn's estimate)",
+      );
+      const room = Number(
+        /leave ([\d,]+) tokens/.exec(message)![1].replace(/,/g, ""),
+      );
+      expect(room).toBeGreaterThan(0);
+      // Within the safety buffer, as cn's estimate counts it
+      const total = parts.reduce((sum, n) => sum + n, room);
+      expect(13_333 - total).toBeGreaterThanOrEqual(0);
+      expect(13_333 - total).toBeLessThan(100);
+      expect(sent(llmApi)).toHaveLength(0);
+    });
+  });
+
   it("summarizes everything, as legacy, when there is nothing older to fold", async () => {
     const legacySummary = {
       ...assistant("Earlier summary"),

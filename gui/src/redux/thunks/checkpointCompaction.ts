@@ -197,7 +197,12 @@ function summaryRequest(
   turn: CheckpointTurn,
   start: number,
   cut: number,
-): { messages: ChatMessage[]; options: LLMFullCompletionOptions } {
+): {
+  messages: ChatMessage[];
+  options: LLMFullCompletionOptions;
+  /** Core fits the request to the window as the provider counts it */
+  anchorRatio: number;
+} {
   const policy = policyOf(turn.snapshot);
   const budgetTokens = summaryBudget(policy);
   const folded = turn
@@ -216,6 +221,7 @@ function summaryRequest(
       ...turn.completionOptions,
       maxTokens: summaryOutputCap(budgetTokens),
     },
+    anchorRatio: anchorRatio(session(turn.sessionId).anchor),
   };
 }
 
@@ -276,12 +282,16 @@ async function summarize(
   start: number,
   cut: number,
 ): Promise<string> {
-  const { messages, options } = summaryRequest(turn, start, cut);
+  const {
+    messages,
+    options,
+    anchorRatio: ratio,
+  } = summaryRequest(turn, start, cut);
   const result = await messenger.request("conversation/compact", {
     sessionId: turn.sessionId,
     messageId: turn.history[cut - 1].message.id,
     messages,
-    checkpoint: { options },
+    checkpoint: { options, anchorRatio: ratio },
   });
   if (result.status === "error") {
     throw new Error(result.error);
@@ -302,6 +312,7 @@ export function manualCheckpointRequest(
 ): {
   messages: ChatMessage[];
   options: LLMFullCompletionOptions;
+  anchorRatio: number;
   checkpointText: (summary: string) => string;
 } {
   const history = turn.history.map((item, i) =>
@@ -311,10 +322,10 @@ export function manualCheckpointRequest(
   const start =
     history.slice(0, index).findLastIndex((i) => !!i.conversationSummary) + 1;
   const cut = index + 1;
-  const { messages, options } = summaryRequest(at, start, cut);
+  const request = summaryRequest(at, start, cut);
+  const { options } = request;
   return {
-    messages,
-    options,
+    ...request,
     checkpointText: (summary) =>
       checkpointText(at, start, cut, summary, options),
   };

@@ -112,7 +112,7 @@ export abstract class BaseLLM implements ILLM {
    * or drops the start of the prompt (text-generation-webui) keeps the full
    * reserve, and pruning, which keeps the system prompt, decides what goes.
    */
-  protected shortensAnswerToFit: boolean = false;
+  readonly shortensAnswerToFit: boolean = false;
   protected supportsReasoningDetailsField: boolean = false;
   protected supportsReasoningContentField: boolean = false;
 

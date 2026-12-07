@@ -392,6 +392,55 @@ export function getTokenCountingBufferSafety(contextLength: number) {
 
 const MIN_RESPONSE_TOKENS = 1000;
 
+/**
+ * The room compileChatMessages keeps for the answer. Most servers reject
+ * input that leaves less than the max_tokens they are sent: up to a quarter
+ * of the window, the cap the constructor puts on catalog output limits, so a
+ * max_tokens set near the window can't take it; the request then sends only
+ * the max_tokens that fit (maxTokensThatFit). A server that shortens the
+ * answer to fit gets only the minimum.
+ */
+function outputReserveFor(
+  contextLength: number,
+  maxTokens: number,
+  shortensAnswerToFit: boolean,
+): number {
+  return shortensAnswerToFit
+    ? Math.min(MIN_RESPONSE_TOKENS, maxTokens)
+    : Math.min(maxTokens, Math.floor(contextLength / 4));
+}
+
+/**
+ * The contextLength to compile with so that the input compileChatMessages
+ * keeps, counted `ratio` times higher as the provider counts it, still fits
+ * the real window beside the answer's room: max_tokens, or for a server that
+ * shortens the answer to fit, the minimum the compiler keeps. Only to fit
+ * with, never to send: some providers take contextLength as the model's own
+ * window (Ollama's num_ctx).
+ */
+function contextLengthAtRatio({
+  contextLength,
+  maxTokens,
+  shortensAnswerToFit,
+  ratio,
+}: {
+  contextLength: number;
+  maxTokens: number;
+  shortensAnswerToFit: boolean;
+  ratio: number;
+}): number {
+  if (shortensAnswerToFit) {
+    const reserve = outputReserveFor(contextLength, maxTokens, true);
+    return Math.floor(reserve + (contextLength - reserve) / ratio);
+  }
+  // The input, by core's estimate, that leaves max_tokens free as the
+  // provider counts it. The compiler keeps max_tokens beside the input, or a
+  // quarter of the length it is given when that's less, and then three
+  // quarters of it are input.
+  const input = (contextLength - maxTokens) / ratio;
+  return Math.floor(Math.min(maxTokens + input, (input * 4) / 3));
+}
+
 function pruneRawPromptFromTop(
   modelName: string,
   contextLength: number,
@@ -671,13 +720,11 @@ function compileChatMessages({
   const contextLength = knownContextLength ?? DEFAULT_PRUNING_LENGTH;
   const countingSafetyBuffer = getTokenCountingBufferSafety(contextLength);
   const minOutputTokens = Math.min(MIN_RESPONSE_TOKENS, maxTokens);
-  // Most servers reject input that leaves less than the max_tokens they are
-  // sent. Up to a quarter of the window, the cap the constructor puts on
-  // catalog output limits, so a max_tokens set near the window can't take
-  // it; the request then sends only the max_tokens that fit (maxTokensThatFit)
-  const outputReserve = shortensAnswerToFit
-    ? minOutputTokens
-    : Math.min(maxTokens, Math.floor(contextLength / 4));
+  const outputReserve = outputReserveFor(
+    contextLength,
+    maxTokens,
+    shortensAnswerToFit,
+  );
 
   // Room left beside the non-negotiable messages
   const room =
@@ -820,6 +867,7 @@ function maxTokensThatFit({
 export {
   cleanupAsyncEncoders,
   compileChatMessages,
+  contextLengthAtRatio,
   countTokens,
   countTokensAsync,
   extractToolSequence,

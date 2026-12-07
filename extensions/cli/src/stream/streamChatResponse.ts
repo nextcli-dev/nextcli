@@ -1,4 +1,5 @@
 import { ModelConfig } from "@nextcli/config-yaml";
+import { anchorRatio } from "@nextcli/context";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
 import type { ChatHistoryItem, Reasoning } from "core/index.js";
 import type { ChatCompletionTool } from "openai/resources.mjs";
@@ -122,7 +123,9 @@ export async function processStreamingResponse(
     systemMessage,
   } = options;
 
-  // Validate context length INCLUDING system message and tools
+  // Validate context length INCLUDING system message and tools. Checkpoint
+  // mode counts as the provider does, by the conversation's anchor.
+  const ratio = options.checkpoint ? anchorRatio(options.checkpoint.anchor) : 1;
   const validate = (history: ChatHistoryItem[]) =>
     validateContextLength({
       chatHistory: history,
@@ -130,6 +133,7 @@ export async function processStreamingResponse(
       safetyBuffer: REQUEST_SAFETY_BUFFER,
       systemMessage,
       tools,
+      ratio,
     });
 
   // Too long for the window: fit this request only (the session keeps

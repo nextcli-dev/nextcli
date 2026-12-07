@@ -1,5 +1,9 @@
 import { ModelConfig } from "@nextcli/config-yaml";
-import { compactionPolicy, type ThresholdStep } from "@nextcli/context";
+import {
+  anchorRatio,
+  compactionPolicy,
+  type ThresholdStep,
+} from "@nextcli/context";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
 import type { ChatHistoryItem } from "core/index.js";
 import { ChatCompletionTool } from "openai/resources.mjs";
@@ -183,13 +187,19 @@ export async function compactChatHistory(
     // verbatim; with nothing older to fold it summarizes everything, as
     // legacy. A summary prepared earlier keeps everything after its cut,
     // which grew since, and its facts read that.
+    const state = isCheckpointMode()
+      ? (options?.checkpoint ?? sessionCheckpointState())
+      : undefined;
+    // Checkpoint mode sizes the summary request and checks the next one as
+    // the provider counts them, by the conversation's anchor
+    const ratio = state ? anchorRatio(state.anchor) : 1;
     const plan = prepared
       ? planAtCommit(prepared.plan, chatHistory, model)
-      : isCheckpointMode()
+      : state
         ? planCheckpoint({
             chatHistory,
             model,
-            state: options?.checkpoint ?? sessionCheckpointState(),
+            state,
             tools: next.tools,
             followers: userFollowers(next.followedBy),
           })
@@ -209,6 +219,7 @@ export async function compactChatHistory(
         controller: abortController ?? new AbortController(),
         callbacks,
         budget: options?.budget,
+        ratio,
       }));
     const compactionContent = summary.content;
 
@@ -237,6 +248,7 @@ export async function compactChatHistory(
       systemMessage,
       tools: next.tools,
       safetyBuffer: REQUEST_SAFETY_BUFFER,
+      ratio,
     });
     if (!nextCheck.isValid) {
       throw new SummaryTooBigError(

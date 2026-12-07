@@ -321,6 +321,36 @@ describe("checkpoint preparation", () => {
     expect(alone.preparation).toBeUndefined();
   });
 
+  it("fits its summary request as the provider counts it, by the conversation's anchor", async () => {
+    // About 13.6K tokens to fold: under what a summary request may hold by
+    // cn's estimate, over it at half again
+    const items = [
+      user("Fix the TASK_MARKER bug"),
+      assistant(words("reasoning", 6_800)),
+      user("the NEXT_ASK"),
+      assistant(words("done", 6_800)),
+      user("go on"),
+    ];
+    const estimate = countTotalInputTokens({ ...shape, chatHistory: items });
+    const prepared = async (promptTokens: number) => {
+      const own = createCheckpointState();
+      measured(own, items, promptTokens);
+      maybePrepare({
+        ...shape,
+        state: own,
+        chatHistory: items,
+        llmApi: summaryProvider(),
+      });
+      return (await own.preparation!.result)!;
+    };
+
+    const whole = await prepared(estimate);
+    const fitted = await prepared(Math.ceil(estimate * 1.5));
+
+    expect(whole.removed + whole.shortened).toBe(0);
+    expect(fitted.removed + fitted.shortened).toBeGreaterThan(0);
+  });
+
   it("puts a Checklist written while it was prepared into the committed facts", async () => {
     measured(state, history, 12_000);
     const llmApi = summaryProvider();

@@ -159,7 +159,10 @@ export const compactConversation = createAsyncThunk<
         ...(checkpoint
           ? {
               messages: checkpoint.messages,
-              checkpoint: { options: checkpoint.options },
+              checkpoint: {
+                options: checkpoint.options,
+                anchorRatio: checkpoint.anchorRatio,
+              },
             }
           : { messages: compactionMessages(history, index) }),
       });

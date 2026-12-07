@@ -1,4 +1,6 @@
 import { ChatMessage, ILLM, LLMFullCompletionOptions } from "..";
+import { DEFAULT_MAX_TOKENS } from "../llm/constants";
+import { contextLengthAtRatio } from "../llm/countTokens";
 import { stripImages } from "./messageContent";
 
 export interface CompactionParams {
@@ -15,9 +17,11 @@ export interface CompactionParams {
    * Checkpoint compaction: `messages` are the turn's own request up to the
    * cut, its system prompt first and the checkpoint instruction last. They
    * are sent with the turn's tools and settings, so the provider reads them
-   * from its cache, and with the summary's output cap.
+   * from its cache, and with the summary's output cap. `anchorRatio` is how
+   * much the provider counted above core's estimate at the conversation's
+   * anchor, so the request is fit to the window as the provider counts it.
    */
-  checkpoint?: { options: LLMFullCompletionOptions };
+  checkpoint?: { options: LLMFullCompletionOptions; anchorRatio?: number };
 }
 
 export interface CompactionResult {
@@ -40,6 +44,35 @@ const TRUNCATION_NOTE_ROOM = 100;
 
 const TOO_LONG_TO_SUMMARIZE =
   "The conversation is too long to summarize in this model's window, even with tool outputs shortened; it was left as it is.";
+
+/**
+ * The options to fit with: the window shrunk so that what core estimates
+ * fits when the provider's count, the estimate times `anchorRatio`, does,
+ * beside the answer's room the model's compiler keeps. Only to fit, never
+ * sent: some providers take `contextLength` as the model's own (Ollama's
+ * num_ctx).
+ */
+function fitOptions(
+  model: ILLM,
+  options: LLMFullCompletionOptions,
+  anchorRatio = 1,
+): LLMFullCompletionOptions {
+  if (!(anchorRatio > 1)) {
+    return options;
+  }
+  return {
+    ...options,
+    contextLength: contextLengthAtRatio({
+      contextLength: options.contextLength ?? model.contextLength,
+      maxTokens:
+        options.maxTokens ??
+        model.completionOptions.maxTokens ??
+        DEFAULT_MAX_TOKENS,
+      shortensAnswerToFit: model.shortensAnswerToFit ?? false,
+      ratio: anchorRatio,
+    }),
+  };
+}
 
 /** Whether the model sends these messages whole, without dropping old ones */
 function fits(
@@ -93,7 +126,11 @@ async function fitRequest(
   signal: AbortSignal,
   checkpoint?: CompactionParams["checkpoint"],
 ): Promise<{ messages: ChatMessage[]; shortened: number }> {
-  const options = checkpoint?.options ?? {};
+  const options = fitOptions(
+    model,
+    checkpoint?.options ?? {},
+    checkpoint?.anchorRatio,
+  );
   const request = checkpoint ? messages : [...messages, COMPACTION_PROMPT];
   if (fits(model, request, options)) {
     return { messages: request, shortened: 0 };

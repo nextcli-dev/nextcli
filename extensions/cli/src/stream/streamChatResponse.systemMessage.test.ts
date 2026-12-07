@@ -3,6 +3,10 @@ import { BaseLlmApi } from "@nextcli/openai-adapters";
 import type { ChatHistoryItem } from "core/index.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  type CheckpointState,
+  createCheckpointState,
+} from "../checkpoint/state.js";
 import { services } from "../services/index.js";
 
 import { processStreamingResponse } from "./streamChatResponse.js";
@@ -201,6 +205,58 @@ describe("streamChatResponse system message validation", () => {
     );
     // The caller's history keeps every message
     expect(chatHistory).toHaveLength(3);
+  });
+
+  it("fits a checkpoint run's request as the provider counts it, by the conversation's anchor", async () => {
+    const model = {
+      model: "test-model",
+      defaultCompletionOptions: { contextLength: 1000, maxTokens: 100 },
+    } as ModelConfig;
+    // About 650 tokens by cn's estimate: a request fits, at half again it
+    // doesn't
+    const chatHistory: ChatHistoryItem[] = [
+      {
+        message: { role: "user", content: " hello".repeat(650) },
+        contextItems: [],
+      },
+      { message: { role: "assistant", content: "done" }, contextItems: [] },
+      {
+        message: { role: "user", content: "newest question" },
+        contextItems: [],
+      },
+    ];
+    mockLlmApi.chatCompletionStream = vi.fn().mockImplementation(() => ({
+      [Symbol.asyncIterator]: async function* () {
+        yield { choices: [{ delta: { content: "ok" } }] };
+      },
+    }));
+    const send = (checkpoint?: CheckpointState) =>
+      processStreamingResponse({
+        chatHistory,
+        model,
+        llmApi: mockLlmApi,
+        abortController,
+        systemMessage: "System instructions",
+        checkpoint,
+      });
+    const sent = (call: number) =>
+      vi.mocked(mockLlmApi.chatCompletionStream).mock.calls[call][0].messages;
+
+    await send();
+    // The provider counted half again at the conversation's anchor
+    const anchored = createCheckpointState();
+    anchored.anchor = {
+      promptTokens: 1_500,
+      estimate: 1_000,
+      prefixKey: "",
+      length: 0,
+      key: "",
+    };
+    await send(anchored);
+
+    expect(sent(0)).toHaveLength(4);
+    expect(sent(1)).toHaveLength(2);
+    expect(String(sent(1)[1].content)).toContain("2 earlier messages");
   });
 
   it("sends a summary request whole or fails, never prunes it again", async () => {

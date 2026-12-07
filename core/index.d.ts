@@ -83,6 +83,13 @@ export interface ILLM
   get providerName(): string;
   get underlyingProviderName(): string;
 
+  /**
+   * The server cuts the answer short instead of rejecting a request whose
+   * input leaves less than max_tokens, so pruning keeps only a small reserve
+   * for the answer (Ollama, llama.cpp and the servers built on them)
+   */
+  readonly shortensAnswerToFit?: boolean;
+
   autocompleteOptions?: Partial<TabAutocompleteOptions>;
 
   lastRequestId?: string;
