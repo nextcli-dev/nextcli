@@ -5,6 +5,7 @@ import { ChatCompletionTool } from "openai/resources.mjs";
 
 import {
   type CheckpointPlan,
+  checkpointItem,
   checkpointOutputCap,
   checkpointPrompt,
   leaveOutOlderOutputs,
@@ -54,48 +55,80 @@ const COMPACTION_PROMPT =
   "Please provide a concise summary of our conversation so far, capturing the key context, decisions made, and current state. Format this as a single comprehensive message that preserves all important information needed to continue our work. You do not need to recap the system message, as this will remain. Make sure it is clear what the current stream of work was at the very end prior to compaction so that you can continue exactly where you left off without missing any information. Reply with the summary as text only, without calling any tools.";
 
 /**
- * Tokens the next request leaves for the summary: the window less the answer
- * reserve, the safety buffer, the system prompt, the tools and what follows,
- * counted as the provider counts them (`ratio`, as validateContextLength)
+ * Tokens the next request leaves for the summary, by cn's estimate. The
+ * summary must pass that request's check (validateContextLength), which
+ * counts every message `ratio` times higher, as the provider does: so the
+ * window less the answer reserve and the safety buffer, divided by `ratio`,
+ * less the system prompt, the tools, what follows and the summary item
+ * (`itemTokens`). A summary the provider counts no lower than cn's estimate
+ * then fits however long it is written.
  */
 function roomForSummary(
   model: ModelConfig,
   next: NextRequest,
   ratio: number,
+  itemTokens: number,
 ): number {
-  const rest = Math.ceil(
-    countTotalInputTokens({
-      chatHistory: next.followedBy,
-      systemMessage: next.systemMessage,
-      tools: next.tools,
-      model,
-    }) * ratio,
+  const rest = countTotalInputTokens({
+    chatHistory: next.followedBy,
+    systemMessage: next.systemMessage,
+    tools: next.tools,
+    model,
+  });
+  const input = Math.floor(
+    (getModelContextLimit(model) -
+      getModelMaxTokens(model) -
+      REQUEST_SAFETY_BUFFER) /
+      ratio,
   );
-  return (
-    getModelContextLimit(model) -
-    getModelMaxTokens(model) -
-    REQUEST_SAFETY_BUFFER -
-    rest -
-    SUMMARY_ITEM_TOKENS
-  );
+  return input - rest - itemTokens;
 }
 
-/** The error for no room, with the sizes that fill the window */
+/**
+ * The summary item without its summary: a checkpoint's header and exact
+ * facts, or only a message's overhead for a summary of everything
+ */
+function summaryItemTokens(
+  plan: CheckpointPlan | undefined,
+  model: ModelConfig,
+): number {
+  return plan
+    ? countChatHistoryTokens([checkpointItem(plan, "")], model)
+    : SUMMARY_ITEM_TOKENS;
+}
+
+/**
+ * The error for no room, with the sizes that fill the window. They are cn's
+ * estimates; when the provider counts the conversation higher, the window
+ * and the answer's room are given by cn's estimate as well, so the parts add
+ * up.
+ */
 function noRoomForSummary(
   model: ModelConfig,
   next: NextRequest,
   room: number,
+  ratio: number,
+  facts?: number,
 ): string {
   const tokens = (n: number) => `${n.toLocaleString()} tokens`;
+  const scaled = ratio > 1;
+  const byEstimate = (n: number) =>
+    `${Math.floor(n / ratio).toLocaleString()} by cn's estimate`;
+  const answer = getModelMaxTokens(model);
+  const window = getModelContextLimit(model);
   const parts = [
     `the system prompt (${tokens(countText(next.systemMessage))})`,
     next.tools.length > 0 &&
       `the tools (${tokens(countToolDefinitionTokens(next.tools))})`,
     next.followedBy.length > 0 &&
       `what follows the summary (${tokens(countChatHistoryTokens(next.followedBy, model))})`,
-    `the room kept for the answer (${tokens(getModelMaxTokens(model))})`,
+    facts !== undefined && `the checkpoint's facts (${tokens(facts)})`,
+    `the room kept for the answer (${tokens(answer)}${scaled ? `, ${byEstimate(answer)}` : ""})`,
   ].filter((part): part is string => typeof part === "string");
-  return `Can't compact: ${parts.join(", ")} leave ${tokens(Math.max(room, 0))} of the ${tokens(getModelContextLimit(model))} window for a summary, less than the ${tokens(MIN_SUMMARY_TOKENS)} one needs. The conversation was left as it is. Raise contextLength, lower maxTokens or turn off tools you don't need.`;
+  const counted = scaled
+    ? ` (${byEstimate(window)}: the provider counts this conversation ${ratio.toFixed(2)}× higher)`
+    : "";
+  return `Can't compact: ${parts.join(", ")} leave ${tokens(Math.max(room, 0))} of the ${tokens(window)} window${counted} for a summary, less than the ${tokens(MIN_SUMMARY_TOKENS)} one needs. The conversation was left as it is. Raise contextLength, lower maxTokens or turn off tools you don't need.`;
 }
 
 // The Anthropic adapter keeps budget_tokens this far below max_tokens
@@ -198,9 +231,12 @@ export async function summarizeForCompaction(
   const { plan, model, next, controller, callbacks, ratio = 1 } = call;
   // The summary replaces the session, so it must fit the next request: that
   // request's room caps the summary's length
-  const room = roomForSummary(model, next, ratio);
+  const item = summaryItemTokens(plan, model);
+  const room = roomForSummary(model, next, ratio, item);
   if (room < MIN_SUMMARY_TOKENS) {
-    throw new Error(noRoomForSummary(model, next, room));
+    throw new Error(
+      noRoomForSummary(model, next, room, ratio, plan ? item : undefined),
+    );
   }
   // A checkpoint's summary is capped at its budget plus a quarter and the
   // thinking it keeps; a summary of everything, as legacy's, only by the

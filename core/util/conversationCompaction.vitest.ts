@@ -41,6 +41,11 @@ class SummaryModel extends BaseLLM {
   }
 }
 
+/** A server that cuts the answer short to fit, as Ollama and llama.cpp do */
+class ShorteningModel extends SummaryModel {
+  readonly shortensAnswerToFit = true;
+}
+
 /** A log of `lines` distinct lines, about 7 tokens each */
 const log = (name: string, lines: number) =>
   Array.from(
@@ -174,6 +179,61 @@ describe("compactConversation", () => {
     expect((await compact()).shortenedOutputs).toBe(0);
     expect((await compact(1.5)).shortenedOutputs).toBe(2);
   });
+
+  it.each([
+    {
+      server: "a server that cuts the answer short to fit (Ollama)",
+      // The compiler keeps only 1,000 for the answer, not the 10,000 cap
+      model: () => new ShorteningModel(40_000),
+      maxTokens: 10_000,
+      answer: 1_000,
+      lines: 1_360,
+    },
+    {
+      server: "a server whose cap passes a quarter of the shrunk window",
+      // At 1.5 the compiler would keep a quarter of the window it is given
+      model: () => new SummaryModel(12_000),
+      maxTokens: 3_000,
+      answer: 3_000,
+      lines: 312,
+    },
+  ])(
+    "fits an anchored checkpoint request to the window beside the answer's room on $server",
+    async ({ model, maxTokens, answer, lines }) => {
+      const request: ChatMessage[] = [
+        { role: "system", content: "The agent prompt" },
+        {
+          role: "user",
+          content: "REQUIREMENT: keep the public API unchanged.",
+        },
+        ...toolTurn("t1", log("server", lines)),
+        ...toolTurn("t2", log("worker", lines)),
+        { role: "user", content: "Write a checkpoint of the conversation." },
+      ];
+      const compact = (currentModel: SummaryModel, anchorRatio?: number) =>
+        compactConversation({
+          messages: request,
+          currentModel,
+          signal: new AbortController().signal,
+          checkpoint: { options: { maxTokens }, anchorRatio },
+        });
+      const anchored = model();
+
+      expect((await compact(model())).shortenedOutputs).toBe(0);
+      expect((await compact(anchored, 1.5)).shortenedOutputs).toBe(2);
+      // What reached the model, as the provider counts it, leaves the answer
+      // its room in the window
+      const sent = anchored.compileChatMessages(
+        anchored.received!,
+        {},
+        undefined,
+        true,
+      ).snapshot!.used;
+      expect(Math.ceil(sent * 1.5) + answer).toBeLessThanOrEqual(
+        anchored.contextLength,
+      );
+    },
+  );
 
   it("stops fitting when the compaction is cancelled", async () => {
     const model = new SummaryModel(4_000);

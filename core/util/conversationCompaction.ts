@@ -1,5 +1,6 @@
 import { ChatMessage, ILLM, LLMFullCompletionOptions } from "..";
 import { DEFAULT_MAX_TOKENS } from "../llm/constants";
+import { contextLengthAtRatio } from "../llm/countTokens";
 import { stripImages } from "./messageContent";
 
 export interface CompactionParams {
@@ -46,9 +47,10 @@ const TOO_LONG_TO_SUMMARIZE =
 
 /**
  * The options to fit with: the window shrunk so that what core estimates
- * fits when the provider's count, the estimate times `anchorRatio`, does.
- * Only to fit, never sent: some providers take `contextLength` as the
- * model's own (Ollama's num_ctx).
+ * fits when the provider's count, the estimate times `anchorRatio`, does,
+ * beside the answer's room the model's compiler keeps. Only to fit, never
+ * sent: some providers take `contextLength` as the model's own (Ollama's
+ * num_ctx).
  */
 function fitOptions(
   model: ILLM,
@@ -58,14 +60,17 @@ function fitOptions(
   if (!(anchorRatio > 1)) {
     return options;
   }
-  const window = options.contextLength ?? model.contextLength;
-  const reserve =
-    options.maxTokens ??
-    model.completionOptions.maxTokens ??
-    DEFAULT_MAX_TOKENS;
   return {
     ...options,
-    contextLength: Math.floor(reserve + (window - reserve) / anchorRatio),
+    contextLength: contextLengthAtRatio({
+      contextLength: options.contextLength ?? model.contextLength,
+      maxTokens:
+        options.maxTokens ??
+        model.completionOptions.maxTokens ??
+        DEFAULT_MAX_TOKENS,
+      shortensAnswerToFit: model.shortensAnswerToFit ?? false,
+      ratio: anchorRatio,
+    }),
   };
 }
 
