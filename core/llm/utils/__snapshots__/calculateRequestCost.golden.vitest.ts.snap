@@ -12,7 +12,7 @@ exports[`prices of popular models > match the reviewed snapshot 1`] = `
   },
   "anthropic claude-sonnet-4-5": {
     "cost": 0.132,
-    "priced": "exact",
+    "priced": "estimated",
   },
   "anthropic claude-sonnet-5-5": {
     "cost": 0.084,
@@ -32,7 +32,7 @@ exports[`prices of popular models > match the reviewed snapshot 1`] = `
   },
   "groq allam-2-7b": null,
   "groq openai/gpt-oss-120b": {
-    "cost": 0.0084,
+    "cost": 0.01624,
     "priced": "catalog",
   },
   "mistral mistral-medium": {
@@ -106,7 +106,7 @@ exports[`prices of popular models > match the reviewed snapshot 1`] = `
     "priced": "estimated",
   },
   "openrouter deepseek/deepseek-v4-pro": {
-    "cost": 0.031791,
+    "cost": 0.031828,
     "priced": "catalog",
   },
   "xAI grok-4.7": {
