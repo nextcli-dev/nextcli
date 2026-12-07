@@ -62,7 +62,7 @@ node eval/context/run.mjs --config ~/cn-eval.yaml --model my-model \
   --label legacy --out eval/context/results/legacy
 ```
 
-A provider error voids a cell. A run or probe whose trace has an `llm.request` with HTTP status 429, 401, 403 or 5xx, or whose stderr summary line starts with such a status or mentions a quota or rate limit, gets `invalid: true` and a `providerError` (`status`, `message`, `where`: `run` or `probe:<id>`) in its row. cn's own errors (such as "The model finished without writing an answer.") and failed checks are not provider errors. Each probe's stderr is saved in `probe-trace/<id>/stderr.txt`. A runner exception is `invalid` too. When the message says the quota is exhausted, the runner stops starting cells and prints the exact command that continues once it resets.
+A provider error voids a cell. A run or probe whose last `llm.request` in the trace has HTTP status 429, 401, 403 or 5xx, or whose stderr summary line starts with such a status or mentions a quota or rate limit, gets `invalid: true` and a `providerError` (`status`, `message`, `where`: `run` or `probe:<id>`) in its row. The status may start the error text instead: `429 …` from OpenAI's client, `HTTP 401 from <url>: …` from Anthropic's. cn's own errors (such as "The model finished without writing an answer.") and failed checks are not provider errors. Each probe's stderr is saved in `probe-trace/<id>/stderr.txt`. A runner exception is `invalid` too. When the message says the quota is exhausted, the runner stops starting cells and prints the exact command that continues once it resets.
 
 To continue or redo cells in an existing `--out`:
 

@@ -298,10 +298,13 @@ const providerStatus = (status) =>
  * The provider's error that ended a cn call, or undefined: an HTTP status
  * 429, 401, 403 or 500+ on the last `llm.request` line of the conversation's
  * own calls (`trace` is the parsed lines; one cn retried to an answer says
- * nothing, nor does a background summary that failed after it), or a summary
- * line on stderr whose message starts with such a status or names a quota or
- * rate limit. cn's own errors ("The model finished without writing an
- * answer.", a timeout) are not the provider's and give undefined.
+ * nothing, nor does a background summary that failed after it), or in the
+ * error text of that line when it has no status, or a summary line on stderr
+ * whose message starts with such a status or names a quota or rate limit.
+ * The status starts the text as OpenAI's client writes it (`429 …`) or as
+ * @nextcli/fetch does for Anthropic (`HTTP 429 from <url>: …`). cn's own
+ * errors ("The model finished without writing an answer.", a timeout) are
+ * not the provider's and give undefined.
  * Returns { status?, message }, the message as the provider wrote it.
  */
 export function providerError({ stderr = "", trace = [] } = {}) {
@@ -317,9 +320,22 @@ export function providerError({ stderr = "", trace = [] } = {}) {
       message: String(last.attrs.error ?? ""),
     };
   }
+  // A failed call whose line has no status: its error text may carry one
+  if (
+    last?.attrs?.status === undefined &&
+    typeof last?.attrs?.error === "string"
+  ) {
+    const fromTrace = messageError(last.attrs.error);
+    if (fromTrace) return fromTrace;
+  }
   const message = parseSummaryLine(stderr)?.message;
   if (typeof message !== "string") return undefined;
-  const status = Number(/^\s*(\d{3})\b/.exec(message)?.[1]);
+  return messageError(message);
+}
+
+/** A provider error read from a message: the status it starts with, or a quota or rate limit it names */
+function messageError(message) {
+  const status = Number(/^\s*(?:HTTP\s+)?(\d{3})\b/.exec(message)?.[1]);
   if (providerStatus(status)) return { status, message };
   if (/quota|rate limit/i.test(message)) return { message };
   return undefined;

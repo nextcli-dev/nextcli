@@ -381,7 +381,13 @@ export interface ValidateContextLengthParams {
 export function validateContextLength(params: ValidateContextLengthParams): {
   isValid: boolean;
   error?: string;
+  /** The input as the check counts it: cn's estimate times `ratio` */
   inputTokens?: number;
+  /**
+   * cn's own estimate of the input, before `ratio`: what the checkpoint
+   * anchor sets the provider's count against
+   */
+  estimate?: number;
   contextLimit?: number;
   maxTokens?: number;
 } {
@@ -394,14 +400,13 @@ export function validateContextLength(params: ValidateContextLengthParams): {
     ratio = 1,
   } = params;
 
-  const inputTokens = Math.ceil(
-    countTotalInputTokens({
-      chatHistory,
-      systemMessage,
-      tools,
-      model,
-    }) * ratio,
-  );
+  const estimate = countTotalInputTokens({
+    chatHistory,
+    systemMessage,
+    tools,
+    model,
+  });
+  const inputTokens = Math.ceil(estimate * ratio);
   const contextLimit = getModelContextLimit(model);
   // The same reserve compaction plans with, so a history that compaction
   // let through also passes here
@@ -413,6 +418,7 @@ export function validateContextLength(params: ValidateContextLengthParams): {
       isValid: false,
       error: `Context length exceeded: input (${inputTokens.toLocaleString()}) + max_tokens (${reservedForOutput.toLocaleString()})${safetyBuffer > 0 ? ` + buffer (${safetyBuffer})` : ""} = ${totalRequired.toLocaleString()} > context_limit (${contextLimit.toLocaleString()})`,
       inputTokens,
+      estimate,
       contextLimit,
       maxTokens: reservedForOutput,
     };
@@ -421,6 +427,7 @@ export function validateContextLength(params: ValidateContextLengthParams): {
   return {
     isValid: true,
     inputTokens,
+    estimate,
     contextLimit,
     maxTokens: reservedForOutput,
   };

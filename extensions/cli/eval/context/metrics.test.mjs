@@ -435,6 +435,39 @@ describe("providerError", () => {
     ).toEqual({ status: 503, message: "overloaded" });
   });
 
+  it("flags Anthropic's errors, which @nextcli/fetch writes as HTTP <status> from <url>", () => {
+    const invalidKey =
+      'HTTP 401 from https://api.anthropic.com/v1/messages: {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}';
+    // The summary line cn writes to stderr
+    expect(providerError({ stderr: summary(invalidKey) })).toEqual({
+      status: 401,
+      message: invalidKey,
+    });
+    // The trace's line for the failed call has the text, not the status
+    const overloaded =
+      'HTTP 529 from https://api.anthropic.com/v1/messages: {"type":"error","error":{"type":"overloaded_error"}}';
+    expect(providerError({ trace: [llm({ error: overloaded })] })).toEqual({
+      status: 529,
+      message: overloaded,
+    });
+  });
+
+  it("does not flag a request the provider found malformed, or cn's own error", () => {
+    const badRequest =
+      'HTTP 400 from https://api.anthropic.com/v1/messages: {"type":"error","error":{"type":"invalid_request_error"}}';
+    expect(providerError({ stderr: summary(badRequest) })).toBeUndefined();
+    expect(
+      providerError({ trace: [llm({ error: badRequest })] }),
+    ).toBeUndefined();
+    expect(
+      providerError({
+        trace: [
+          llm({ error: "The model finished without writing an answer." }),
+        ],
+      }),
+    ).toBeUndefined();
+  });
+
   it("does not flag a 429 or 503 that cn retried to an answer", () => {
     expect(
       providerError({
