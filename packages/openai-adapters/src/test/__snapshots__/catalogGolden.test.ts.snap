@@ -58,9 +58,9 @@ exports[`model controls of popular models > match the reviewed snapshot 1`] = `
       "medium",
       "high",
     ],
-    "experimental": false,
+    "experimental": true,
     "fast": false,
-    "maxContextLength": 200000,
+    "maxContextLength": null,
     "thinkingModes": [
       "off",
       "hidden",
