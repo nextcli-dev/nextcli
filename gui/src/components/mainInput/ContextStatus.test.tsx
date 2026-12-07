@@ -20,14 +20,9 @@ describe("ContextStatus", () => {
     portal = document.createElement("div");
     portal.id = "tooltip-portal-div";
     document.body.appendChild(portal);
-    vi.stubGlobal(
-      "IntersectionObserver",
-      vi.fn(() => ({ observe() {}, unobserve() {}, disconnect() {} })),
-    );
   });
   afterEach(() => {
     portal.remove();
-    vi.unstubAllGlobals();
   });
 
   it("stays mounted when the first message of a session arrives", async () => {
@@ -64,6 +59,42 @@ describe("ContextStatus", () => {
     });
 
     expect(container.querySelector("svg")).not.toBeNull();
+  });
+
+  it("opens its tooltip even with the test's own stubs gone, as while a test is torn down", async () => {
+    vi.unstubAllGlobals();
+    const ideMessenger = new MockIdeMessenger();
+    const store = setupStore({ ideMessenger });
+    store.dispatch(
+      newSession({
+        sessionId: "s",
+        title: "t",
+        workspaceDirectory: "",
+        history: [
+          {
+            message: { role: "user", content: "Hello", id: "u1" },
+            contextItems: [],
+          },
+        ] as any,
+      }),
+    );
+    store.dispatch(
+      setContextSnapshot({
+        window: 500_000,
+        used: 343_200,
+        threshold: { tokens: 450_000, action: "pruning", steps: [] },
+        segments: [],
+        largestToolResults: [],
+      }),
+    );
+    const { container, user } = await renderWithProviders(<ContextStatus />, {
+      store,
+      mockIdeMessenger: ideMessenger,
+    });
+
+    await user.hover(container.querySelector("[data-tooltip-id]")!);
+
+    expect(await screen.findByText("69% full")).toBeInTheDocument();
   });
 
   it("shows each segment with its count at the end of the row", async () => {

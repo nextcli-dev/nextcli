@@ -1,5 +1,20 @@
 import "@testing-library/jest-dom";
 
+// jsdom has no IntersectionObserver, and a tooltip positions itself with one
+// (react-tooltip, through floating-ui's autoUpdate). Stubbed for the whole
+// run, not per test: an effect React flushes while a test is torn down, after
+// the test's own stubs are gone, still finds it.
+class NoIntersectionObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+  takeRecords() {
+    return [];
+  }
+}
+globalThis.IntersectionObserver ??=
+  NoIntersectionObserver as unknown as typeof IntersectionObserver;
+
 afterEach(() => {
   vi.clearAllMocks();
 });

@@ -1,5 +1,5 @@
 import { screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { MockIdeMessenger } from "../../context/MockIdeMessenger";
 import { newSession } from "../../redux/slices/sessionSlice";
@@ -14,14 +14,9 @@ describe("InputToolbar", () => {
     portal = document.createElement("div");
     portal.id = "tooltip-portal-div";
     document.body.appendChild(portal);
-    vi.stubGlobal(
-      "IntersectionObserver",
-      vi.fn(() => ({ observe() {}, unobserve() {}, disconnect() {} })),
-    );
   });
   afterEach(() => {
     portal.remove();
-    vi.unstubAllGlobals();
   });
 
   it("puts the context ring on the right, before Active file", async () => {
