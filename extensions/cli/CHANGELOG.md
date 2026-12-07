@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.23.1](https://github.com/nextcli-dev/nextcli/compare/cli-v0.23.0...cli-v0.23.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **cli,vscode:** ReadHistory accepts the "this session" label SearchHistory prints ([#271](https://github.com/nextcli-dev/nextcli/issues/271)) ([4f23e7e](https://github.com/nextcli-dev/nextcli/commit/4f23e7e0d700fac12aa49733f6ffa3af947acfc9))
+* **cli,vscode:** size checkpoint requests by the provider's count, not the local estimate ([#276](https://github.com/nextcli-dev/nextcli/issues/276)) ([10921bf](https://github.com/nextcli-dev/nextcli/commit/10921bf596a2ec20351dfc4f4c3b29e8c1eed89c))
+* **context,cli,vscode:** compact again once there is something worth folding, without waiting while the request fits ([#270](https://github.com/nextcli-dev/nextcli/issues/270)) ([20e4997](https://github.com/nextcli-dev/nextcli/commit/20e49970a2eb9c2080d7b0372b313abee373b60c))
+
 ## [0.23.0](https://github.com/nextcli-dev/nextcli/compare/cli-v0.22.1...cli-v0.23.0) (2026-12-04)
 
 
