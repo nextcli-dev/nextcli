@@ -276,8 +276,9 @@ export async function processStreamingResponse(
     });
 
     // The provider's count of a request the conversation keeps, for the
-    // checkpoint trigger
-    recordKeptCall(options, fitted, fullUsage, validation.inputTokens);
+    // checkpoint trigger, against cn's own estimate: not the count the fit
+    // used, which the anchor's ratio already scaled
+    recordKeptCall(options, fitted, fullUsage, validation.estimate);
 
     // Enhance fullUsage with model and cost for saving to session
     if (fullUsage) {
