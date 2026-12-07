@@ -73,6 +73,11 @@ export function trackStreamAttempts(options: {
   context?: ContextSnapshot;
   prefix?: RequestPrefix;
   abortSignal: AbortSignal;
+  /**
+   * The request's input tokens, for an attempt that failed before its usage
+   * chunk: the count its fit check used (in checkpoint mode, cn's estimate
+   * scaled by the anchor's ratio)
+   */
   estimateInputTokens: () => number;
   /** A compaction's summary call: a discarded attempt is tagged as one */
   summary?: boolean;

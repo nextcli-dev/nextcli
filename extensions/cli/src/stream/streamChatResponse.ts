@@ -193,8 +193,8 @@ export async function processStreamingResponse(
     tools,
     ...request.traced,
     abortSignal: abortController.signal,
-    estimateInputTokens: () =>
-      countTotalInputTokens({ chatHistory, systemMessage, tools, model }),
+    // As a finished call without usage is priced: the count the fit used
+    estimateInputTokens: () => validation.inputTokens ?? 0,
     summary: options.isCompacting,
     preparation: options.preparation,
   });

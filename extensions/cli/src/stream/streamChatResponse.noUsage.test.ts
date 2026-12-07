@@ -2,6 +2,10 @@ import { ModelConfig } from "@nextcli/config-yaml";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  type CheckpointState,
+  createCheckpointState,
+} from "../checkpoint/state.js";
 import { getSessionUsage } from "../session.js";
 
 import { getPriceSource, resetAgentLoopLimits } from "./agentLoopLimits.js";
@@ -22,6 +26,7 @@ async function run(
   model: Partial<ModelConfig>,
   chunks: unknown[],
   failWith?: Error,
+  checkpoint?: CheckpointState,
 ) {
   const before = getSessionUsage();
   const llmApi = {
@@ -42,6 +47,7 @@ async function run(
     abortController: { signal: { aborted: false } } as AbortController,
     systemMessage: "You are a coding agent.",
     isHeadless: true,
+    checkpoint,
   });
   if (failWith) {
     await expect(call).rejects.toThrow(failWith.message);
@@ -160,6 +166,34 @@ describe("a response that reports no usage", () => {
       Object.assign(new Error("connection reset"), { status: 400 }),
     );
     expect(failed.completionTokens).toBe(finished.completionTokens);
+    expect(failed.cost).toBeCloseTo(finished.cost, 10);
+  });
+
+  // Checkpoint mode fits the request by the provider's count, the estimate
+  // times the anchor's ratio, and prices a call without usage at that count
+  it("prices a failed attempt as a finished call in a checkpoint run, at the anchored count", async () => {
+    const anchored = () => {
+      const state = createCheckpointState();
+      state.anchor = {
+        promptTokens: 1_500,
+        estimate: 1_000,
+        prefixKey: "",
+        length: 0,
+        key: "",
+      };
+      return state;
+    };
+    const unanchored = await run(claude, answer);
+    const finished = await run(claude, answer, undefined, anchored());
+    const failed = await run(
+      claude,
+      answer,
+      Object.assign(new Error("connection reset"), { status: 400 }),
+      anchored(),
+    );
+
+    expect(finished.promptTokens).toBeGreaterThan(unanchored.promptTokens);
+    expect(failed.promptTokens).toBe(finished.promptTokens);
     expect(failed.cost).toBeCloseTo(finished.cost, 10);
   });
 
