@@ -566,6 +566,95 @@ describe("summarizeTrace prepared commits", () => {
         preparedCommits: 3,
         preparedReady: 1,
         preparedWaitedMs: [8000, 2000],
+        // No startTokens: a trace from before them counts every wait
+        preparedStartedOver: 0,
+      });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("counts the waits for a preparation started at or past the threshold, and no other commit", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "eval-prep-"));
+    try {
+      const commit = (ready, startTokens) =>
+        JSON.stringify({
+          ts: 1,
+          name: "context.compaction",
+          attrs: {
+            outcome: "compacted",
+            trigger: "prepared",
+            ready,
+            waitedMs: ready ? 0 : 9000,
+            startTokens,
+            threshold: 32_616,
+          },
+        });
+      fs.writeFileSync(
+        path.join(dir, "eval-t1-run1.jsonl"),
+        [
+          // Waited, started past the threshold (one step jumped the band)
+          commit(false, 40_000),
+          // Waited, started exactly at it
+          commit(false, 32_616),
+          // Waited, started inside the band: the engine had its lead
+          commit(false, 29_829),
+          // Ready, though it started past the threshold
+          commit(true, 35_000),
+        ].join("\n") + "\n",
+      );
+
+      expect(summarizeTrace(dir, "eval-t1", dir)).toMatchObject({
+        preparedCommits: 4,
+        preparedReady: 1,
+        preparedStartedOver: 2,
+      });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("counts the waits after a step larger than the band from prepareAt to waitAt, each wait under one reason", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "eval-prep-"));
+    try {
+      // 64K: prepareAt 26,093 and waitAt 40,116, a band of 14,023
+      const commit = (ready, startTokens, stepTokens) =>
+        JSON.stringify({
+          ts: 1,
+          name: "context.compaction",
+          attrs: {
+            outcome: "compacted",
+            trigger: "prepared",
+            ready,
+            waitedMs: ready ? 0 : 9000,
+            startTokens,
+            threshold: 32_616,
+            prepareAt: 26_093,
+            waitAt: 40_116,
+            ...(stepTokens !== undefined && { stepTokens }),
+          },
+        });
+      fs.writeFileSync(
+        path.join(dir, "eval-t1-run1.jsonl"),
+        [
+          // Started in the band, then one command output of 18K
+          commit(false, 29_805, 18_000),
+          // Started past the threshold, and a large step too: one reason
+          commit(false, 33_000, 18_000),
+          // A step the band holds: the preparation was too slow
+          commit(false, 29_805, 14_023),
+          // No anchored step: counted
+          commit(false, 29_805, undefined),
+          // Ready after a large step: ready
+          commit(true, 29_805, 18_000),
+        ].join("\n") + "\n",
+      );
+
+      expect(summarizeTrace(dir, "eval-t1", dir)).toMatchObject({
+        preparedCommits: 5,
+        preparedReady: 1,
+        preparedStartedOver: 1,
+        preparedBigStep: 1,
       });
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });

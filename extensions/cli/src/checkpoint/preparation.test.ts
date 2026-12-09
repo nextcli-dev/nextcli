@@ -27,6 +27,7 @@ import {
   type CheckpointState,
   clearSessionCheckpointState,
   createCheckpointState,
+  policyFor,
   recordAnchor,
   sessionCheckpointState,
 } from "./state.js";
@@ -285,11 +286,19 @@ describe("checkpoint preparation", () => {
     );
     // The tail since the cut, with what the tools added
     expect(result.chatHistory.at(-1)).toBe(grown.at(-1));
-    expect(trace.events.at(-1)?.attrs).toMatchObject({
+    // Started inside the band, below the threshold, at the trigger's count
+    const { prepareAt, threshold, waitAt } = policyFor(model);
+    const started = trace.events.at(-1)?.attrs;
+    expect(started).toMatchObject({
       trigger: "prepared",
       outcome: "compacted",
       ready: true,
+      threshold,
+      prepareAt,
+      waitAt,
     });
+    expect(started?.startTokens).toBeGreaterThanOrEqual(prepareAt);
+    expect(started?.startTokens).toBeLessThan(threshold);
     // Only failures count toward the turn's limit
     expect(state.engine.turnFailures).toBe(0);
     expect(state.preparation).toBeUndefined();

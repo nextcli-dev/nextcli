@@ -64,6 +64,12 @@ export interface CheckpointPreparation {
   result: Promise<CompactionSummary | undefined>;
   ready: boolean;
   /**
+   * The provider's count of the request it was decided at (the trigger's
+   * count), for the trace: one started at or past the threshold had no room
+   * to finish before it was needed
+   */
+  startTokens: number;
+  /**
    * Escape on this signal stops it while it runs: the turn's that runs now,
    * none between messages
    */
@@ -193,23 +199,28 @@ export function maybePrepare(request: PrepareRequest): void {
     kind === DecisionKind.Prepare ||
     (kind === DecisionKind.Compact && canPrepare)
   ) {
-    prepareNow(request);
+    prepareNow(request, tokens);
   }
 }
 
 /**
- * Starts the preparation the caller decided on: the cut planned on what the
- * request sends, the summary made in the background
+ * Starts the preparation the caller decided on, at `tokens` (the trigger's
+ * count): the cut planned on what the request sends, the summary made in
+ * the background
  */
-export function prepareNow(request: PrepareRequest): void {
+export function prepareNow(request: PrepareRequest, tokens: number): void {
   const { state, model, chatHistory, tools, followers } = request;
   const plan = planCheckpoint({ chatHistory, model, state, tools, followers });
   if (plan) {
-    start(request, plan);
+    start(request, plan, tokens);
   }
 }
 
-function start(request: PrepareRequest, plan: CheckpointPlan): void {
+function start(
+  request: PrepareRequest,
+  plan: CheckpointPlan,
+  tokens: number,
+): void {
   const { state, model, systemMessage, tools } = request;
   const controller = new AbortController();
   let settled = false;
@@ -236,6 +247,7 @@ function start(request: PrepareRequest, plan: CheckpointPlan): void {
     plan,
     controller,
     ready: false,
+    startTokens: tokens,
     result: Promise.resolve(undefined),
     follow,
     cancel: () => dropPreparation(state, DropReason.Cancelled),
@@ -306,6 +318,8 @@ export async function awaitPreparation(
       /** It was done before the commit needed it */
       ready: boolean;
       waitedMs: number;
+      /** The trigger's count it started at */
+      startTokens: number;
     }
   | undefined
 > {
@@ -335,6 +349,7 @@ export async function awaitPreparation(
     summary,
     ready,
     waitedMs: Date.now() - startedAt,
+    startTokens: preparation.startTokens,
   };
 }
 

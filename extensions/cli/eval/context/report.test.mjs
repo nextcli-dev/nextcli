@@ -49,4 +49,22 @@ describe("the report", () => {
     // What the probes cost counts every row, voided ones included
     expect(report).toContain("cost $2.000 in total");
   });
+
+  it("shows the prepared commits whose wait started past the threshold", () => {
+    const report = buildReport([
+      run({ rep: 1, preparedCommits: 2, preparedReady: 1 }),
+      run({
+        rep: 2,
+        preparedCommits: 3,
+        preparedReady: 0,
+        preparedStartedOver: 3,
+      }),
+    ]);
+
+    expect(report).toContain(
+      "| prepared | prepared ready | started over | big step |",
+    );
+    // median / mean of each, over the runs that have it
+    expect(report).toContain("| 2.5 / 2.5 | 0.5 / 0.5 | 3 / 3 |");
+  });
 });

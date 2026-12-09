@@ -6,6 +6,7 @@ import {
   DecisionReason,
   onCompacted,
   onFailed,
+  TokenSource,
 } from "@nextcli/context";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
 import type { ChatHistoryItem } from "core/index.js";
@@ -192,7 +193,14 @@ function checkpointDecision(
   state: CheckpointState,
   request: Parameters<typeof requestTokens>[1],
   options: { foldable: number; force?: boolean; budget?: AgentLoopBudget },
-): Decision {
+): Decision & {
+  tokens: number;
+  /**
+   * What the step since the last measured request added, as the provider
+   * counts: undefined when the count isn't anchored on that request
+   */
+  step?: number;
+} {
   const { foldable, force = false } = options;
   const policy = policyFor(request.model);
   const counted = requestTokens(state, request);
@@ -234,10 +242,19 @@ function checkpointDecision(
     decision: decision.kind,
     reason: decision.reason,
   });
-  return decision;
+  const step =
+    counted.source === TokenSource.Anchored && state.anchor
+      ? counted.tokens - state.anchor.promptTokens
+      : undefined;
+  return { ...decision, tokens, step };
 }
 
-type Prepared = Awaited<ReturnType<typeof awaitPreparation>>;
+type Prepared =
+  | (NonNullable<Awaited<ReturnType<typeof awaitPreparation>>> & {
+      /** What the step before the commit added, for the trace */
+      stepTokens?: number;
+    })
+  | undefined;
 
 /**
  * Whether checkpoint mode compacts now, with the prepared summary to commit
@@ -281,7 +298,10 @@ async function checkpointGate(
   let kind = decision.kind;
   if (kind === DecisionKind.Prepare) {
     if (decision.reason === DecisionReason.Over) {
-      prepareNow({ ...request, state, llmApi, signal, budget, followers });
+      prepareNow(
+        { ...request, state, llmApi, signal, budget, followers },
+        decision.tokens,
+      );
     }
     return { compact: false };
   }
@@ -293,7 +313,12 @@ async function checkpointGate(
     return { compact: false };
   }
   if (prepared) {
-    return { compact: true, prepared };
+    // The step that brought the commit, for the trace: one larger than the
+    // band from prepareAt to waitAt outruns any preparation
+    return {
+      compact: true,
+      prepared: { ...prepared, stepTokens: decision.step },
+    };
   }
   kind = decideNow().kind;
   return { compact: kind === DecisionKind.Compact };

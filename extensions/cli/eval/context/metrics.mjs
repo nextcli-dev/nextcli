@@ -167,6 +167,19 @@ export function analyzeToolCalls(traceDir, sessionId, workDir, compactions) {
   };
 }
 
+const isNumber = (x) => typeof x === "number";
+/** A prepared commit's preparation started at or past the threshold */
+const startedOver = (attrs) =>
+  isNumber(attrs.startTokens) &&
+  isNumber(attrs.threshold) &&
+  attrs.startTokens >= attrs.threshold;
+/** The step before a prepared commit added more than prepareAt to waitAt */
+const bigStep = (attrs) =>
+  isNumber(attrs.stepTokens) &&
+  isNumber(attrs.prepareAt) &&
+  isNumber(attrs.waitAt) &&
+  attrs.stepTokens > attrs.waitAt - attrs.prepareAt;
+
 /**
  * `window` is the contextLength under test. The provider's own window is
  * usually larger, so a request over it still succeeds: overWindow counts them.
@@ -200,6 +213,10 @@ export function summarizeTrace(traceDir, sessionId, workDir, window) {
     for (const name of call.attrs.toolCalls ?? [])
       tools[name] = (tools[name] ?? 0) + 1;
   }
+  // Prepared commits that waited for their summary
+  const waits = outcomes("compacted").filter(
+    (c) => c.attrs.trigger === "prepared" && c.attrs.ready === false,
+  );
   return {
     requests: llm.length,
     failedRequests: llm.filter((l) => l.attrs.error).length,
@@ -246,6 +263,17 @@ export function summarizeTrace(traceDir, sessionId, workDir, window) {
     preparedWaitedMs: outcomes("compacted")
       .filter((c) => c.attrs.trigger === "prepared" && c.attrs.ready === false)
       .map((c) => c.attrs.waitedMs ?? 0),
+    // Waits no preparation could have avoided, which the flip rule's
+    // readiness leaves out, each counted once, under the first reason:
+    // - started at or past the threshold (one step jumped from below
+    //   prepareAt past it, or nothing was worth folding before);
+    // - the step before the commit alone added more than the band from
+    //   prepareAt to waitAt, which no preparation runs ahead of.
+    // Traces from before these fields count every wait.
+    preparedStartedOver: waits.filter((c) => startedOver(c.attrs)).length,
+    preparedBigStep: waits.filter(
+      (c) => !startedOver(c.attrs) && bigStep(c.attrs),
+    ).length,
     preparedUnused: unused.length,
     preparedUnusedCostUsd: sum(
       llm.filter((l) => unusedIds.has(l.attrs.preparation)),
