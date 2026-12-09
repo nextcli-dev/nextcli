@@ -1,4 +1,8 @@
-import { contentText, type ContextSnapshot } from "@nextcli/context";
+import {
+  contentText,
+  type ContextSnapshot,
+  MIN_SUMMARY_OUTPUT_CAP,
+} from "@nextcli/context";
 import { ChatHistoryItem, ChatMessage } from "core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -169,9 +173,10 @@ describe("checkpoint compaction in the GUI", () => {
     expect(String(data.messages.at(-1).content)).toContain(
       "Write a checkpoint",
     );
-    // The turn's tools, and the summary's output cap (1,440 + a quarter)
+    // The turn's tools, and the summary's output cap: 1,440 and a quarter
+    // is below the floor
     expect(data.checkpoint.options.tools).toEqual([readTool]);
-    expect(data.checkpoint.options.maxTokens).toBe(1_800);
+    expect(data.checkpoint.options.maxTokens).toBe(MIN_SUMMARY_OUTPUT_CAP);
     // Core fits it as the provider counts: 17,000 measured for 12,000
     expect(data.checkpoint.anchorRatio).toBeCloseTo(17_000 / 12_000);
     // On the last folded message, with the facts and the recall tools named

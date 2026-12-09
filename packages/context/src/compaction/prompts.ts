@@ -35,12 +35,23 @@ export function summaryBudget(policy: CompactionPolicy): number {
 }
 
 /**
+ * The summary call's `max_tokens` is never below this: whatever the budget,
+ * Claude wrote 1.7–2.5K tokens for each summary of the eval's tasks, and one
+ * cut at a small window's cap (2,078 at 48K) is asked for again, uncached
+ */
+export const MIN_SUMMARY_OUTPUT_CAP = 4_000;
+
+/**
  * `max_tokens` for the summary call: the budget with a quarter on top (a
- * model asked for N tokens writes a little over), plus the thinking the call
- * keeps. Without a cap a thinking model wrote 13–17K tokens for one summary.
+ * model asked for N tokens writes a little over), at least
+ * `MIN_SUMMARY_OUTPUT_CAP`, plus the thinking the call keeps. Without a cap a
+ * thinking model wrote 13–17K tokens for one summary.
  */
 export function summaryOutputCap(budget: number, thinkingTokens = 0): number {
-  return Math.ceil(budget * 1.25) + Math.max(0, thinkingTokens);
+  return (
+    Math.max(Math.ceil(budget * 1.25), MIN_SUMMARY_OUTPUT_CAP) +
+    Math.max(0, thinkingTokens)
+  );
 }
 
 /**

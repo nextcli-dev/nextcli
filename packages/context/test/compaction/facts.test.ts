@@ -5,6 +5,7 @@ import {
   checkpointMessage,
   collectFacts,
   compactionPolicy,
+  MIN_SUMMARY_OUTPUT_CAP,
   readFacts,
   summaryBudget,
   summaryOutputCap,
@@ -532,6 +533,19 @@ describe("summary request sizing", () => {
   it("caps the summary call's output at the budget plus a quarter and the thinking it keeps", () => {
     expect(summaryOutputCap(4_000)).toBe(5_000);
     expect(summaryOutputCap(4_000, 2_048)).toBe(7_048);
+  });
+
+  it("never caps the summary call's output below the floor, and adds the thinking on top of it", () => {
+    const at = (window: number) =>
+      summaryBudget(compactionPolicy({ window, outputReserve: 16_384 }));
+    // 48K: a budget of 1,662, a quarter on top would cut at 2,078
+    expect(at(48_000)).toBe(1_662);
+    expect(summaryOutputCap(at(48_000))).toBe(MIN_SUMMARY_OUTPUT_CAP);
+    expect(summaryOutputCap(at(48_000), 2_048)).toBe(
+      MIN_SUMMARY_OUTPUT_CAP + 2_048,
+    );
+    // 64K: 3,262 and a quarter is already above it
+    expect(summaryOutputCap(at(64_000))).toBe(4_078);
   });
 
   it("asks for an update when an earlier checkpoint exists", () => {

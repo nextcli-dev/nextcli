@@ -219,9 +219,9 @@ export function checkpointPrompt(plan: CheckpointPlan): ChatHistoryItem {
 }
 
 /**
- * The summary call's max_tokens: the budget, a quarter on top and kept
- * thinking. No cap of its own for a summary of everything (legacy, or
- * checkpoint mode with nothing older to fold).
+ * The summary call's max_tokens: the budget with a quarter on top, at least
+ * the cap's floor, and kept thinking. No cap of its own for a summary of
+ * everything (legacy, or checkpoint mode with nothing older to fold).
  */
 export function checkpointOutputCap(
   plan: CheckpointPlan | undefined,

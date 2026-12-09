@@ -56,6 +56,7 @@ export {
 export {
   checkpointInstruction,
   checkpointMessage,
+  MIN_SUMMARY_OUTPUT_CAP,
   summaryBudget,
   summaryOutputCap,
   verbatimBudget,
