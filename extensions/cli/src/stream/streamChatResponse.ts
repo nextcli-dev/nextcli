@@ -6,7 +6,7 @@ import type { ChatCompletionTool } from "openai/resources.mjs";
 import { startCheckpointLoop } from "../checkpoint/preparation.js";
 import {
   type CheckpointState,
-  providerTokens,
+  fitCounter,
   recordKeptCall,
 } from "../checkpoint/state.js";
 import {
@@ -129,7 +129,14 @@ export async function processStreamingResponse(
   // Validate context length INCLUDING system message and tools. Checkpoint
   // mode counts as the provider does, as its trigger: by the conversation's
   // anchor.
-  const { checkpoint } = options;
+  const countFit =
+    options.checkpoint &&
+    fitCounter(options.checkpoint, {
+      model,
+      chatHistory: options.chatHistory,
+      systemMessage,
+      tools,
+    });
   const validate = (history: ChatHistoryItem[]) =>
     validateContextLength({
       chatHistory: history,
@@ -137,14 +144,7 @@ export async function processStreamingResponse(
       safetyBuffer: REQUEST_SAFETY_BUFFER,
       systemMessage,
       tools,
-      count:
-        checkpoint &&
-        ((estimate) =>
-          providerTokens(
-            checkpoint,
-            { model, chatHistory: history, systemMessage, tools },
-            estimate,
-          )),
+      count: countFit && countFit(history),
     });
 
   // Too long for the window: fit this request only (the session keeps

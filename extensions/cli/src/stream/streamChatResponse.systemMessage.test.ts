@@ -432,6 +432,65 @@ describe("streamChatResponse system message validation", () => {
       expect(sent()).toHaveLength(4);
       expect(onSystemMessage).not.toHaveBeenCalled();
     });
+
+    it("counts a shortened older output against the whole request, so no earlier message is left out", async () => {
+      const call = (id: string): ChatHistoryItem => ({
+        message: {
+          role: "assistant",
+          content: "",
+          toolCalls: [
+            {
+              id,
+              type: "function",
+              function: { name: "Read", arguments: "{}" },
+            },
+          ],
+        },
+        contextItems: [],
+      });
+      const output = (id: string, content: string): ChatHistoryItem => ({
+        message: { role: "tool", content, toolCallId: id },
+        contextItems: [],
+      });
+      const older = " data".repeat(2_000);
+      const measured: ChatHistoryItem[] = [
+        user("Fix the TASK_MARKER bug"),
+        call("t0"),
+        output("t0", older),
+        {
+          message: { role: "assistant", content: " summary".repeat(3_000) },
+          contextItems: [],
+        },
+        user("next"),
+      ];
+      const read = " data".repeat(2_100);
+      const chatHistory = [...measured, call("t1"), output("t1", read)];
+      const state = anchoredAfter(measured);
+      // Over the room by a little, as anchored. Shortened, the older output
+      // no longer extends the anchor: its estimate times 1.9 would stay over
+      // even without that output
+      const counted = requestTokens(state, { ...shape, chatHistory });
+      expect(counted.source).toBe(TokenSource.Anchored);
+      expect(counted.tokens).toBeGreaterThan(8_900);
+      const olderTokens = countTotalInputTokens({
+        ...shape,
+        chatHistory: [output("t0", older)],
+      });
+      expect((counted.estimate - olderTokens) * 1.9).toBeGreaterThan(8_900);
+      const onSystemMessage = vi.fn();
+
+      await send(chatHistory, state, onSystemMessage);
+
+      const contents = sent().map((message) => String(message.content));
+      expect(contents.some((text) => text.includes("TASK_MARKER"))).toBe(true);
+      expect(contents.at(-1)).toBe(read);
+      expect(onSystemMessage).toHaveBeenCalledWith(
+        expect.stringContaining("shortened"),
+      );
+      expect(onSystemMessage).not.toHaveBeenCalledWith(
+        expect.stringContaining("left out"),
+      );
+    });
   });
 
   it("sends a summary request whole or fails, never prunes it again", async () => {
