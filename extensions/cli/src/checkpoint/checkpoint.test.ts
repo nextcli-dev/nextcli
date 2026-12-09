@@ -792,17 +792,12 @@ describe("the checkpoint trigger", () => {
 
     expect(committed.wasCompacted).toBe(true);
     expect(calls()).toBe(1);
-    // Started past the threshold: the eval doesn't count such a one's wait.
-    // The step before the commit: what was added since the measured request
+    // The request it started beside went out while it was made
     expect(trace.events.at(-1)?.attrs).toMatchObject({
       trigger: "prepared",
       outcome: "compacted",
       ready: true,
-      startTokens: tokens,
-      threshold: policy.threshold,
-      prepareAt: policy.prepareAt,
-      waitAt: policy.waitAt,
-      stepTokens: tokens - policy.threshold,
+      requestsWhilePreparing: 1,
     });
   });
 

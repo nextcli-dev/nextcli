@@ -173,19 +173,18 @@ export function judge(legacy, checkpoint) {
     ok(wall === null ? null : wall <= 1.15),
   );
 
-  // A wait no preparation could have avoided doesn't count: one started at
-  // or past the threshold, or after a step larger than the band
+  // A wait with no request of the conversation sent while its summary was
+  // made doesn't count: the summary had no round to finish in
   const ready = ratio(
     sum(checkpoint, (r) => r.preparedReady),
     sum(checkpoint, (r) => r.preparedCommits) -
-      sum(checkpoint, (r) => r.preparedStartedOver) -
-      sum(checkpoint, (r) => r.preparedBigStep),
+      sum(checkpoint, (r) => r.preparedNoRound),
   );
   add(
     "prepared commits ready",
     "",
     pct(ready),
-    "at least 80%, not counting waits for a preparation started past the threshold or after a step larger than the band",
+    "at least 80%, not counting waits with no request sent while the summary was made",
     ok(ready === null ? null : ready >= 0.8),
   );
 
@@ -218,13 +217,10 @@ function preparedWaitLine(checkpoint) {
     Array.isArray(r.preparedWaitedMs) ? r.preparedWaitedMs : [],
   );
   const late = commits - sum(checkpoint, (r) => r.preparedReady);
-  const over = sum(checkpoint, (r) => r.preparedStartedOver);
-  const big = sum(checkpoint, (r) => r.preparedBigStep);
-  const reasons = [
-    over && `${over} started past the threshold`,
-    big && `${big} after a step larger than the band`,
-  ].filter(Boolean);
-  const skipped = reasons.length ? ` (${reasons.join(", ")}: not counted)` : "";
+  const noRound = sum(checkpoint, (r) => r.preparedNoRound);
+  const skipped = noRound
+    ? ` (${noRound} with no request sent while the summary was made: not counted)`
+    : "";
   const wait = waits.length ? `${(median(waits) / 1000).toFixed(1)} s` : "n/a";
   return `Prepared commits not ready: ${late} of ${commits}${skipped}, median wait ${wait}.`;
 }

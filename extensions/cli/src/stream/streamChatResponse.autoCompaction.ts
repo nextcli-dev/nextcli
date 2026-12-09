@@ -6,7 +6,6 @@ import {
   DecisionReason,
   onCompacted,
   onFailed,
-  TokenSource,
 } from "@nextcli/context";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
 import type { ChatHistoryItem } from "core/index.js";
@@ -193,14 +192,7 @@ function checkpointDecision(
   state: CheckpointState,
   request: Parameters<typeof requestTokens>[1],
   options: { foldable: number; force?: boolean; budget?: AgentLoopBudget },
-): Decision & {
-  tokens: number;
-  /**
-   * What the step since the last measured request added, as the provider
-   * counts: undefined when the count isn't anchored on that request
-   */
-  step?: number;
-} {
+): Decision {
   const { foldable, force = false } = options;
   const policy = policyFor(request.model);
   const counted = requestTokens(state, request);
@@ -242,19 +234,21 @@ function checkpointDecision(
     decision: decision.kind,
     reason: decision.reason,
   });
-  const step =
-    counted.source === TokenSource.Anchored && state.anchor
-      ? counted.tokens - state.anchor.promptTokens
-      : undefined;
-  return { ...decision, tokens, step };
+  return decision;
 }
 
-type Prepared =
-  | (NonNullable<Awaited<ReturnType<typeof awaitPreparation>>> & {
-      /** What the step before the commit added, for the trace */
-      stepTokens?: number;
-    })
-  | undefined;
+type Prepared = Awaited<ReturnType<typeof awaitPreparation>>;
+
+/**
+ * The request goes out as it is: counted on a preparation still running, so
+ * its commit's trace shows whether the conversation had a round beside it
+ */
+function goesOut(state: CheckpointState): { compact: false } {
+  if (state.preparation) {
+    state.preparation.requests += 1;
+  }
+  return { compact: false };
+}
 
 /**
  * Whether checkpoint mode compacts now, with the prepared summary to commit
@@ -298,27 +292,19 @@ async function checkpointGate(
   let kind = decision.kind;
   if (kind === DecisionKind.Prepare) {
     if (decision.reason === DecisionReason.Over) {
-      prepareNow(
-        { ...request, state, llmApi, signal, budget, followers },
-        decision.tokens,
-      );
+      prepareNow({ ...request, state, llmApi, signal, budget, followers });
     }
-    return { compact: false };
+    return goesOut(state);
   }
   if (kind !== DecisionKind.CommitPrepared) {
-    return { compact: kind === DecisionKind.Compact };
+    return kind === DecisionKind.Compact ? { compact: true } : goesOut(state);
   }
   const prepared = await awaitPreparation(state, { ...request, signal });
   if (signal?.aborted) {
     return { compact: false };
   }
   if (prepared) {
-    // The step that brought the commit, for the trace: one larger than the
-    // band from prepareAt to waitAt outruns any preparation
-    return {
-      compact: true,
-      prepared: { ...prepared, stepTokens: decision.step },
-    };
+    return { compact: true, prepared };
   }
   kind = decideNow().kind;
   return { compact: kind === DecisionKind.Compact };

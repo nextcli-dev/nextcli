@@ -293,19 +293,13 @@ describe("checkpoint preparation", () => {
     );
     // The tail since the cut, with what the tools added
     expect(result.chatHistory.at(-1)).toBe(grown.at(-1));
-    // Started inside the band, below the threshold, at the trigger's count
-    const { prepareAt, threshold, waitAt } = policyFor(model);
-    const started = trace.events.at(-1)?.attrs;
-    expect(started).toMatchObject({
+    // Started while the tools ran: the commit's request is the first since
+    expect(trace.events.at(-1)?.attrs).toMatchObject({
       trigger: "prepared",
       outcome: "compacted",
       ready: true,
-      threshold,
-      prepareAt,
-      waitAt,
+      requestsWhilePreparing: 0,
     });
-    expect(started?.startTokens).toBeGreaterThanOrEqual(prepareAt);
-    expect(started?.startTokens).toBeLessThan(threshold);
     // Only failures count toward the turn's limit
     expect(state.engine.turnFailures).toBe(0);
     expect(state.preparation).toBeUndefined();

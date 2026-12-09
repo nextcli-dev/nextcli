@@ -18,7 +18,6 @@ import {
 import { compactionMode, isCheckpointMode } from "./checkpoint/mode.js";
 import {
   type CheckpointState,
-  policyFor,
   sessionCheckpointState,
 } from "./checkpoint/state.js";
 import {
@@ -84,8 +83,8 @@ export interface CompactionOptions {
   /**
    * A checkpoint summary prepared in the background, committed now without
    * a model call: its id, cut and summary, whether it was done before the
-   * commit needed it, how long the commit waited, the trigger's count when
-   * it started, and what the step before the commit added
+   * commit needed it, how long the commit waited, and how many of the
+   * conversation's requests went out while it was made
    */
   prepared?: {
     id: string;
@@ -93,8 +92,7 @@ export interface CompactionOptions {
     summary: CompactionSummary;
     ready: boolean;
     waitedMs: number;
-    startTokens: number;
-    stepTokens?: number;
+    requests: number;
   };
 }
 
@@ -141,10 +139,8 @@ export async function compactChatHistory(
     followedBy: options?.followedBy ?? [],
   };
   // NEXTCLI_TRACE: one context.compaction event per attempt, counts only. The
-  // before and after counts are cn's estimates; a prepared commit adds the
-  // trigger's count (the provider's, by the anchor) when it started, the
-  // policy it started under (the commit's model is the same) and what the
-  // step before the commit added.
+  // before and after counts are cn's estimates; a prepared commit adds how
+  // many of the conversation's requests went out while it was made.
   const startedAt = Date.now();
   const tokensBefore = traceEnabled()
     ? countTotalInputTokens({
@@ -161,7 +157,6 @@ export async function compactChatHistory(
     if (tokensBefore === undefined) {
       return;
     }
-    const policy = policyFor(model);
     traceEvent(
       "context.compaction",
       {
@@ -184,11 +179,7 @@ export async function compactChatHistory(
           preparation: options.prepared.id,
           ready: options.prepared.ready,
           waitedMs: options.prepared.waitedMs,
-          startTokens: options.prepared.startTokens,
-          threshold: policy.threshold,
-          prepareAt: policy.prepareAt,
-          waitAt: policy.waitAt,
-          stepTokens: options.prepared.stepTokens,
+          requestsWhilePreparing: options.prepared.requests,
         }),
       },
       { ts: startedAt, dur: Date.now() - startedAt },
