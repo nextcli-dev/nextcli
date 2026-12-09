@@ -1,5 +1,8 @@
 import type { ModelConfig } from "@nextcli/config-yaml";
-import { buildModelControlFields } from "@nextcli/openai-adapters";
+import {
+  anthropicRequestThinkingBudget,
+  buildModelControlFields,
+} from "@nextcli/openai-adapters";
 import type { ToolStatus } from "core/index.js";
 import type { ChatCompletionCreateParamsStreaming } from "openai/resources.mjs";
 
@@ -55,4 +58,27 @@ export function getCompletionOptions(
       requestControlSettings(model, options),
     ),
   } as Partial<ChatCompletionCreateParamsStreaming>;
+}
+
+/**
+ * The thinking budget a request with the model's settings reserves inside
+ * its max_tokens (`maxTokens`, else the request's own): Claude's
+ * budget_tokens, as the Anthropic adapter derives it from the configured
+ * budget, the effort or the thinking mode. 0 for adaptive thinking and for
+ * other formats, which send no budget of their own.
+ */
+export function thinkingBudgetOf(
+  model: ModelConfig,
+  maxTokens?: number,
+): number {
+  if (getModelControlsFor(model).format !== "anthropic") {
+    return 0;
+  }
+  // The fields the request sends, nextcli_* included
+  const fields = {
+    ...getCompletionOptions(model),
+    model: model.model,
+    ...(maxTokens !== undefined && { max_tokens: maxTokens }),
+  } as Parameters<typeof anthropicRequestThinkingBudget>[0];
+  return anthropicRequestThinkingBudget(fields);
 }

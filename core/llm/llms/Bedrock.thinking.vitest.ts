@@ -68,4 +68,37 @@ describe("Bedrock Claude thinking settings", () => {
         .thinking,
     ).toBeUndefined();
   });
+  test("reports the thinking budget its request sends, so a summary can keep it", () => {
+    const sonnet45 = new Bedrock({
+      model: "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+      region: "us-east-1",
+      accessKeyId: "test",
+      secretAccessKey: "test",
+    } as any);
+    const options = {
+      thinking: "shown" as const,
+      reasoningEffort: "medium",
+      maxTokens: 16_000,
+    };
+    const sent = (sonnet45 as any)._generateConverseInput(
+      [{ role: "user", content: "Hi" }],
+      { ...sonnet45.completionOptions, ...options },
+    ).additionalModelRequestFields.thinking;
+    expect(sent).toEqual({ type: "enabled", budget_tokens: 8192 });
+    expect(sonnet45.thinkingBudgetTokens(options)).toBe(8192);
+    // Its own request sends a configured budget, which the adapter doesn't
+    expect(
+      sonnet45.thinkingBudgetTokens({
+        ...options,
+        reasoningBudgetTokens: 6000,
+      }),
+    ).toBe(6000);
+    expect(sonnet45.thinkingBudgetTokens({ ...options, thinking: "off" })).toBe(
+      0,
+    );
+    // Adaptive thinking shares max_tokens: there is no budget to keep
+    expect(
+      llm.thinkingBudgetTokens({ thinking: "shown", maxTokens: 8000 }),
+    ).toBe(0);
+  });
 });

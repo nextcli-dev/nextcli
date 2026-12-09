@@ -167,6 +167,16 @@ export function anthropicSamplingParams(
   return filterAnthropicSamplingParams(model, params);
 }
 
+/**
+ * The thinking budget a request reserves inside max_tokens (budget_tokens):
+ * 0 when it doesn't think, or thinks adaptively within max_tokens
+ */
+export function anthropicThinkingBudget(
+  thinking: AnthropicThinking | undefined,
+): number {
+  return thinking?.type === "enabled" ? thinking.budget_tokens : 0;
+}
+
 /** Whether the request thinks, so sampling and tool_choice limits apply */
 export function anthropicThinkingOn(
   thinking: AnthropicThinking | undefined,

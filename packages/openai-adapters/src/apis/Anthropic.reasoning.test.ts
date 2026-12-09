@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { AnthropicApi, AnthropicReasoningControls } from "./Anthropic.js";
+import {
+  AnthropicApi,
+  AnthropicReasoningControls,
+  anthropicRequestThinkingBudget,
+} from "./Anthropic.js";
 import {
   anthropicEffortLevels,
   anthropicFastMode,
@@ -114,6 +118,54 @@ describe("AnthropicApi request controls", () => {
     expect(body.thinking).toEqual({ type: "enabled", budget_tokens: 7168 });
     expect(body.output_config).toBeUndefined();
     expect(body.max_tokens).toBe(8192);
+  });
+
+  it.each([
+    {
+      request: "an effort's budget at the default max_tokens",
+      fields: { reasoning_effort: "high" },
+      budget: 16_384,
+    },
+    {
+      request: "an effort's budget clamped below a small max_tokens",
+      fields: { reasoning_effort: "high", max_tokens: 4_000 },
+      budget: 2_976,
+    },
+    {
+      request: "the default budget when thinking is shown",
+      fields: { nextcli_thinking: "shown" as const },
+      budget: 2_048,
+    },
+    {
+      request: "a configured budget with thinking off",
+      fields: {
+        nextcli_thinking: "off" as const,
+        nextcli_thinking_budget: 8_000,
+      },
+      budget: 0,
+    },
+  ])(
+    "reports the thinking budget a request sends: $request",
+    ({ fields, budget }) => {
+      const body = convert("claude-sonnet-4-5", fields);
+      expect(
+        anthropicRequestThinkingBudget({
+          model: "claude-sonnet-4-5",
+          ...fields,
+        }),
+      ).toBe(budget);
+      expect(body.thinking?.budget_tokens ?? 0).toBe(budget);
+    },
+  );
+
+  it("reports no thinking budget for adaptive thinking, which shares max_tokens", () => {
+    const fields = { reasoning_effort: "high" };
+    expect(convert("claude-sonnet-4-6", fields).thinking).toEqual({
+      type: "adaptive",
+    });
+    expect(
+      anthropicRequestThinkingBudget({ model: "claude-sonnet-4-6", ...fields }),
+    ).toBe(0);
   });
 
   it("sends fast mode only where the model supports it", () => {

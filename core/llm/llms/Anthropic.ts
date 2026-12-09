@@ -17,6 +17,7 @@ import {
   anthropicSamplingParams,
   anthropicSupportsForcedToolChoice,
   anthropicSupportsPrefill,
+  anthropicThinkingBudget,
   anthropicThinkingOn,
   getAnthropicErrorMessage,
   getAnthropicHeaders,
@@ -26,6 +27,7 @@ import {
 import {
   ChatMessage,
   CompletionOptions,
+  LLMFullCompletionOptions,
   LLMOptions,
   MessageContent,
   Tool,
@@ -97,6 +99,13 @@ class Anthropic extends BaseLLM {
   /** Beta flags the request needs, such as fast mode's research preview */
   protected requestBetas(options: CompletionOptions): string[] {
     return this.controlParams(options).betas;
+  }
+
+  /** The budget_tokens the request sends: from its budget, effort or mode */
+  thinkingBudgetTokens(options: LLMFullCompletionOptions): number {
+    return anthropicThinkingBudget(
+      this.controlParams({ ...this.completionOptions, ...options }).thinking,
+    );
   }
 
   // Public for use within VertexAI

@@ -23,6 +23,7 @@ import {
 } from "../compactionRequest.js";
 import type { AgentLoopBudget } from "../stream/agentLoopLimits.js";
 import { estimateFinalAnswerCost } from "../stream/streamChatResponse.helpers.js";
+import { thinkingBudgetOf } from "../stream/streamChatResponse.types.js";
 import { traceEnabled, traceEvent } from "../trace/trace.js";
 import { registerAbortController } from "../util/abortRegistry.js";
 import { logger } from "../util/logger.js";
@@ -155,7 +156,10 @@ export function allowsPreparation(
   tokens: number,
   budget: AgentLoopBudget | undefined,
 ): boolean {
-  const output = summaryOutputCap(summaryBudget(policyFor(model)));
+  const output = summaryOutputCap(
+    summaryBudget(policyFor(model)),
+    thinkingBudgetOf(model),
+  );
   return (
     budget?.allowsBackgroundCall({
       tokens: tokens + output,

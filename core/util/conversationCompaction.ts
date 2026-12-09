@@ -49,11 +49,13 @@ const TOO_LONG_TO_SUMMARIZE =
 
 /**
  * A checkpoint summary's options, as cn sizes its own: the summary's cap
- * with the thinking budget the call keeps on top, so thinking neither eats
- * the summary's room nor is cut to fit under it (a different budget misses
- * the turn's cached messages), and never above the model's own maxTokens:
- * the cap's floor (4,000) can pass a small one, as a quarter on top of a
- * large window's budget (10,000 at 128K) could.
+ * with the turn's thinking budget on top, so the provider derives the same
+ * budget (a different one misses the turn's cached messages) and thinking
+ * doesn't eat the summary's room. The budget is the one the turn's settings
+ * (budget, effort or thinking mode) give at the turn's max_tokens, and none
+ * with thinking off. Never above the model's own maxTokens: the cap's floor
+ * (4,000) can pass a small one, as a quarter on top of a large window's
+ * budget (10,000 at 128K) could.
  */
 function summaryOptions(
   model: ILLM,
@@ -62,14 +64,11 @@ function summaryOptions(
   if (options.maxTokens === undefined) {
     return options;
   }
-  const thinking =
-    options.reasoningBudgetTokens ??
-    model.completionOptions.reasoningBudgetTokens ??
-    0;
   const own = model.completionOptions.maxTokens ?? DEFAULT_MAX_TOKENS;
+  const thinking = model.thinkingBudgetTokens({ ...options, maxTokens: own });
   return {
     ...options,
-    maxTokens: Math.min(options.maxTokens + Math.max(0, thinking), own),
+    maxTokens: Math.min(options.maxTokens + thinking, own),
   };
 }
 

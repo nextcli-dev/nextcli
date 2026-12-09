@@ -20,6 +20,7 @@ import {
   anthropicControlParams,
   anthropicSamplingParams,
   anthropicSupportsPrefill,
+  anthropicThinkingBudget,
   anthropicThinkingOn,
 } from "@nextcli/openai-adapters";
 
@@ -27,6 +28,7 @@ import type { CompletionOptions } from "../../index.js";
 import {
   ChatMessage,
   Chunk,
+  LLMFullCompletionOptions,
   LLMOptions,
   MessageContent,
   ToolCallDelta,
@@ -84,6 +86,17 @@ class Bedrock extends BaseLLM {
           : undefined,
       maxTokens: options.maxTokens ?? 4096,
     });
+  }
+
+  /** Claude's budget_tokens, as the request sends it */
+  thinkingBudgetTokens(options: LLMFullCompletionOptions): number {
+    const params = this.claudeControlParams({
+      ...this.completionOptions,
+      ...options,
+    });
+    return params
+      ? anthropicThinkingBudget(params.thinking)
+      : super.thinkingBudgetTokens(options);
   }
 
   static providerName = "bedrock";

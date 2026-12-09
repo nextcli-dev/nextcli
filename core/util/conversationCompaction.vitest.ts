@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { ChatMessage, CompletionOptions, ILLM, Tool } from "..";
+import { ChatMessage, CompletionOptions, ILLM, PromptLog, Tool } from "..";
 import { BaseLLM } from "../llm";
+import Anthropic from "../llm/llms/Anthropic";
 import {
   abortCompaction,
   compactConversation,
@@ -174,6 +175,12 @@ describe("compactConversation", () => {
       turn: {},
       sent: 4_000,
     },
+    {
+      kept: "no thinking budget when thinking is off",
+      model: { maxTokens: 16_384, reasoningBudgetTokens: 2_048 },
+      turn: { thinking: "off" as const },
+      sent: 4_000,
+    },
   ])(
     "puts $kept on top of a checkpoint summary's cap",
     async ({ model: options, turn, sent }) => {
@@ -187,6 +194,85 @@ describe("compactConversation", () => {
       });
 
       expect(model.options?.maxTokens).toBe(sent);
+    },
+  );
+
+  it.each([
+    {
+      thinking: "the budget the turn's effort gives",
+      model: {},
+      turn: { thinking: "shown" as const, reasoningEffort: "medium" },
+      budget: 8_192,
+    },
+    {
+      thinking: "the default budget of thinking shown",
+      model: {},
+      turn: { thinking: "shown" as const },
+      budget: 2_048,
+    },
+    {
+      thinking: "the configured budget with thinking shown",
+      model: { reasoningBudgetTokens: 6_000 },
+      turn: { thinking: "shown" as const },
+      budget: 6_000,
+    },
+    {
+      thinking: "no budget with thinking off, whatever is configured",
+      model: { reasoningBudgetTokens: 8_000 },
+      turn: { thinking: "off" as const },
+      budget: 0,
+    },
+  ])(
+    "sends a Claude summary $thinking, as the turn sends it, with the cap's room beside it",
+    async ({ model: configured, turn, budget }) => {
+      const model = new Anthropic({
+        apiKey: "test-api-key",
+        model: "claude-sonnet-4-5",
+        contextLength: 200_000,
+        completionOptions: {
+          model: "claude-sonnet-4-5",
+          maxTokens: 32_000,
+          ...configured,
+        },
+      });
+      let sent: CompletionOptions | undefined;
+      vi.spyOn(model, "streamChat").mockImplementation(
+        async function* (
+          _messages,
+          _signal,
+          options,
+        ): AsyncGenerator<ChatMessage, PromptLog> {
+          sent = { ...model.completionOptions, ...options };
+          yield { role: "assistant", content: "The token check was fixed." };
+          return {
+            modelTitle: "claude",
+            modelProvider: "anthropic",
+            prompt: "",
+            completion: "",
+          };
+        },
+      );
+
+      await compactConversation({
+        messages,
+        currentModel: model,
+        signal: new AbortController().signal,
+        checkpoint: { options: { ...turn, maxTokens: 4_000 } },
+      });
+
+      const request = model.convertArgs(sent!);
+      const turnRequest = model.convertArgs({
+        ...model.completionOptions,
+        ...turn,
+      });
+      // The turn's thinking, so its cached messages are read
+      expect(request.thinking).toEqual(turnRequest.thinking);
+      const budgetTokens =
+        request.thinking?.type === "enabled"
+          ? request.thinking.budget_tokens
+          : 0;
+      expect(budgetTokens).toBe(budget);
+      expect(request.max_tokens - budgetTokens).toBe(4_000);
     },
   );
 
