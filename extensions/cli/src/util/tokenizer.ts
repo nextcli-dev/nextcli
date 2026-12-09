@@ -365,11 +365,11 @@ export interface ValidateContextLengthParams {
   systemMessage?: string;
   tools?: ChatCompletionTool[];
   /**
-   * Checkpoint mode: how much the provider counted above this estimate at
-   * the conversation's anchor (`anchorRatio`), so the input is checked as
-   * the provider will count it. 1 by default.
+   * Checkpoint mode: the input as the provider will count it, from cn's
+   * estimate of it (`providerTokens`, by the conversation's anchor). cn's
+   * estimate by default.
    */
-  ratio?: number;
+  count?: (estimate: number) => number;
 }
 
 /**
@@ -381,10 +381,10 @@ export interface ValidateContextLengthParams {
 export function validateContextLength(params: ValidateContextLengthParams): {
   isValid: boolean;
   error?: string;
-  /** The input as the check counts it: cn's estimate times `ratio` */
+  /** The input as the check counts it: `count` of cn's estimate */
   inputTokens?: number;
   /**
-   * cn's own estimate of the input, before `ratio`: what the checkpoint
+   * cn's own estimate of the input, before `count`: what the checkpoint
    * anchor sets the provider's count against
    */
   estimate?: number;
@@ -397,7 +397,7 @@ export function validateContextLength(params: ValidateContextLengthParams): {
     safetyBuffer = 0,
     systemMessage,
     tools,
-    ratio = 1,
+    count,
   } = params;
 
   const estimate = countTotalInputTokens({
@@ -406,7 +406,7 @@ export function validateContextLength(params: ValidateContextLengthParams): {
     tools,
     model,
   });
-  const inputTokens = Math.ceil(estimate * ratio);
+  const inputTokens = count ? count(estimate) : estimate;
   const contextLimit = getModelContextLimit(model);
   // The same reserve compaction plans with, so a history that compaction
   // let through also passes here

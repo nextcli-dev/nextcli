@@ -148,6 +148,25 @@ export function requestTokens(
 }
 
 /**
+ * The provider's count of a request, from cn's `estimate` of it, as the
+ * trigger counts (`requestTokens`): what it measured at the anchor plus
+ * what was added since, or, for a request that doesn't extend the anchor (a
+ * shortened, compacted or summary request), the estimate scaled by the
+ * highest ratio the conversation measured
+ */
+export function providerTokens(
+  state: CheckpointState,
+  request: RequestShape,
+  estimate: number,
+): number {
+  return anchoredTokens(state.anchor, {
+    estimate,
+    prefixKey: prefixKey(request.model, request.systemMessage, request.tools),
+    history: historySentToModel(request.chatHistory),
+  }).tokens;
+}
+
+/**
  * After a call: anchors the provider's prompt count, when it reported one,
  * for a request of the conversation's own (not a summary) that was sent
  * whole (not shortened to fit, not interrupted)
@@ -184,7 +203,8 @@ export function recordKeptCall(
 
 /**
  * Records the provider's count of a request the conversation kept, next to
- * the estimate the request's fit check made of the same request.
+ * the estimate the request's fit check made of the same request, keeping
+ * the highest ratio the conversation measured under the same prefix.
  */
 export function recordAnchor(
   state: CheckpointState,
@@ -198,5 +218,6 @@ export function recordAnchor(
     estimate: request.estimate,
     prefixKey: prefixKey(request.model, request.systemMessage, request.tools),
     history: historySentToModel(request.chatHistory),
+    previous: state.anchor,
   });
 }

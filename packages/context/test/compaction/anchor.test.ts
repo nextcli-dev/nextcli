@@ -32,7 +32,71 @@ describe("anchoredTokens", () => {
     });
   });
 
-  it("caps the scale at 1.5 and never scales the added part down", () => {
+  it("keeps the highest ratio the conversation measured under the same prefix, within the cap", () => {
+    // A data file the provider counts 1.9 times the estimate
+    const data = makeAnchor({
+      promptTokens: 19_000,
+      estimate: 10_000,
+      prefixKey: "p1",
+      history,
+    });
+    // After a compaction: a checkpoint's prose, counted as estimated
+    const prose = makeAnchor({
+      promptTokens: 6_000,
+      estimate: 6_000,
+      prefixKey: "p1",
+      history,
+      previous: data,
+    });
+    expect(anchorRatio(prose)).toBe(1.9);
+    // The next large read is scaled by the peak, the measured part not:
+    // 6,000 + 4,000 × 1.9
+    expect(
+      anchoredTokens(prose, { estimate: 10_000, prefixKey: "p1", history })
+        .tokens,
+    ).toBe(13_600);
+    // And on, from anchor to anchor
+    const later = makeAnchor({
+      promptTokens: 7_000,
+      estimate: 7_000,
+      prefixKey: "p1",
+      history,
+      previous: prose,
+    });
+    expect(anchorRatio(later)).toBe(1.9);
+    // Never past the cap
+    const odd = makeAnchor({
+      promptTokens: 30_000,
+      estimate: 10_000,
+      prefixKey: "p1",
+      history,
+    });
+    expect(
+      anchorRatio(
+        makeAnchor({ ...later, history, previous: odd, prefixKey: "p1" }),
+      ),
+    ).toBe(2);
+  });
+
+  it("starts the peak again for a new model, system prompt or tools", () => {
+    const data = makeAnchor({
+      promptTokens: 19_000,
+      estimate: 10_000,
+      prefixKey: "p1",
+      history,
+    });
+    const switched = makeAnchor({
+      promptTokens: 6_000,
+      estimate: 5_000,
+      prefixKey: "p2",
+      history,
+      previous: data,
+    });
+
+    expect(anchorRatio(switched)).toBe(1.2);
+  });
+
+  it("caps the scale at 2 and never scales the added part down", () => {
     const high = makeAnchor({
       promptTokens: 30_000,
       estimate: 10_000,
@@ -46,7 +110,8 @@ describe("anchoredTokens", () => {
       history,
     });
     const now = { estimate: 12_000, prefixKey: "p1", history };
-    expect(anchoredTokens(high, now).tokens).toBe(33_000);
+    // 30,000 measured + 2,000 estimated × 2, not × 3
+    expect(anchoredTokens(high, now).tokens).toBe(34_000);
     // A provider that counts less than the estimate: the measured total
     // stands, and the added part keeps its estimated size
     expect(anchoredTokens(low, now).tokens).toBe(10_000);

@@ -804,10 +804,11 @@ describe("the checkpoint trigger", () => {
   });
 
   it("makes no summary that can't free enough, and compacts in the same turn once a newer message makes the large one foldable", async () => {
-    // The newest message is all a fold could free
+    // The newest message is all a fold could free. The anchor puts the
+    // ratio at its cap (2): folded, it must still fit the window at that
     const large = [
       user("Fix the TASK_MARKER bug"),
-      assistant(words("reasoning", 9_000)),
+      assistant(words("reasoning", 7_000)),
     ];
     measured(state, policy.waitAt, large);
 

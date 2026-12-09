@@ -130,6 +130,23 @@ describe("checkpoint compaction in the GUI", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
+  it("fits a summary by the highest ratio the conversation measured, not the last one", async () => {
+    const { messenger, request } = fakeMessenger();
+    // 17,000 for 12,000, then a request the provider counted as estimated
+    measured(turnOf(), 17_000);
+    measured(turnOf(history, 17_000), 17_000);
+
+    await checkpointBeforeRequest(
+      messenger,
+      dispatch,
+      turnOf(history, 17_000),
+      signal(),
+    );
+
+    const [[, data]] = compactCalls(request) as [[string, any]];
+    expect(data.checkpoint.anchorRatio).toBeCloseTo(17_000 / 12_000);
+  });
+
   it("summarizes the older messages with the turn's prefix, and stores the checkpoint on the last of them", async () => {
     const { messenger, request } = fakeMessenger();
     measured(turnOf(), 17_000);

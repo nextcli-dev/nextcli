@@ -267,7 +267,9 @@ export async function summarizeForCompaction(
       systemMessage: next.systemMessage,
       tools: next.tools,
       safetyBuffer: REQUEST_SAFETY_BUFFER,
-      ratio,
+      // A cut of the conversation never extends its anchor: the estimate
+      // scaled by the highest ratio it measured
+      count: (estimate) => Math.ceil(estimate * ratio),
     });
   const fitInput = (input: ChatHistoryItem[]) => {
     const fitted = fitHistory(input, (history) => validate(history).isValid);

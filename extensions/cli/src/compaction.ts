@@ -248,7 +248,8 @@ export async function compactChatHistory(
       systemMessage,
       tools: next.tools,
       safetyBuffer: REQUEST_SAFETY_BUFFER,
-      ratio,
+      // A new history: the estimate scaled as the provider counts
+      count: (estimate) => Math.ceil(estimate * ratio),
     });
     if (!nextCheck.isValid) {
       throw new SummaryTooBigError(

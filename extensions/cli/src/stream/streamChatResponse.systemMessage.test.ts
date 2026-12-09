@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type CheckpointState,
   createCheckpointState,
+  recordAnchor,
   requestTokens,
 } from "../checkpoint/state.js";
 import { services } from "../services/index.js";
@@ -279,14 +280,15 @@ describe("streamChatResponse system message validation", () => {
       systemMessage: "System instructions",
       tools: undefined,
     };
-    // The provider counts twice cn's estimate on every call
+    // The provider counts three times cn's estimate on every call, above
+    // the cap
     const estimate = countTotalInputTokens(request);
     mockLlmApi.chatCompletionStream = vi.fn().mockImplementation(() => ({
       [Symbol.asyncIterator]: async function* () {
         yield { choices: [{ delta: { content: "ok" } }] };
         yield {
           choices: [],
-          usage: { prompt_tokens: 2 * estimate, completion_tokens: 1 },
+          usage: { prompt_tokens: 3 * estimate, completion_tokens: 1 },
         };
       },
     }));
@@ -314,7 +316,122 @@ describe("streamChatResponse system message validation", () => {
       ],
     });
     expect(next.source).toBe(TokenSource.Anchored);
-    expect(next.tokens).toBeGreaterThan(2 * estimate);
+    expect(next.tokens).toBeGreaterThan(3 * estimate);
+  });
+
+  describe("a checkpoint run's anchor with a higher ratio measured before it", () => {
+    // Input room: 10,000 less a 1,000 answer and the 100 buffer
+    const model = {
+      model: "test-model",
+      defaultCompletionOptions: { contextLength: 10_000, maxTokens: 1_000 },
+    } as ModelConfig;
+    const shape = { model, systemMessage: "System instructions" };
+    const user = (content: string): ChatHistoryItem => ({
+      message: { role: "user", content },
+      contextItems: [],
+    });
+    /** A data file the provider counted 1.9 times, then the prose after it */
+    const anchoredAfter = (prose: ChatHistoryItem[]) => {
+      const state = createCheckpointState();
+      const data = [user(" data".repeat(1_000))];
+      const dataEstimate = countTotalInputTokens({
+        ...shape,
+        chatHistory: data,
+      });
+      recordAnchor(state, {
+        ...shape,
+        chatHistory: data,
+        estimate: dataEstimate,
+        promptTokens: Math.round(dataEstimate * 1.9),
+      });
+      // A checkpoint's prose, counted as estimated
+      const estimate = countTotalInputTokens({ ...shape, chatHistory: prose });
+      recordAnchor(state, {
+        ...shape,
+        chatHistory: prose,
+        estimate,
+        promptTokens: estimate,
+      });
+      return state;
+    };
+    const send = (
+      chatHistory: ChatHistoryItem[],
+      checkpoint: CheckpointState,
+      onSystemMessage = vi.fn(),
+    ) =>
+      processStreamingResponse({
+        chatHistory,
+        ...shape,
+        llmApi: mockLlmApi,
+        abortController,
+        checkpoint,
+        callbacks: { onSystemMessage },
+      });
+    const sent = () =>
+      vi.mocked(mockLlmApi.chatCompletionStream).mock.calls[0][0].messages;
+
+    beforeEach(() => {
+      mockLlmApi.chatCompletionStream = vi.fn().mockImplementation(() => ({
+        [Symbol.asyncIterator]: async function* () {
+          yield { choices: [{ delta: { content: "ok" } }] };
+        },
+      }));
+    });
+
+    it("counts a large read added since at that ratio, so it is fitted to the window", async () => {
+      const prose = [user(" summary".repeat(1_000))];
+      const read = " data".repeat(4_500);
+      const chatHistory: ChatHistoryItem[] = [
+        ...prose,
+        {
+          message: {
+            role: "assistant",
+            content: "",
+            toolCalls: [
+              {
+                id: "t1",
+                type: "function",
+                function: { name: "Read", arguments: "{}" },
+              },
+            ],
+          },
+          contextItems: [],
+        },
+        {
+          message: { role: "tool", content: read, toolCallId: "t1" },
+          contextItems: [],
+        },
+      ];
+      // By the prose's own ratio (1) the read fits; at 1.9 it doesn't
+      const estimate = countTotalInputTokens({ ...shape, chatHistory });
+      expect(estimate).toBeLessThan(8_900);
+      const onSystemMessage = vi.fn();
+
+      await send(chatHistory, anchoredAfter(prose), onSystemMessage);
+
+      const output = String(sent().at(-1)?.content);
+      expect(output.length).toBeLessThan(read.length);
+      expect(onSystemMessage).toHaveBeenCalledWith(
+        expect.stringContaining("Context window full"),
+      );
+    });
+
+    it("counts the part the provider measured as measured, so a request of prose is sent whole", async () => {
+      // 6,000 measured; at the peak of 1.9 it would be 11,400
+      const prose = [user(" summary".repeat(6_000))];
+      const chatHistory = [
+        ...prose,
+        { message: { role: "assistant", content: "ok" }, contextItems: [] },
+        user("next"),
+      ] as ChatHistoryItem[];
+      const onSystemMessage = vi.fn();
+
+      await send(chatHistory, anchoredAfter(prose), onSystemMessage);
+
+      // The system prompt and every message
+      expect(sent()).toHaveLength(4);
+      expect(onSystemMessage).not.toHaveBeenCalled();
+    });
   });
 
   it("sends a summary request whole or fails, never prunes it again", async () => {
