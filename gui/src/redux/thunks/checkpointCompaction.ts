@@ -224,6 +224,8 @@ function summaryRequest(
     ],
     options: {
       ...turn.completionOptions,
+      // The summary's own cap: core adds the thinking budget the call keeps
+      // and stays within the model's maxTokens, which only core knows
       maxTokens: summaryOutputCap(budgetTokens),
     },
     anchorRatio: anchorRatio(session(turn.sessionId).anchor),

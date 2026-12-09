@@ -17,9 +17,11 @@ export interface CompactionParams {
    * Checkpoint compaction: `messages` are the turn's own request up to the
    * cut, its system prompt first and the checkpoint instruction last. They
    * are sent with the turn's tools and settings, so the provider reads them
-   * from its cache, and with the summary's output cap. `anchorRatio` is how
-   * much the provider counted above core's estimate at the conversation's
-   * anchor, so the request is fit to the window as the provider counts it.
+   * from its cache, and with the summary's output cap (`maxTokens`: the
+   * thinking budget the call keeps goes on top of it, and the whole stays
+   * within the model's own maxTokens). `anchorRatio` is how much the
+   * provider counted above core's estimate at the conversation's anchor, so
+   * the request is fit to the window as the provider counts it.
    */
   checkpoint?: { options: LLMFullCompletionOptions; anchorRatio?: number };
 }
@@ -44,6 +46,32 @@ const TRUNCATION_NOTE_ROOM = 100;
 
 const TOO_LONG_TO_SUMMARIZE =
   "The conversation is too long to summarize in this model's window, even with tool outputs shortened; it was left as it is.";
+
+/**
+ * A checkpoint summary's options, as cn sizes its own: the summary's cap
+ * with the thinking budget the call keeps on top, so thinking neither eats
+ * the summary's room nor is cut to fit under it (a different budget misses
+ * the turn's cached messages), and never above the model's own maxTokens:
+ * the cap's floor (4,000) can pass a small one, as a quarter on top of a
+ * large window's budget (10,000 at 128K) could.
+ */
+function summaryOptions(
+  model: ILLM,
+  options: LLMFullCompletionOptions,
+): LLMFullCompletionOptions {
+  if (options.maxTokens === undefined) {
+    return options;
+  }
+  const thinking =
+    options.reasoningBudgetTokens ??
+    model.completionOptions.reasoningBudgetTokens ??
+    0;
+  const own = model.completionOptions.maxTokens ?? DEFAULT_MAX_TOKENS;
+  return {
+    ...options,
+    maxTokens: Math.min(options.maxTokens + Math.max(0, thinking), own),
+  };
+}
 
 /**
  * The options to fit with: the window shrunk so that what core estimates
@@ -175,12 +203,17 @@ export async function compactConversation({
   signal,
   checkpoint,
 }: CompactionParams): Promise<CompactionResult> {
-  const fitted = await fitRequest(currentModel, messages, signal, checkpoint);
+  // Fit to the window beside the answer's room the call is sent with
+  const sized = checkpoint && {
+    ...checkpoint,
+    options: summaryOptions(currentModel, checkpoint.options),
+  };
+  const fitted = await fitRequest(currentModel, messages, signal, sized);
   // A checkpoint's answer is text: a tool call in it is never run
   const response = await currentModel.chat(
     fitted.messages,
     signal,
-    checkpoint?.options ?? {},
+    sized?.options ?? {},
   );
   const summary = stripImages(response.content);
   if (!summary.trim()) {

@@ -286,8 +286,10 @@ export type ToCoreFromIdeOrWebviewProtocol = {
       /**
        * Checkpoint compaction: `messages` are the turn's request up to the
        * cut with the instruction last, sent with these options (the turn's
-       * tools and settings, the output cap), and fit to the window as the
-       * provider counts it (`anchorRatio`, the GUI's anchor)
+       * tools and settings, the summary's output cap, to which core adds the
+       * thinking budget the call keeps, within the model's own maxTokens),
+       * and fit to the window as the provider counts it (`anchorRatio`, the
+       * GUI's anchor)
        */
       checkpoint?: { options: LLMFullCompletionOptions; anchorRatio?: number };
     },
