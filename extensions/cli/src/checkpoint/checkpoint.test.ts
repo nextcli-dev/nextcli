@@ -296,46 +296,50 @@ describe("checkpoint compaction", () => {
     expect(request.max_tokens).toBe(MIN_SUMMARY_OUTPUT_CAP);
   });
 
-  it("keeps a Claude turn's thinking budget, from its effort, on top of the summary's cap", async () => {
-    // Claude 4.5 thinks with budget_tokens: medium effort gives 8,192
-    const claude = {
-      name: "claude",
-      provider: "anthropic",
-      model: "claude-sonnet-4-5",
-      defaultCompletionOptions: {
-        contextLength: 64_000,
-        maxTokens: 16_384,
-        reasoningEffort: "medium",
-      },
-    } as ModelConfig;
-    const long = [
-      task,
-      edit,
-      assistant(words("reasoning", 20_000)),
-      nextAsk,
-      lastReply,
-    ];
+  // Vertex AI's adapter converts a Claude request as the Anthropic one does
+  it.each(["anthropic", "vertexai"])(
+    "keeps a Claude turn's thinking budget, from its effort, on top of the summary's cap (%s)",
+    async (provider) => {
+      // Claude 4.5 thinks with budget_tokens: medium effort gives 8,192
+      const claude = {
+        name: "claude",
+        provider,
+        model: "claude-sonnet-4-5",
+        defaultCompletionOptions: {
+          contextLength: 64_000,
+          maxTokens: 16_384,
+          reasoningEffort: "medium",
+        },
+      } as ModelConfig;
+      const long = [
+        task,
+        edit,
+        assistant(words("reasoning", 20_000)),
+        nextAsk,
+        lastReply,
+      ];
 
-    await compactChatHistory(long, claude, llmApi, {
-      checkpoint: createCheckpointState(),
-    });
+      await compactChatHistory(long, claude, llmApi, {
+        checkpoint: createCheckpointState(),
+      });
 
-    const [request] = sent(llmApi);
-    const budget = thinkingBudgetOf(claude);
-    expect(budget).toBe(8_192);
-    // The adapter derives the turn's budget from the summary's own request,
-    // and leaves the whole cap for the summary
-    expect(
-      anthropicRequestThinkingBudget(
-        request as unknown as Parameters<
-          typeof anthropicRequestThinkingBudget
-        >[0],
-      ),
-    ).toBe(budget);
-    expect(request.max_tokens! - budget).toBe(
-      summaryOutputCap(summaryBudget(policyFor(claude))),
-    );
-  });
+      const [request] = sent(llmApi);
+      const budget = thinkingBudgetOf(claude);
+      expect(budget).toBe(8_192);
+      // The adapter derives the turn's budget from the summary's own request,
+      // and leaves the whole cap for the summary
+      expect(
+        anthropicRequestThinkingBudget(
+          request as unknown as Parameters<
+            typeof anthropicRequestThinkingBudget
+          >[0],
+        ),
+      ).toBe(budget);
+      expect(request.max_tokens! - budget).toBe(
+        summaryOutputCap(summaryBudget(policyFor(claude))),
+      );
+    },
+  );
 
   it("replaces an earlier checkpoint, carrying its facts, when it compacts again", async () => {
     const first = await compactChatHistory(history, model, llmApi, {
