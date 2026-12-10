@@ -18,6 +18,8 @@ import {
 } from "../stream/agentLoopLimits.js";
 import { handleAutoCompaction } from "../stream/streamChatResponse.autoCompaction.js";
 import { thinkingBudgetOf } from "../stream/streamChatResponse.types.js";
+import { resetAbortRegistryForTests } from "../util/abortRegistry.js";
+import { gracefulExit } from "../util/exit.js";
 import { logger } from "../util/logger.js";
 import { countTotalInputTokens } from "../util/tokenizer.js";
 
@@ -95,6 +97,7 @@ vi.mock("../util/logger.js", () => ({
     info: vi.fn(),
     warn: vi.fn(),
     error: vi.fn(),
+    isLevelEnabled: vi.fn(() => false),
   },
 }));
 
@@ -702,6 +705,48 @@ describe("checkpoint preparation", () => {
 
       expect(sessionCheckpointState().preparation).toBeUndefined();
       expect(unused()).toEqual([DropReason.Cancelled]);
+    });
+
+    it("records the summary call of one the TUI kept, which cn's exit stops, before it exits", async () => {
+      keepPreparationsAcrossTurns();
+      clearSessionCheckpointState();
+      measured(sessionCheckpointState(), history, 12_000);
+      // As a fetch: the abort settles on a later turn of the event loop
+      const llmApi = {
+        chatCompletionStream: vi.fn().mockImplementation(async function* (
+          _body: unknown,
+          signal: AbortSignal,
+        ) {
+          await new Promise((_, reject) =>
+            signal.addEventListener("abort", () =>
+              setImmediate(() =>
+                reject(
+                  Object.assign(new Error("aborted"), { name: "AbortError" }),
+                ),
+              ),
+            ),
+          );
+        }),
+      } as unknown as BaseLlmApi;
+      const loop = loopOf();
+      loop.responded({ ...shape, chatHistory: history, llmApi }, 1)?.(history);
+      const { id } = sessionCheckpointState().preparation!;
+      await loop.end();
+      const recordedAtExit: Record<string, unknown>[] = [];
+      const exit = vi.spyOn(process, "exit").mockImplementation((() => {
+        recordedAtExit.push(...trace.calls);
+      }) as never);
+
+      try {
+        await gracefulExit(0);
+      } finally {
+        exit.mockRestore();
+        resetAbortRegistryForTests();
+      }
+
+      expect(recordedAtExit).toEqual([
+        expect.objectContaining({ preparation: id, aborted: true }),
+      ]);
     });
 
     it("prepares in the TUI for the next message, which commits it without a model call", async () => {

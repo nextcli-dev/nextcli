@@ -215,6 +215,85 @@ describe("E2E: checkpoint compaction", () => {
     expect(puts("C_LOG_START")).toHaveLength(1);
   }, 70000);
 
+  // A headless run that ends while its summary is still being made cancels
+  // the call, which the provider may already bill: its record must be
+  // written before cn exits
+  it.each([
+    ["before its first token", false],
+    ["after its first token", true],
+  ])(
+    "records a preparation's summary call that the run's end cancels %s",
+    async (_when, started) => {
+      await fs.writeFile(path.join(context.testDir, "d.log"), "D_LOG\n");
+      const held: http.ServerResponse[] = [];
+      mockServer = await setupMockLLMTest(context, {
+        customHandler: (req, res) => {
+          let body = "";
+          req.on("data", (data) => (body += data));
+          req.on("end", () => {
+            const { messages } = JSON.parse(body) as { messages: Message[] };
+            requests.push(messages);
+            if (isSummaryRequest(messages)) {
+              // Never finishes: the run ends first
+              held.push(res);
+              if (started) {
+                res.writeHead(200, { "Content-Type": "text/event-stream" });
+                res.write(
+                  `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "## Goal" } }] })}\n\n`,
+                );
+              }
+              return;
+            }
+            const reads = messages.filter((m) => m.role === "tool").length;
+            // Past prepareAt (4,480) after b.log, under the threshold after
+            // the small d.log: the run answers before the summary is done
+            const promptTokens = [1_500, 3_500, 4_700, 4_750][reads];
+            if (reads === 3) {
+              sse(res, { content: "All logs read. DONE" }, promptTokens);
+            } else {
+              sse(
+                res,
+                readCall(reads + 1, `${"abd"[reads]}.log`),
+                promptTokens,
+              );
+            }
+          });
+        },
+      });
+      await smallWindow();
+
+      try {
+        const { result, events } = await run();
+
+        expect(result.exitCode).toBe(0);
+        expect(result.stdout).toContain("DONE");
+        expect(requests.filter(isSummaryRequest)).toHaveLength(1);
+        const dropped = events.find(
+          (e) =>
+            e.name === "context.compaction" &&
+            e.attrs.outcome === "prepared-unused",
+        );
+        expect(dropped.attrs.reason).toBe("run-ended");
+        const call = events.find(
+          (e) =>
+            e.name === "llm.request" &&
+            e.attrs.preparation === dropped.attrs.preparation,
+        );
+        expect(call?.attrs).toMatchObject({
+          aborted: true,
+          purpose: "summary",
+          usage: { prompt_tokens: expect.any(Number) },
+        });
+        expect(call.attrs.usage.prompt_tokens).toBeGreaterThan(0);
+      } finally {
+        for (const res of held) {
+          res.destroy();
+        }
+      }
+    },
+    70000,
+  );
+
   // The eval's task 5 at a small scale: every log the model reads is larger
   // than the room a fold keeps, so each fold can only free the log read
   // before. A fold that kept one used to end compaction for the whole run.

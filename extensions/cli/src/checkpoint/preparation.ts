@@ -404,9 +404,10 @@ export interface CheckpointRun {
    * finished turn's signal). They start one only after a run that ended on
    * a final answer: not after a failed call (its provider would get the
    * summary next), nor from a request a checkpoint replaced since. Any other
-   * run drops its own.
+   * run drops its own, and returns once its stopped call is recorded: the
+   * provider may bill it, and a headless cn exits right after.
    */
-  end(): void;
+  end(): Promise<void>;
 }
 
 type RequestShape = Pick<
@@ -448,12 +449,14 @@ export function startCheckpointLoop(input: {
           budget,
         });
     },
-    end: () => {
+    end: async () => {
       if (!state) {
         return;
       }
       if (!keeps) {
+        const dropped = state.preparation;
         dropPreparation(state, DropReason.RunEnded);
+        await dropped?.result;
         return;
       }
       state.preparation?.follow(undefined);
