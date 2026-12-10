@@ -65,6 +65,7 @@ const COLUMNS = [
   ],
   ["prepared", (r) => r.preparedCommits, 1],
   ["prepared ready", (r) => r.preparedReady, 1],
+  ["no round", (r) => r.preparedNoRound, 1],
   ["unused prep $", (r) => r.preparedUnusedCostUsd, 3],
 ];
 

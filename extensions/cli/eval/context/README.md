@@ -96,7 +96,7 @@ node eval/context/compare.mjs --legacy eval/context/results/legacy/results.jsonl
   --checkpoint eval/context/results/checkpoint/results.jsonl
 ```
 
-It pairs runs by task and repetition. Per model and window it keeps the last valid row of each cell across all files and drops a cell from both sides when either has none (a provider error or a missing run); the section header says `(N cells skipped: provider errors or missing)`. Rows without the `invalid` flag are judged from the cell folders next to their results file, so an old run that hit a quota compares correctly. Below each table, an info line (not a criterion) gives the prepared commits that weren't ready and their median wait (`preparedWaitedMs`, recorded by newer runs). Checkpoint becomes the default only if, on every model and window, nothing fails:
+It pairs runs by task and repetition. Per model and window it keeps the last valid row of each cell across all files and drops a cell from both sides when either has none (a provider error or a missing run); the section header says `(N cells skipped: provider errors or missing)`. Rows without the `invalid` flag are judged from the cell folders next to their results file, so an old run that hit a quota compares correctly. Below each table, an info line (not a criterion) gives the prepared commits that weren't ready, how many of them the readiness criterion leaves out, and their median wait (`preparedWaitedMs`, recorded by newer runs). Checkpoint becomes the default only if, on every model and window, nothing fails:
 
 - it succeeds at least as often;
 - no task is worse (failed where legacy succeeded, or recalled less) in 2 of 3 repetitions;
@@ -106,10 +106,12 @@ It pairs runs by task and repetition. Per model and window it keeps the last val
 - cost is at most 1.10x;
 - at least half of the summary calls' prompt tokens are read from the cache;
 - median wall time is at most 1.15x;
-- at least 80% of prepared commits are ready;
+- at least 80% of prepared commits are ready, not counting waits with no request sent while the summary was made (see below);
 - unused preparations cost at most 5% of the run.
 
 A criterion with nothing to judge (no compaction, so no lost fact or summary call) is `n/a` and doesn't fail. Legacy and checkpoint must be run on the same commit and probes: a baseline from an older harness doesn't compare. `NEXTCLI_COMPACTION=checkpoint` turns on checkpoint compaction (see the CLI docs' Compaction section). A summary call is counted by its `purpose: "summary"` trace tag; traces from before the tag fall back to the calls inside a compaction's time window. A check the checkpoint engine's limits stopped is a `blocked` compaction event, counted as `compactionsBlocked`, not as a compaction. A summary prepared in the background shows as `preparedCommits` when used (`preparedReady` of them were done before they were needed), or `preparedUnused` with the cost of its calls in `preparedUnusedCostUsd`: the flip rule wants at least 80% of commits ready and unused preparations at no more than 5% of the run's cost.
+
+A prepared commit's trace event carries `requestsWhilePreparing`: how many of the conversation's requests went out while its summary was made. A commit that waited with none (`preparedNoRound`) had no round to finish in: the request that needed the summary was the first after it started, because one step took the input from below `prepareAt`, or from where the preparation started, past `waitAt`. The readiness criterion leaves those out; a summary that had a round beside it and still wasn't done counts. Traces from before the field count every wait.
 
 ## Smoke test without a provider
 

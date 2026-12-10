@@ -83,7 +83,8 @@ export interface CompactionOptions {
   /**
    * A checkpoint summary prepared in the background, committed now without
    * a model call: its id, cut and summary, whether it was done before the
-   * commit needed it, and how long the commit waited
+   * commit needed it, how long the commit waited, and how many of the
+   * conversation's requests went out while it was made
    */
   prepared?: {
     id: string;
@@ -91,6 +92,7 @@ export interface CompactionOptions {
     summary: CompactionSummary;
     ready: boolean;
     waitedMs: number;
+    requests: number;
   };
 }
 
@@ -137,7 +139,8 @@ export async function compactChatHistory(
     followedBy: options?.followedBy ?? [],
   };
   // NEXTCLI_TRACE: one context.compaction event per attempt, counts only. The
-  // before count is the one the auto trigger compares to its threshold.
+  // before and after counts are cn's estimates; a prepared commit adds how
+  // many of the conversation's requests went out while it was made.
   const startedAt = Date.now();
   const tokensBefore = traceEnabled()
     ? countTotalInputTokens({
@@ -176,6 +179,7 @@ export async function compactChatHistory(
           preparation: options.prepared.id,
           ready: options.prepared.ready,
           waitedMs: options.prepared.waitedMs,
+          requestsWhilePreparing: options.prepared.requests,
         }),
       },
       { ts: startedAt, dur: Date.now() - startedAt },
@@ -248,7 +252,8 @@ export async function compactChatHistory(
       systemMessage,
       tools: next.tools,
       safetyBuffer: REQUEST_SAFETY_BUFFER,
-      ratio,
+      // A new history: the estimate scaled as the provider counts
+      count: (estimate) => Math.ceil(estimate * ratio),
     });
     if (!nextCheck.isValid) {
       throw new SummaryTooBigError(

@@ -19,7 +19,10 @@ import {
 import type { AgentLoopBudget } from "./stream/agentLoopLimits.js";
 import { ContextOverflowError } from "./stream/contextOverflowError.js";
 import { streamChatResponse } from "./stream/streamChatResponse.js";
-import { StreamCallbacks } from "./stream/streamChatResponse.types.js";
+import {
+  StreamCallbacks,
+  thinkingBudgetOf,
+} from "./stream/streamChatResponse.types.js";
 import { logger } from "./util/logger.js";
 import {
   countChatHistoryTokens,
@@ -131,15 +134,13 @@ function noRoomForSummary(
   return `Can't compact: ${parts.join(", ")} leave ${tokens(Math.max(room, 0))} of the ${tokens(window)} window${counted} for a summary, less than the ${tokens(MIN_SUMMARY_TOKENS)} one needs. The conversation was left as it is. Raise contextLength, lower maxTokens or turn off tools you don't need.`;
 }
 
-// The Anthropic adapter keeps budget_tokens this far below max_tokens
-// (MIN_THINKING_BUDGET in openai-adapters' anthropicControls)
-const THINKING_BUDGET_MARGIN = 1_024;
-
 /**
- * The model with its answer capped at maxTokens. A thinking budget is kept
- * only when the adapter would send it unchanged under the cap: a different
- * budget misses the turn's cached messages, and a budget clamped to the cap
- * leaves the summary no room. Otherwise the summary goes without thinking.
+ * The model with its answer capped at maxTokens. Thinking is kept only when
+ * the adapter would send the turn's budget unchanged under the cap, whether
+ * it comes from a configured budget, the effort or the thinking mode: a
+ * different budget misses the turn's cached messages, and a budget clamped
+ * to the cap leaves the summary no room. Otherwise the summary goes without
+ * thinking.
  */
 function withAnswerCap(
   model: ModelConfig,
@@ -148,8 +149,7 @@ function withAnswerCap(
   const { reasoningBudgetTokens, ...options } =
     model.defaultCompletionOptions ?? {};
   const keepsBudget =
-    reasoningBudgetTokens === undefined ||
-    reasoningBudgetTokens + THINKING_BUDGET_MARGIN <= maxTokens;
+    thinkingBudgetOf(model, maxTokens) === thinkingBudgetOf(model);
   return {
     model: {
       ...model,
@@ -267,7 +267,9 @@ export async function summarizeForCompaction(
       systemMessage: next.systemMessage,
       tools: next.tools,
       safetyBuffer: REQUEST_SAFETY_BUFFER,
-      ratio,
+      // A cut of the conversation never extends its anchor: the estimate
+      // scaled by the highest ratio it measured
+      count: (estimate) => Math.ceil(estimate * ratio),
     });
   const fitInput = (input: ChatHistoryItem[]) => {
     const fitted = fitHistory(input, (history) => validate(history).isValid);

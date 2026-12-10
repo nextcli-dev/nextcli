@@ -246,6 +246,16 @@ export function summarizeTrace(traceDir, sessionId, workDir, window) {
     preparedWaitedMs: outcomes("compacted")
       .filter((c) => c.attrs.trigger === "prepared" && c.attrs.ready === false)
       .map((c) => c.attrs.waitedMs ?? 0),
+    // Waits with no request of the conversation sent while the summary was
+    // made: the request that needed it was the first after it started, so
+    // it had no round to finish in. The flip rule's readiness leaves them
+    // out; traces from before the field count every wait.
+    preparedNoRound: outcomes("compacted").filter(
+      (c) =>
+        c.attrs.trigger === "prepared" &&
+        c.attrs.ready === false &&
+        c.attrs.requestsWhilePreparing === 0,
+    ).length,
     preparedUnused: unused.length,
     preparedUnusedCostUsd: sum(
       llm.filter((l) => unusedIds.has(l.attrs.preparation)),

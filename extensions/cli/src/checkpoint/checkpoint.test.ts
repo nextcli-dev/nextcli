@@ -3,11 +3,17 @@ import {
   DecisionReason,
   FAILURE_COOLDOWN_CALLS,
   MAX_FAILED_COMPACTIONS_PER_TURN,
+  MIN_SUMMARY_OUTPUT_CAP,
   onCall,
   onFailed,
+  summaryBudget,
+  summaryOutputCap,
   verbatimBudget,
 } from "@nextcli/context";
-import { BaseLlmApi } from "@nextcli/openai-adapters";
+import {
+  anthropicRequestThinkingBudget,
+  BaseLlmApi,
+} from "@nextcli/openai-adapters";
 import type { ChatHistoryItem } from "core/index.js";
 import type { ChatCompletionChunk } from "openai/resources/chat/completions.mjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,6 +24,7 @@ import {
   wrapUpMessage,
 } from "../stream/agentLoopLimits.js";
 import { handleAutoCompaction } from "../stream/streamChatResponse.autoCompaction.js";
+import { thinkingBudgetOf } from "../stream/streamChatResponse.types.js";
 import {
   COMPACTION_NEXT_PROMPT,
   EMPTY_ANSWER_PROMPT,
@@ -145,7 +152,8 @@ const step = (
 const words = (word: string, n: number) => ` ${word}`.repeat(n);
 
 // threshold 14,400 (20,000 − 2,000 reserve − 3,600 buffer), tail 2,880,
-// summary budget 1,440 and its output cap 1,800
+// summary budget 1,440; its output cap's floor (4,000) is above the model's
+// own 2,000, which stands
 const model = {
   name: "small",
   provider: "openai",
@@ -257,9 +265,81 @@ describe("checkpoint compaction", () => {
     const last = request.messages.at(-1)!;
     expect(last.role).toBe("user");
     expect(String(last.content)).toContain("Write a checkpoint");
-    // The summary budget (10% of the threshold) with a quarter on top
-    expect(request.max_tokens).toBe(1_800);
+    // The summary budget (10% of the threshold) and a quarter is under the
+    // cap's floor, which is above the model's own max_tokens: that stands
+    expect(request.max_tokens).toBe(2_000);
   });
+
+  it("caps a small window's summary at the floor, not at its budget and a quarter", async () => {
+    // 48K with a 16,384 reserve: a budget of 1,662, and a quarter on top
+    // would cut a summary at 2,078
+    const wide = {
+      ...model,
+      defaultCompletionOptions: { contextLength: 48_000, maxTokens: 16_384 },
+    } as ModelConfig;
+    const long = [
+      task,
+      edit,
+      assistant(words("reasoning", 12_000)),
+      nextAsk,
+      lastReply,
+    ];
+
+    await compactChatHistory(long, wide, llmApi, {
+      checkpoint: createCheckpointState(),
+    });
+
+    const [request] = sent(llmApi);
+    expect(String(request.messages.at(-1)!.content)).toContain(
+      "Stay under about 1662 tokens",
+    );
+    expect(request.max_tokens).toBe(MIN_SUMMARY_OUTPUT_CAP);
+  });
+
+  // Vertex AI's adapter converts a Claude request as the Anthropic one does
+  it.each(["anthropic", "vertexai"])(
+    "keeps a Claude turn's thinking budget, from its effort, on top of the summary's cap (%s)",
+    async (provider) => {
+      // Claude 4.5 thinks with budget_tokens: medium effort gives 8,192
+      const claude = {
+        name: "claude",
+        provider,
+        model: "claude-sonnet-4-5",
+        defaultCompletionOptions: {
+          contextLength: 64_000,
+          maxTokens: 16_384,
+          reasoningEffort: "medium",
+        },
+      } as ModelConfig;
+      const long = [
+        task,
+        edit,
+        assistant(words("reasoning", 20_000)),
+        nextAsk,
+        lastReply,
+      ];
+
+      await compactChatHistory(long, claude, llmApi, {
+        checkpoint: createCheckpointState(),
+      });
+
+      const [request] = sent(llmApi);
+      const budget = thinkingBudgetOf(claude);
+      expect(budget).toBe(8_192);
+      // The adapter derives the turn's budget from the summary's own request,
+      // and leaves the whole cap for the summary
+      expect(
+        anthropicRequestThinkingBudget(
+          request as unknown as Parameters<
+            typeof anthropicRequestThinkingBudget
+          >[0],
+        ),
+      ).toBe(budget);
+      expect(request.max_tokens! - budget).toBe(
+        summaryOutputCap(summaryBudget(policyFor(claude))),
+      );
+    },
+  );
 
   it("replaces an earlier checkpoint, carrying its facts, when it compacts again", async () => {
     const first = await compactChatHistory(history, model, llmApi, {
@@ -716,10 +796,12 @@ describe("the checkpoint trigger", () => {
 
     expect(committed.wasCompacted).toBe(true);
     expect(calls()).toBe(1);
+    // The request it started beside went out while it was made
     expect(trace.events.at(-1)?.attrs).toMatchObject({
       trigger: "prepared",
       outcome: "compacted",
       ready: true,
+      requestsWhilePreparing: 1,
     });
   });
 
@@ -804,10 +886,11 @@ describe("the checkpoint trigger", () => {
   });
 
   it("makes no summary that can't free enough, and compacts in the same turn once a newer message makes the large one foldable", async () => {
-    // The newest message is all a fold could free
+    // The newest message is all a fold could free. The anchor puts the
+    // ratio at its cap (2): folded, it must still fit the window at that
     const large = [
       user("Fix the TASK_MARKER bug"),
-      assistant(words("reasoning", 9_000)),
+      assistant(words("reasoning", 7_000)),
     ];
     measured(state, policy.waitAt, large);
 

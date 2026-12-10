@@ -1,11 +1,14 @@
 import { ModelConfig } from "@nextcli/config-yaml";
-import { anchorRatio } from "@nextcli/context";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
 import type { ChatHistoryItem, Reasoning } from "core/index.js";
 import type { ChatCompletionTool } from "openai/resources.mjs";
 
 import { startCheckpointLoop } from "../checkpoint/preparation.js";
-import { type CheckpointState, recordKeptCall } from "../checkpoint/state.js";
+import {
+  type CheckpointState,
+  fitCounter,
+  recordKeptCall,
+} from "../checkpoint/state.js";
 import {
   describeFit,
   fitHistory,
@@ -124,8 +127,16 @@ export async function processStreamingResponse(
   } = options;
 
   // Validate context length INCLUDING system message and tools. Checkpoint
-  // mode counts as the provider does, by the conversation's anchor.
-  const ratio = options.checkpoint ? anchorRatio(options.checkpoint.anchor) : 1;
+  // mode counts as the provider does, as its trigger: by the conversation's
+  // anchor.
+  const countFit =
+    options.checkpoint &&
+    fitCounter(options.checkpoint, {
+      model,
+      chatHistory: options.chatHistory,
+      systemMessage,
+      tools,
+    });
   const validate = (history: ChatHistoryItem[]) =>
     validateContextLength({
       chatHistory: history,
@@ -133,7 +144,7 @@ export async function processStreamingResponse(
       safetyBuffer: REQUEST_SAFETY_BUFFER,
       systemMessage,
       tools,
-      ratio,
+      count: countFit && countFit(history),
     });
 
   // Too long for the window: fit this request only (the session keeps
@@ -277,7 +288,7 @@ export async function processStreamingResponse(
 
     // The provider's count of a request the conversation keeps, for the
     // checkpoint trigger, against cn's own estimate: not the count the fit
-    // used, which the anchor's ratio already scaled
+    // used, which came from the anchor
     recordKeptCall(options, fitted, fullUsage, validation.estimate);
 
     // Enhance fullUsage with model and cost for saving to session

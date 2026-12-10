@@ -122,7 +122,7 @@ When the conversation nears the model's context window, `cn` compacts it. By def
 
 Set `NEXTCLI_COMPACTION=checkpoint` to try checkpoint compaction instead. It is experimental:
 
-- It counts in the provider's tokens: the last request's measured prompt tokens plus an estimate of what was added since. `cn`'s own estimate can run 10–25% under the provider's count, so a request, and a summary request, is also fit to the window by the provider's count, not `cn`'s.
+- It counts in the provider's tokens: the last request's measured prompt tokens plus an estimate of what was added since. `cn`'s own estimate can run well under the provider's count (Claude counts some data files at nearly twice it), so the added part is scaled by the highest ratio between the two that the conversation has measured with the same model, system prompt and tools, at most 2×. A request, and a summary request, is also fit to the window by the provider's count, not `cn`'s.
 - It summarizes only the older messages and keeps the newest ones, about a fifth of the threshold, exactly as they were. The summary request is the conversation's own earlier request plus an instruction, so the provider reads it from its prompt cache.
 - It prepares the summary in the background. From 80% of the threshold, the summary is made while tools run, and can fold the output the model has just read. Past the threshold, requests go on while it is made, up to half the compaction buffer, so you wait for it only when a request can't go out without it. A summary that no longer matches the conversation (after an undo, an edit, `/compact`, or a model or mode switch) is dropped: a new one starts, or `cn` compacts as before. The background call counts toward `--max-cost` and `--max-session-tokens`, and starts only when they leave room for it.
 - In the TUI and `cn serve`, a summary still being made when your turn ends, or started after its final answer, waits for your next message. Escape during that message stops it if it is still being made. `/clear` and `/resume` drop it. Other runs drop theirs when they end.
@@ -174,7 +174,7 @@ Each attempt to compact the conversation, automatic or from `/compact`, is one m
 - `tokensBefore`: the estimated tokens of the system prompt, the tools and the history, which the automatic trigger compares to the compaction threshold;
 - `tokensAfter`, `omittedMessages` and `shortenedOutputs`, when it compacted: the estimate after it, the earlier messages the summary request had no room for, and the tool outputs it cut to their start or left out. `dur` is how long it took.
 - `foldedMessages` and `keptMessages`, for a checkpoint: the messages it summarized and the newest ones it kept as they were.
-- `preparation`, for a prepared summary: its id, which its summary call's `llm.request` line also has. A commit adds `ready` (the summary was done before it was needed) and `waitedMs`.
+- `preparation`, for a prepared summary: its id, which its summary call's `llm.request` line also has. A commit adds `ready` (the summary was done before it was needed), `waitedMs`, and `requestsWhilePreparing`: how many of the conversation's requests went out while the summary was made.
 
 The summary request's `llm.request` line has `"purpose": "summary"`.
 

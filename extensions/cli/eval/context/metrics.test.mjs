@@ -547,6 +547,47 @@ describe("providerError", () => {
 });
 
 describe("summarizeTrace prepared commits", () => {
+  it("counts the waits with no request sent while the summary was made, and no other commit", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "eval-prep-"));
+    try {
+      const commit = (ready, requestsWhilePreparing) =>
+        JSON.stringify({
+          ts: 1,
+          name: "context.compaction",
+          attrs: {
+            outcome: "compacted",
+            trigger: "prepared",
+            ready,
+            waitedMs: ready ? 0 : 9000,
+            ...(requestsWhilePreparing !== undefined && {
+              requestsWhilePreparing,
+            }),
+          },
+        });
+      fs.writeFileSync(
+        path.join(dir, "eval-t1-run1.jsonl"),
+        [
+          // Waited: the request that needed it was the first after it started
+          commit(false, 0),
+          // Waited, though two requests went out while it was made
+          commit(false, 2),
+          // Waited, from a trace before the field: counted
+          commit(false, undefined),
+          // Ready with no round beside it
+          commit(true, 0),
+        ].join("\n") + "\n",
+      );
+
+      expect(summarizeTrace(dir, "eval-t1", dir)).toMatchObject({
+        preparedCommits: 4,
+        preparedReady: 1,
+        preparedNoRound: 1,
+      });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("keeps the wait of each commit that wasn't ready", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "eval-prep-"));
     try {

@@ -245,9 +245,11 @@ export type {
 export {
   anthropicControlParams,
   anthropicSamplingParams,
+  anthropicThinkingBudget,
   anthropicThinkingOn,
   withAnthropicBetas,
 } from "./apis/anthropicControls.js";
+export { anthropicRequestThinkingBudget } from "./apis/Anthropic.js";
 export type {
   AnthropicControlInput,
   AnthropicControlParams,

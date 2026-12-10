@@ -1,5 +1,8 @@
 import type { ModelConfig } from "@nextcli/config-yaml";
-import { buildModelControlFields } from "@nextcli/openai-adapters";
+import {
+  anthropicRequestThinkingBudget,
+  buildModelControlFields,
+} from "@nextcli/openai-adapters";
 import type { ToolStatus } from "core/index.js";
 import type { ChatCompletionCreateParamsStreaming } from "openai/resources.mjs";
 
@@ -55,4 +58,31 @@ export function getCompletionOptions(
       requestControlSettings(model, options),
     ),
   } as Partial<ChatCompletionCreateParamsStreaming>;
+}
+
+/**
+ * The thinking budget a request with the model's settings reserves inside
+ * its max_tokens (`maxTokens`, else the request's own): Claude's
+ * budget_tokens, as the Anthropic adapter derives it from the configured
+ * budget, the effort or the thinking mode. Vertex AI's Claude goes through
+ * the same conversion. 0 for adaptive thinking and for other requests:
+ * Bedrock's sends no budget, and OpenRouter derives its own.
+ */
+export function thinkingBudgetOf(
+  model: ModelConfig,
+  maxTokens?: number,
+): number {
+  const anthropicRequest =
+    getModelControlsFor(model).format === "anthropic" ||
+    (model.provider === "vertexai" && model.model.includes("claude"));
+  if (!anthropicRequest) {
+    return 0;
+  }
+  // The fields the request sends, nextcli_* included
+  const fields = {
+    ...getCompletionOptions(model),
+    model: model.model,
+    ...(maxTokens !== undefined && { max_tokens: maxTokens }),
+  } as Parameters<typeof anthropicRequestThinkingBudget>[0];
+  return anthropicRequestThinkingBudget(fields);
 }

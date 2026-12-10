@@ -240,6 +240,17 @@ function checkpointDecision(
 type Prepared = Awaited<ReturnType<typeof awaitPreparation>>;
 
 /**
+ * The request goes out as it is: counted on a preparation still running, so
+ * its commit's trace shows whether the conversation had a round beside it
+ */
+function goesOut(state: CheckpointState): { compact: false } {
+  if (state.preparation) {
+    state.preparation.requests += 1;
+  }
+  return { compact: false };
+}
+
+/**
  * Whether checkpoint mode compacts now, with the prepared summary to commit
  * when one is ready and still fits the history. Past the threshold, while
  * the request still fits under `waitAt`, it goes out as it is: a summary
@@ -283,10 +294,10 @@ async function checkpointGate(
     if (decision.reason === DecisionReason.Over) {
       prepareNow({ ...request, state, llmApi, signal, budget, followers });
     }
-    return { compact: false };
+    return goesOut(state);
   }
   if (kind !== DecisionKind.CommitPrepared) {
-    return { compact: kind === DecisionKind.Compact };
+    return kind === DecisionKind.Compact ? { compact: true } : goesOut(state);
   }
   const prepared = await awaitPreparation(state, { ...request, signal });
   if (signal?.aborted) {

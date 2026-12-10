@@ -23,6 +23,7 @@ import {
 } from "../compactionRequest.js";
 import type { AgentLoopBudget } from "../stream/agentLoopLimits.js";
 import { estimateFinalAnswerCost } from "../stream/streamChatResponse.helpers.js";
+import { thinkingBudgetOf } from "../stream/streamChatResponse.types.js";
 import { traceEnabled, traceEvent } from "../trace/trace.js";
 import { registerAbortController } from "../util/abortRegistry.js";
 import { logger } from "../util/logger.js";
@@ -63,6 +64,12 @@ export interface CheckpointPreparation {
   /** The summary; undefined when the call failed or was stopped */
   result: Promise<CompactionSummary | undefined>;
   ready: boolean;
+  /**
+   * The conversation's requests that went out while it was made. None means
+   * the request that needed it was the first after it started: no round of
+   * the conversation ran beside it.
+   */
+  requests: number;
   /**
    * Escape on this signal stops it while it runs: the turn's that runs now,
    * none between messages
@@ -149,7 +156,10 @@ export function allowsPreparation(
   tokens: number,
   budget: AgentLoopBudget | undefined,
 ): boolean {
-  const output = summaryOutputCap(summaryBudget(policyFor(model)));
+  const output = summaryOutputCap(
+    summaryBudget(policyFor(model)),
+    thinkingBudgetOf(model),
+  );
   return (
     budget?.allowsBackgroundCall({
       tokens: tokens + output,
@@ -236,6 +246,7 @@ function start(request: PrepareRequest, plan: CheckpointPlan): void {
     plan,
     controller,
     ready: false,
+    requests: 0,
     result: Promise.resolve(undefined),
     follow,
     cancel: () => dropPreparation(state, DropReason.Cancelled),
@@ -306,6 +317,8 @@ export async function awaitPreparation(
       /** It was done before the commit needed it */
       ready: boolean;
       waitedMs: number;
+      /** The conversation's requests that went out while it was made */
+      requests: number;
     }
   | undefined
 > {
@@ -335,6 +348,7 @@ export async function awaitPreparation(
     summary,
     ready,
     waitedMs: Date.now() - startedAt,
+    requests: preparation.requests,
   };
 }
 

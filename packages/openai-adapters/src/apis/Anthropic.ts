@@ -44,6 +44,7 @@ import {
   type AnthropicThinking,
   anthropicControlParams,
   anthropicSamplingParams,
+  anthropicThinkingBudget,
   anthropicThinkingOn,
   withAnthropicBetas,
 } from "./anthropicControls.js";
@@ -83,6 +84,41 @@ export interface AnthropicReasoningControls {
   /** Thinking budget for models that use `thinking.budget_tokens` */
   nextcli_thinking_budget?: number;
   top_k?: number;
+}
+
+/** The request fields the controls are read from */
+type ControlFields = Pick<ChatCompletionCreateParams, "model" | "max_tokens"> &
+  AnthropicReasoningControls;
+
+/** max_tokens for a request that sets none */
+function defaultMaxTokens(model: string): number {
+  return model.includes("haiku") ? 8192 : 32_000;
+}
+
+/** Thinking, effort and fast mode for the request (see anthropicControlParams) */
+function requestControls(fields: ControlFields, maxTokens: number) {
+  return anthropicControlParams({
+    model: fields.model,
+    effort: fields.reasoning_effort,
+    thinking: fields.nextcli_thinking,
+    showThinking: fields.nextcli_show_thinking,
+    budgetTokens: fields.nextcli_thinking_budget,
+    fast: fields.nextcli_fast,
+    maxTokens,
+  });
+}
+
+/**
+ * The thinking budget a request with these fields reserves inside its
+ * max_tokens, as this adapter sends it: a summary call that keeps the turn's
+ * budget, and so the turn's cached messages, needs this much on top of its
+ * answer's room
+ */
+export function anthropicRequestThinkingBudget(fields: ControlFields): number {
+  return anthropicThinkingBudget(
+    requestControls(fields, fields.max_tokens ?? defaultMaxTokens(fields.model))
+      .thinking,
+  );
 }
 
 type AnthropicRequestBody = Omit<MessageCreateParams, "thinking"> & {
@@ -167,13 +203,6 @@ export class AnthropicApi implements BaseLlmApi {
     return result;
   }
 
-  private maxTokensForModel(model: string): number {
-    if (model.includes("haiku")) {
-      return 8192;
-    }
-    return 32_000;
-  }
-
   /**
    * Older Claude models keep temperature, top_p and top_k. While thinking is
    * on they reject temperature and top_k and need a top_p of 0.95 to 1.
@@ -193,22 +222,6 @@ export class AnthropicApi implements BaseLlmApi {
       thinkingOn,
     );
     return { temperature, top_p: topP, top_k: topK };
-  }
-
-  /** Thinking, effort and fast mode for the request (see anthropicControlParams) */
-  private convertControls(
-    oaiBody: ChatCompletionCreateParams & AnthropicReasoningControls,
-    maxTokens: number,
-  ) {
-    return anthropicControlParams({
-      model: oaiBody.model,
-      effort: oaiBody.reasoning_effort,
-      thinking: oaiBody.nextcli_thinking,
-      showThinking: oaiBody.nextcli_show_thinking,
-      budgetTokens: oaiBody.nextcli_thinking_budget,
-      fast: oaiBody.nextcli_fast,
-      maxTokens,
-    });
   }
 
   public _convertToCleanAnthropicBody(
@@ -254,9 +267,9 @@ export class AnthropicApi implements BaseLlmApi {
 
     const controls = oaiBody as ChatCompletionCreateParams &
       AnthropicReasoningControls;
-    const params = this.convertControls(
+    const params = requestControls(
       controls,
-      oaiBody.max_tokens ?? this.maxTokensForModel(oaiBody.model),
+      oaiBody.max_tokens ?? defaultMaxTokens(oaiBody.model),
     );
     const thinking = params.thinking;
     let toolChoice = openAiToolChoiceToAnthropicToolChoice(

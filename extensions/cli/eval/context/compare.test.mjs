@@ -216,4 +216,52 @@ describe("prepared commits not ready", () => {
   it("prints nothing when no commit was prepared", () => {
     expect(compare(reps({}), reps({})).text).not.toContain("not ready");
   });
+
+  it("says how many waits had no request sent while the summary was made", () => {
+    const checkpoint = reps({
+      preparedCommits: 2,
+      preparedReady: 0,
+      preparedWaitedMs: [4_000, 6_000],
+      preparedNoRound: 1,
+    });
+
+    const { text } = compare(reps({}), checkpoint);
+
+    expect(text).toContain(
+      "Prepared commits not ready: 6 of 6 (3 with no request sent while the summary was made: not counted), median wait 5.0 s.",
+    );
+  });
+});
+
+describe("prepared commits ready", () => {
+  it("leaves out the waits with no request sent while the summary was made", () => {
+    // 3 of 5 ready fails; 2 of the waits had no round beside them
+    const rows = judge(
+      reps({}),
+      reps({ preparedCommits: 5, preparedReady: 3, preparedNoRound: 2 }),
+    );
+
+    const row = rows.find((r) => r.name === "prepared commits ready");
+    expect(row).toMatchObject({ checkpoint: "100%", verdict: "pass" });
+    expect(row.rule).toContain("no request sent while the summary was made");
+  });
+
+  it("still fails on the waits whose summary had a round beside it", () => {
+    // 3 ready of the 4 that had a round is 75%
+    const rows = judge(
+      reps({}),
+      reps({ preparedCommits: 5, preparedReady: 3, preparedNoRound: 1 }),
+    );
+
+    expect(verdict(rows, "prepared commits ready")).toBe("fail");
+  });
+
+  it("judges nothing when every commit waited with no round beside it", () => {
+    const rows = judge(
+      reps({}),
+      reps({ preparedCommits: 2, preparedReady: 0, preparedNoRound: 2 }),
+    );
+
+    expect(verdict(rows, "prepared commits ready")).toBe("n/a");
+  });
 });

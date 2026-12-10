@@ -1,5 +1,10 @@
 import { ModelConfig } from "@nextcli/config-yaml";
-import { FAILURE_COOLDOWN_CALLS, onFailed } from "@nextcli/context";
+import {
+  FAILURE_COOLDOWN_CALLS,
+  onFailed,
+  summaryBudget,
+  summaryOutputCap,
+} from "@nextcli/context";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
 import type { ChatHistoryItem } from "core/index.js";
 import type { ChatCompletionChunk } from "openai/resources/chat/completions.mjs";
@@ -12,11 +17,13 @@ import {
   resetAgentLoopLimits,
 } from "../stream/agentLoopLimits.js";
 import { handleAutoCompaction } from "../stream/streamChatResponse.autoCompaction.js";
+import { thinkingBudgetOf } from "../stream/streamChatResponse.types.js";
 import { logger } from "../util/logger.js";
 import { countTotalInputTokens } from "../util/tokenizer.js";
 
 import { resetCompactionMode } from "./mode.js";
 import {
+  allowsPreparation,
   DropReason,
   keepPreparationsAcrossTurns,
   maybePrepare,
@@ -27,6 +34,7 @@ import {
   type CheckpointState,
   clearSessionCheckpointState,
   createCheckpointState,
+  policyFor,
   recordAnchor,
   sessionCheckpointState,
 } from "./state.js";
@@ -285,10 +293,12 @@ describe("checkpoint preparation", () => {
     );
     // The tail since the cut, with what the tools added
     expect(result.chatHistory.at(-1)).toBe(grown.at(-1));
+    // Started while the tools ran: the commit's request is the first since
     expect(trace.events.at(-1)?.attrs).toMatchObject({
       trigger: "prepared",
       outcome: "compacted",
       ready: true,
+      requestsWhilePreparing: 0,
     });
     // Only failures count toward the turn's limit
     expect(state.engine.turnFailures).toBe(0);
@@ -533,6 +543,33 @@ describe("checkpoint preparation", () => {
     prepare(llmApi);
     expect(state.preparation).toBeUndefined();
     expect(calls(llmApi)).toBe(0);
+  });
+
+  it("counts the thinking budget a Claude summary keeps toward the run's limits", () => {
+    const claude = {
+      name: "claude",
+      provider: "anthropic",
+      model: "claude-sonnet-4-5",
+      defaultCompletionOptions: {
+        contextLength: 64_000,
+        maxTokens: 16_384,
+        reasoningEffort: "medium",
+      },
+    } as ModelConfig;
+    const allowsBackgroundCall = vi.fn(() => true);
+
+    allowsPreparation(claude, 30_000, {
+      allowsBackgroundCall,
+    } as unknown as AgentLoopBudget);
+
+    // Medium effort gives 8,192 on top of the summary's own cap
+    expect(thinkingBudgetOf(claude)).toBe(8_192);
+    expect(allowsBackgroundCall).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tokens:
+          30_000 + summaryOutputCap(summaryBudget(policyFor(claude)), 8_192),
+      }),
+    );
   });
 
   it("runs one at a time", async () => {

@@ -2,6 +2,7 @@ import { ModelRole } from "@nextcli/config-yaml";
 import { fetchwithRequestOptions } from "@nextcli/fetch";
 import { findLlmInfo, isOneProviderBase } from "@nextcli/llm-info";
 import {
+  anthropicRequestThinkingBudget,
   BaseLlmApi,
   buildModelControlFields,
   ChatCompletionCreateParams,
@@ -407,6 +408,28 @@ export abstract class BaseLLM implements ILLM {
       ),
       defaultContextLength: this.contextLength,
     };
+  }
+
+  /**
+   * The thinking budget a chat request with these options reserves inside
+   * its max_tokens, none with thinking off. Through the adapter, Claude's
+   * comes from the request's control fields, as its Anthropic request
+   * derives it (Vertex AI's and OneProvider's Claude); otherwise it is the
+   * configured one. Providers with their own Claude request override this.
+   */
+  thinkingBudgetTokens(options: LLMFullCompletionOptions): number {
+    const merged: CompletionOptions = { ...this.completionOptions, ...options };
+    if (merged.thinking === "off" || merged.reasoning === false) {
+      return 0;
+    }
+    const claude = this.supportsModelControls()
+      ? anthropicRequestThinkingBudget({
+          model: merged.model,
+          max_tokens: merged.maxTokens,
+          ...this.modelControlFields(merged),
+        })
+      : 0;
+    return claude || (merged.reasoningBudgetTokens ?? 0);
   }
 
   /**

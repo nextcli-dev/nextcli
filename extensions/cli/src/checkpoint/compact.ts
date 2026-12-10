@@ -21,6 +21,7 @@ import type { ChatHistoryItem } from "core/index.js";
 import type { ChatCompletionTool } from "openai/resources/chat/completions.mjs";
 
 import { isWrapUpMessage } from "../stream/agentLoopLimits.js";
+import { thinkingBudgetOf } from "../stream/streamChatResponse.types.js";
 import {
   COMPACTION_NEXT_PROMPT,
   EMPTY_ANSWER_PROMPT,
@@ -219,9 +220,10 @@ export function checkpointPrompt(plan: CheckpointPlan): ChatHistoryItem {
 }
 
 /**
- * The summary call's max_tokens: the budget, a quarter on top and kept
- * thinking. No cap of its own for a summary of everything (legacy, or
- * checkpoint mode with nothing older to fold).
+ * The summary call's max_tokens: the budget with a quarter on top, at least
+ * the cap's floor, and the turn's thinking budget on top, so the call keeps
+ * it. No cap of its own for a summary of everything (legacy, or checkpoint
+ * mode with nothing older to fold).
  */
 export function checkpointOutputCap(
   plan: CheckpointPlan | undefined,
@@ -230,10 +232,7 @@ export function checkpointOutputCap(
   if (!plan) {
     return Infinity;
   }
-  return summaryOutputCap(
-    plan.budgetTokens,
-    model.defaultCompletionOptions?.reasoningBudgetTokens ?? 0,
-  );
+  return summaryOutputCap(plan.budgetTokens, thinkingBudgetOf(model));
 }
 
 /**

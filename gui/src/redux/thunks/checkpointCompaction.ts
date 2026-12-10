@@ -163,7 +163,10 @@ function sentHistory(
     : history;
 }
 
-/** After a response: the provider's count of the request it answered */
+/**
+ * After a response: the provider's count of the request it answered, with
+ * the highest ratio the conversation measured under the same prefix
+ */
 export function recordCheckpointAnchor(
   turn: CheckpointTurn,
   promptLog: PromptLog | undefined,
@@ -173,11 +176,13 @@ export function recordCheckpointAnchor(
   if (didPrune || promptTokens <= 0 || turn.snapshot.used <= 0) {
     return;
   }
-  session(turn.sessionId).anchor = makeAnchor({
+  const state = session(turn.sessionId);
+  state.anchor = makeAnchor({
     promptTokens,
     estimate: turn.snapshot.used,
     prefixKey: prefixKeyOf(turn),
     history: sentHistory(turn.history),
+    previous: state.anchor,
   });
 }
 
@@ -219,6 +224,8 @@ function summaryRequest(
     ],
     options: {
       ...turn.completionOptions,
+      // The summary's own cap: core adds the thinking budget the call keeps
+      // and stays within the model's maxTokens, which only core knows
       maxTokens: summaryOutputCap(budgetTokens),
     },
     anchorRatio: anchorRatio(session(turn.sessionId).anchor),

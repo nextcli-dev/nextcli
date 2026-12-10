@@ -133,18 +133,74 @@ export interface RequestShape {
 /**
  * The input tokens a request will use: the provider's count of the last
  * request plus what was added since, or the estimate scaled the same way
- * when the anchor no longer applies. The estimate is the one the request's
- * own fit check makes.
+ * when the anchor no longer applies, with cn's `estimate`: the one the
+ * request's own fit check makes.
  */
 export function requestTokens(
   state: CheckpointState,
   request: RequestShape,
-): AnchoredTokens {
-  return anchoredTokens(state.anchor, {
-    estimate: countTotalInputTokens(request),
+): AnchoredTokens & { estimate: number } {
+  const estimate = countTotalInputTokens(request);
+  return {
+    ...anchoredTokens(state.anchor, {
+      estimate,
+      prefixKey: prefixKey(request.model, request.systemMessage, request.tools),
+      history: historySentToModel(request.chatHistory),
+    }),
+    estimate,
+  };
+}
+
+/**
+ * The provider's count of a request, from cn's `estimate` of it, as the
+ * trigger counts (`requestTokens`): what it measured at the anchor plus
+ * what was added since, or, for a request that doesn't extend the anchor (a
+ * shortened, compacted or summary request), the estimate scaled by the
+ * highest ratio the conversation measured.
+ *
+ * A cut of a request counted before (`whole`) counts at most the whole less
+ * what was cut: shortening an older output changes the history the anchor
+ * measured, and the cut's estimate times that ratio can count more than the
+ * whole did. The cut is credited at cn's estimate, or at the anchor's own
+ * ratio when that is lower (a tokenizer that over-counts).
+ */
+export function providerTokens(
+  state: CheckpointState,
+  request: RequestShape,
+  estimate: number,
+  whole?: { estimate: number; tokens: number },
+): number {
+  const { anchor } = state;
+  const tokens = anchoredTokens(anchor, {
+    estimate,
     prefixKey: prefixKey(request.model, request.systemMessage, request.tools),
     history: historySentToModel(request.chatHistory),
-  });
+  }).tokens;
+  if (!whole || estimate >= whole.estimate) {
+    return tokens;
+  }
+  const own =
+    anchor && anchor.estimate > 0 ? anchor.promptTokens / anchor.estimate : 1;
+  const credited = Math.floor((whole.estimate - estimate) * Math.min(1, own));
+  return Math.min(tokens, whole.tokens - credited);
+}
+
+/**
+ * The count a request's fit check makes of each history it tries: as
+ * `providerTokens` does, a cut counting against the whole request
+ */
+export function fitCounter(
+  state: CheckpointState,
+  request: RequestShape,
+): (history: ChatHistoryItem[]) => (estimate: number) => number {
+  const whole = requestTokens(state, request);
+  return (history) => (estimate) =>
+    providerTokens(
+      state,
+      { ...request, chatHistory: history },
+      estimate,
+      whole,
+    );
 }
 
 /**
@@ -184,7 +240,8 @@ export function recordKeptCall(
 
 /**
  * Records the provider's count of a request the conversation kept, next to
- * the estimate the request's fit check made of the same request.
+ * the estimate the request's fit check made of the same request, keeping
+ * the highest ratio the conversation measured under the same prefix.
  */
 export function recordAnchor(
   state: CheckpointState,
@@ -198,5 +255,6 @@ export function recordAnchor(
     estimate: request.estimate,
     prefixKey: prefixKey(request.model, request.systemMessage, request.tools),
     history: historySentToModel(request.chatHistory),
+    previous: state.anchor,
   });
 }

@@ -32,4 +32,26 @@ describe("VertexAI", () => {
         .cachingStrategy,
     ).toBe("systemAndTools");
   });
+  // Chat goes through the adapter, whose Anthropic request derives Claude's
+  // thinking budget from the menu's settings
+  it("reports the thinking budget Claude's request sends through the adapter", () => {
+    const llm = vertexClaude({ model: "claude-sonnet-4-5" });
+    const options = {
+      thinking: "shown" as const,
+      reasoningEffort: "medium",
+      maxTokens: 32_000,
+    };
+    const body = (llm as any).openaiAdapter.convertAnthropicBody({
+      model: "claude-sonnet-4-5",
+      messages: [{ role: "user", content: "Hi" }],
+      max_tokens: options.maxTokens,
+      ...(llm as any).modelControlFields({
+        ...llm.completionOptions,
+        ...options,
+      }),
+    });
+    expect(body.thinking?.budget_tokens).toBeGreaterThan(0);
+    expect(llm.thinkingBudgetTokens(options)).toBe(body.thinking.budget_tokens);
+    expect(llm.thinkingBudgetTokens({ ...options, thinking: "off" })).toBe(0);
+  });
 });

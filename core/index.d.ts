@@ -160,6 +160,12 @@ export interface ILLM
 
   /** The settings the model menu offers for this model */
   getModelControls(): SerializedModelControls;
+
+  /**
+   * The thinking budget a chat request with these options reserves inside
+   * its max_tokens; 0 when it reserves none
+   */
+  thinkingBudgetTokens(options: LLMFullCompletionOptions): number;
 }
 
 /** ModelControls plus the context windows the menu offers */

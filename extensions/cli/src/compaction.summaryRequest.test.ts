@@ -423,6 +423,37 @@ describe("the summary request compaction sends", () => {
         expect(sentRequest()).not.toHaveProperty("nextcli_thinking_budget");
         expect(sentRequest()).toMatchObject({ nextcli_thinking: "off" });
       });
+
+      // An effort gives a budget too: low 2,048, medium 8,192, which the
+      // turn's 6,000 clamps to 4,976
+      it.each([
+        { effort: "low", thinking: "keeps the turn's budget", off: false },
+        { effort: "medium", thinking: "goes without thinking", off: true },
+      ])(
+        "$thinking when its effort ($effort) gives the budget",
+        async ({ effort, off }) => {
+          const byEffort = {
+            name: "claude",
+            provider: "anthropic",
+            model: "claude-sonnet-4-5",
+            defaultCompletionOptions: {
+              contextLength: 10_000,
+              maxTokens: 6_000,
+              reasoningEffort: effort,
+            },
+          } as ModelConfig;
+
+          await compactChatHistory(
+            [user("the task"), assistant("done")],
+            byEffort,
+            llmApi,
+            next,
+          );
+
+          const sent = expect(sentRequest());
+          (off ? sent : sent.not).toMatchObject({ nextcli_thinking: "off" });
+        },
+      );
     });
 
     it("fails before any call when the next request leaves no room", async () => {

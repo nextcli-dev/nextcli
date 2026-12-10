@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { ChatMessage, CompletionOptions, ILLM, Tool } from "..";
+import { ChatMessage, CompletionOptions, ILLM, PromptLog, Tool } from "..";
 import { BaseLLM } from "../llm";
+import Anthropic from "../llm/llms/Anthropic";
 import {
   abortCompaction,
   compactConversation,
@@ -20,11 +21,18 @@ class SummaryModel extends BaseLLM {
   signal: AbortSignal | undefined;
   options: CompletionOptions | undefined;
 
-  constructor(contextLength: number) {
+  constructor(
+    contextLength: number,
+    completionOptions: Partial<CompletionOptions> = {},
+  ) {
     super({
       model: "mock",
       contextLength,
-      completionOptions: { model: "mock", maxTokens: 1000 },
+      completionOptions: {
+        model: "mock",
+        maxTokens: 1000,
+        ...completionOptions,
+      },
     });
     this.templateMessages = undefined;
   }
@@ -98,7 +106,7 @@ describe("compactConversation", () => {
   });
 
   it("sends a checkpoint request as the turn's own, with its tools and the output cap", async () => {
-    const model = new SummaryModel(32_000);
+    const model = new SummaryModel(32_000, { maxTokens: 16_384 });
     const tool = {
       type: "function",
       displayTitle: "Read",
@@ -127,6 +135,146 @@ describe("compactConversation", () => {
       "read_file",
     ]);
   });
+
+  it("keeps a checkpoint summary's cap within the model's own maxTokens", async () => {
+    // The cap's floor passes a model whose maxTokens is 1,000
+    const model = new SummaryModel(32_000);
+
+    await compactConversation({
+      messages,
+      currentModel: model,
+      signal: new AbortController().signal,
+      checkpoint: { options: { maxTokens: 4_000 } },
+    });
+
+    expect(model.options?.maxTokens).toBe(1_000);
+  });
+
+  it.each([
+    {
+      kept: "the model's configured thinking budget",
+      model: { maxTokens: 16_384, reasoningBudgetTokens: 2_048 },
+      turn: {},
+      sent: 6_048,
+    },
+    {
+      kept: "the turn's thinking budget",
+      model: { maxTokens: 16_384, reasoningBudgetTokens: 2_048 },
+      turn: { reasoningBudgetTokens: 1_024 },
+      sent: 5_024,
+    },
+    {
+      kept: "a thinking budget, within the model's own maxTokens",
+      model: { maxTokens: 5_000, reasoningBudgetTokens: 2_048 },
+      turn: {},
+      sent: 5_000,
+    },
+    {
+      kept: "no thinking budget",
+      model: { maxTokens: 16_384 },
+      turn: {},
+      sent: 4_000,
+    },
+    {
+      kept: "no thinking budget when thinking is off",
+      model: { maxTokens: 16_384, reasoningBudgetTokens: 2_048 },
+      turn: { thinking: "off" as const },
+      sent: 4_000,
+    },
+  ])(
+    "puts $kept on top of a checkpoint summary's cap",
+    async ({ model: options, turn, sent }) => {
+      const model = new SummaryModel(32_000, options);
+
+      await compactConversation({
+        messages,
+        currentModel: model,
+        signal: new AbortController().signal,
+        checkpoint: { options: { maxTokens: 4_000, ...turn } },
+      });
+
+      expect(model.options?.maxTokens).toBe(sent);
+    },
+  );
+
+  it.each([
+    {
+      thinking: "the budget the turn's effort gives",
+      model: {},
+      turn: { thinking: "shown" as const, reasoningEffort: "medium" },
+      budget: 8_192,
+    },
+    {
+      thinking: "the default budget of thinking shown",
+      model: {},
+      turn: { thinking: "shown" as const },
+      budget: 2_048,
+    },
+    {
+      thinking: "the configured budget with thinking shown",
+      model: { reasoningBudgetTokens: 6_000 },
+      turn: { thinking: "shown" as const },
+      budget: 6_000,
+    },
+    {
+      thinking: "no budget with thinking off, whatever is configured",
+      model: { reasoningBudgetTokens: 8_000 },
+      turn: { thinking: "off" as const },
+      budget: 0,
+    },
+  ])(
+    "sends a Claude summary $thinking, as the turn sends it, with the cap's room beside it",
+    async ({ model: configured, turn, budget }) => {
+      const model = new Anthropic({
+        apiKey: "test-api-key",
+        model: "claude-sonnet-4-5",
+        contextLength: 200_000,
+        completionOptions: {
+          model: "claude-sonnet-4-5",
+          maxTokens: 32_000,
+          ...configured,
+        },
+      });
+      let sent: CompletionOptions | undefined;
+      vi.spyOn(model, "streamChat").mockImplementation(
+        async function* (
+          _messages,
+          _signal,
+          options,
+        ): AsyncGenerator<ChatMessage, PromptLog> {
+          sent = { ...model.completionOptions, ...options };
+          yield { role: "assistant", content: "The token check was fixed." };
+          return {
+            modelTitle: "claude",
+            modelProvider: "anthropic",
+            prompt: "",
+            completion: "",
+          };
+        },
+      );
+
+      await compactConversation({
+        messages,
+        currentModel: model,
+        signal: new AbortController().signal,
+        checkpoint: { options: { ...turn, maxTokens: 4_000 } },
+      });
+
+      const request = model.convertArgs(sent!);
+      const turnRequest = model.convertArgs({
+        ...model.completionOptions,
+        ...turn,
+      });
+      // The turn's thinking, so its cached messages are read
+      expect(request.thinking).toEqual(turnRequest.thinking);
+      const budgetTokens =
+        request.thinking?.type === "enabled"
+          ? request.thinking.budget_tokens
+          : 0;
+      expect(budgetTokens).toBe(budget);
+      expect(request.max_tokens - budgetTokens).toBe(4_000);
+    },
+  );
 
   it("shortens tool outputs to fit, so the summary covers the start too", async () => {
     const model = new SummaryModel(4_000);
@@ -171,7 +319,7 @@ describe("compactConversation", () => {
     const compact = (anchorRatio?: number) =>
       compactConversation({
         messages: request,
-        currentModel: new SummaryModel(12_000),
+        currentModel: new SummaryModel(12_000, { maxTokens: 16_384 }),
         signal: new AbortController().signal,
         checkpoint: { options: { maxTokens: 1_800 }, anchorRatio },
       });
@@ -184,7 +332,7 @@ describe("compactConversation", () => {
     {
       server: "a server that cuts the answer short to fit (Ollama)",
       // The compiler keeps only 1,000 for the answer, not the 10,000 cap
-      model: () => new ShorteningModel(40_000),
+      model: () => new ShorteningModel(40_000, { maxTokens: 16_384 }),
       maxTokens: 10_000,
       answer: 1_000,
       lines: 1_360,
@@ -192,7 +340,7 @@ describe("compactConversation", () => {
     {
       server: "a server whose cap passes a quarter of the shrunk window",
       // At 1.5 the compiler would keep a quarter of the window it is given
-      model: () => new SummaryModel(12_000),
+      model: () => new SummaryModel(12_000, { maxTokens: 16_384 }),
       maxTokens: 3_000,
       answer: 3_000,
       lines: 312,

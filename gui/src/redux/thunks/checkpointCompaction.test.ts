@@ -1,4 +1,8 @@
-import { contentText, type ContextSnapshot } from "@nextcli/context";
+import {
+  contentText,
+  type ContextSnapshot,
+  MIN_SUMMARY_OUTPUT_CAP,
+} from "@nextcli/context";
 import { ChatHistoryItem, ChatMessage } from "core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -130,6 +134,23 @@ describe("checkpoint compaction in the GUI", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
+  it("fits a summary by the highest ratio the conversation measured, not the last one", async () => {
+    const { messenger, request } = fakeMessenger();
+    // 17,000 for 12,000, then a request the provider counted as estimated
+    measured(turnOf(), 17_000);
+    measured(turnOf(history, 17_000), 17_000);
+
+    await checkpointBeforeRequest(
+      messenger,
+      dispatch,
+      turnOf(history, 17_000),
+      signal(),
+    );
+
+    const [[, data]] = compactCalls(request) as [[string, any]];
+    expect(data.checkpoint.anchorRatio).toBeCloseTo(17_000 / 12_000);
+  });
+
   it("summarizes the older messages with the turn's prefix, and stores the checkpoint on the last of them", async () => {
     const { messenger, request } = fakeMessenger();
     measured(turnOf(), 17_000);
@@ -152,9 +173,10 @@ describe("checkpoint compaction in the GUI", () => {
     expect(String(data.messages.at(-1).content)).toContain(
       "Write a checkpoint",
     );
-    // The turn's tools, and the summary's output cap (1,440 + a quarter)
+    // The turn's tools, and the summary's output cap: 1,440 and a quarter
+    // is below the floor
     expect(data.checkpoint.options.tools).toEqual([readTool]);
-    expect(data.checkpoint.options.maxTokens).toBe(1_800);
+    expect(data.checkpoint.options.maxTokens).toBe(MIN_SUMMARY_OUTPUT_CAP);
     // Core fits it as the provider counts: 17,000 measured for 12,000
     expect(data.checkpoint.anchorRatio).toBeCloseTo(17_000 / 12_000);
     // On the last folded message, with the facts and the recall tools named
