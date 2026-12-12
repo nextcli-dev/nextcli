@@ -18,9 +18,11 @@ import {
 } from "../stream/agentLoopLimits.js";
 import { handleAutoCompaction } from "../stream/streamChatResponse.autoCompaction.js";
 import { thinkingBudgetOf } from "../stream/streamChatResponse.types.js";
+import { exitTool } from "../tools/exit.js";
 import { resetAbortRegistryForTests } from "../util/abortRegistry.js";
 import { gracefulExit } from "../util/exit.js";
 import { logger } from "../util/logger.js";
+import { postAgentMetadata } from "../util/metadata.js";
 import { countTotalInputTokens } from "../util/tokenizer.js";
 
 import { resetCompactionMode } from "./mode.js";
@@ -95,6 +97,17 @@ vi.mock("../session.js", () => {
     })),
   };
 });
+
+// The Exit tool posts the final usage as an agent's metadata
+vi.mock("../util/metadata.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../util/metadata.js")>()),
+  getAgentIdFromArgs: () => "agent-1",
+  postAgentMetadata: vi.fn(async () => {}),
+}));
+
+vi.mock("../util/git.js", () => ({
+  getGitDiffSnapshot: vi.fn(async () => ({ diff: "", repoFound: false })),
+}));
 
 vi.mock("../util/logger.js", () => ({
   logger: {
@@ -854,6 +867,32 @@ describe("checkpoint preparation", () => {
         release();
         await preparation.result;
       }
+    });
+
+    it("posts the Exit tool's final usage with the summary call it stops", async () => {
+      measured(sessionCheckpointState(), history, 12_000);
+      const loop = loopOf();
+      // The Exit tool runs in the step whose tools the summary is made beside
+      loop.responded(
+        { ...shape, chatHistory: history, llmApi: abortableProvider() },
+        1,
+      )?.(history);
+      vi.mocked(postAgentMetadata).mockClear();
+
+      const seen = await atExit(() => exitTool.run({}));
+
+      expect(seen.exited).toBe(true);
+      expect(vi.mocked(postAgentMetadata)).toHaveBeenCalledWith(
+        "agent-1",
+        expect.objectContaining({
+          isComplete: true,
+          // Posted to 6 decimals
+          usage: expect.objectContaining({
+            totalCost: expect.closeTo(seen.cost, 6),
+          }),
+        }),
+      );
+      expect(seen.cost).toBeGreaterThan(0);
     });
 
     it("prepares in the TUI for the next message, which commits it without a model call", async () => {

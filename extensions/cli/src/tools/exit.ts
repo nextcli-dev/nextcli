@@ -1,3 +1,4 @@
+import { stopPreparations } from "../checkpoint/state.js";
 import { logger } from "../util/logger.js";
 
 import { Tool } from "./types.js";
@@ -17,6 +18,8 @@ export const exitTool: Tool = {
     const { gracefulExit, updateAgentMetadata } = await import(
       "../util/exit.js"
     );
+    // The usage posted below includes the summary calls this stops
+    await stopPreparations();
 
     // Mark agent as complete before exiting
     try {
