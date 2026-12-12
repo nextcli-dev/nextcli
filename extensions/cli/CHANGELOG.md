@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.23.2](https://github.com/nextcli-dev/nextcli/compare/cli-v0.23.1...cli-v0.23.2) (2026-12-12)
+
+
+### Bug Fixes
+
+* **cli,vscode:** count checkpoints by the conversation's peak provider ratio, floor the summary cap, and skip unavoidable waits in the readiness rule ([#281](https://github.com/nextcli-dev/nextcli/issues/281)) ([4d049fc](https://github.com/nextcli-dev/nextcli/commit/4d049fce9e6d7d82dd8b96ee2e33b3213eaf0d9f))
+* **cli:** anchor checkpoint counts on cn's own estimate, and void Anthropic errors in the context eval ([#277](https://github.com/nextcli-dev/nextcli/issues/277)) ([5009702](https://github.com/nextcli-dev/nextcli/commit/50097026433004c62fb38f37c0c0a38f9f8f3e3d))
+* **cli:** price a failed attempt at the anchored count in checkpoint mode ([#280](https://github.com/nextcli-dev/nextcli/issues/280)) ([35aadad](https://github.com/nextcli-dev/nextcli/commit/35aadad8904899c049b2bc7a8a49e26a4def0769))
+* **cli:** record the summary call a checkpoint preparation stops at a run's end or at exit ([#283](https://github.com/nextcli-dev/nextcli/issues/283)) ([771586a](https://github.com/nextcli-dev/nextcli/commit/771586a7a76230754d68a474ef3ecec113f9ffc7))
+
 ## [0.23.1](https://github.com/nextcli-dev/nextcli/compare/cli-v0.23.0...cli-v0.23.1) (2026-12-07)
 
 
