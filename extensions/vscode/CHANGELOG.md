@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.32](https://github.com/nextcli-dev/nextcli/compare/vscode-v1.6.31...vscode-v1.6.32) (2026-12-12)
+
+
+### Bug Fixes
+
+* **cli,vscode:** count checkpoints by the conversation's peak provider ratio, floor the summary cap, and skip unavoidable waits in the readiness rule ([#281](https://github.com/nextcli-dev/nextcli/issues/281)) ([4d049fc](https://github.com/nextcli-dev/nextcli/commit/4d049fce9e6d7d82dd8b96ee2e33b3213eaf0d9f))
+
 ## [1.6.31](https://github.com/nextcli-dev/nextcli/compare/vscode-v1.6.30...vscode-v1.6.31) (2026-12-07)
 
 
