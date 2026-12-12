@@ -53,6 +53,53 @@ export function sessionCheckpointState(): CheckpointState {
   return session;
 }
 
+/**
+ * How long a run's end or cn's exit waits for stopped summary calls to be
+ * recorded. An aborted call settles at once; a provider that ignores the
+ * abort must not hold the exit.
+ */
+const STOPPED_CALL_WAIT_MS = 2_000;
+
+/**
+ * Preparations whose summary call hasn't settled: the session's and each
+ * subagent's, dropped ones included, since a stopped call is recorded only
+ * when it settles
+ */
+const unsettled = new Set<CheckpointPreparation>();
+
+/** A preparation started; it is forgotten once its call settles */
+export function trackPreparation(preparation: CheckpointPreparation): void {
+  unsettled.add(preparation);
+  void preparation.result.finally(() => unsettled.delete(preparation));
+}
+
+/** Waits, at most STOPPED_CALL_WAIT_MS, until these calls are recorded */
+export async function untilRecorded(
+  preparations: CheckpointPreparation[],
+): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([
+    Promise.all(preparations.map((preparation) => preparation.result)),
+    new Promise((resolve) => {
+      timer = setTimeout(resolve, STOPPED_CALL_WAIT_MS);
+    }),
+  ]);
+  clearTimeout(timer);
+}
+
+/**
+ * Before cn exits, and before cn serve or the Exit tool posts the final
+ * usage: stops every preparation still running and waits until their calls,
+ * which the provider may bill, are recorded
+ */
+export async function stopPreparations(): Promise<void> {
+  const running = [...unsettled];
+  for (const preparation of running) {
+    preparation.controller.abort();
+  }
+  await untilRecorded(running);
+}
+
 /** /clear and /resume: the state belongs to a different history */
 export function clearSessionCheckpointState(): void {
   session.preparation?.cancel();

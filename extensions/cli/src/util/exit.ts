@@ -1,6 +1,6 @@
 import type { ChatHistoryItem } from "core/index.js";
 
-import { sessionCheckpointState } from "../checkpoint/state.js";
+import { stopPreparations } from "../checkpoint/state.js";
 import { cacheHitPercent } from "../context/lastUsage.js";
 import { backgroundJobService } from "../services/BackgroundJobService.js";
 import { getSessionUsage } from "../session.js";
@@ -198,9 +198,10 @@ export async function gracefulExit(code: number = 0): Promise<void> {
   // Synchronously, before any await: stop in-flight turns so no tool call
   // that arrives during shutdown is executed
   abortAll();
-  // A summary the TUI or cn serve was making between messages: its stopped
-  // call, which the provider may bill, is recorded before the usage below
-  await sessionCheckpointState().preparation?.result;
+  // Summaries made in the background (the session's, kept between messages
+  // in the TUI and cn serve, and subagents'): their stopped calls are
+  // recorded before the usage below
+  await stopPreparations();
 
   // Display session usage breakdown in verbose mode
   displaySessionUsage();

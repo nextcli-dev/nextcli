@@ -10,7 +10,7 @@ import type { ChatHistoryItem } from "core/index.js";
 import type { ChatCompletionChunk } from "openai/resources/chat/completions.mjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { trackSessionUsage } from "../session.js";
+import { getSessionUsage, trackSessionUsage } from "../session.js";
 import {
   AgentLoopBudget,
   configureAgentLoopLimits,
@@ -79,15 +79,22 @@ vi.mock("../stream/handleToolCalls.js", async (importOriginal) => ({
   getRequestTools: vi.fn(async () => []),
 }));
 
-vi.mock("../session.js", () => ({
-  updateSessionHistory: vi.fn(),
-  trackSessionUsage: vi.fn(),
-  getSessionUsage: vi.fn(() => ({
-    promptTokens: 0,
-    completionTokens: 0,
-    totalCost: 0,
-  })),
-}));
+vi.mock("../session.js", () => {
+  const trackSessionUsage = vi.fn();
+  return {
+    updateSessionHistory: vi.fn(),
+    trackSessionUsage,
+    // The cost of the calls tracked so far
+    getSessionUsage: vi.fn(() => ({
+      promptTokens: 0,
+      completionTokens: 0,
+      totalCost: trackSessionUsage.mock.calls.reduce(
+        (sum: number, [cost]: number[]) => sum + cost,
+        0,
+      ),
+    })),
+  };
+});
 
 vi.mock("../util/logger.js", () => ({
   logger: {
@@ -707,12 +714,9 @@ describe("checkpoint preparation", () => {
       expect(unused()).toEqual([DropReason.Cancelled]);
     });
 
-    it("records the summary call of one the TUI kept, which cn's exit stops, before it exits", async () => {
-      keepPreparationsAcrossTurns();
-      clearSessionCheckpointState();
-      measured(sessionCheckpointState(), history, 12_000);
-      // As a fetch: the abort settles on a later turn of the event loop
-      const llmApi = {
+    // As a fetch: the abort settles on a later turn of the event loop
+    const abortableProvider = () =>
+      ({
         chatCompletionStream: vi.fn().mockImplementation(async function* (
           _body: unknown,
           signal: AbortSignal,
@@ -727,26 +731,129 @@ describe("checkpoint preparation", () => {
             ),
           );
         }),
-      } as unknown as BaseLlmApi;
-      const loop = loopOf();
-      loop.responded({ ...shape, chatHistory: history, llmApi }, 1)?.(history);
-      const { id } = sessionCheckpointState().preparation!;
-      await loop.end();
-      const recordedAtExit: Record<string, unknown>[] = [];
-      const exit = vi.spyOn(process, "exit").mockImplementation((() => {
-        recordedAtExit.push(...trace.calls);
-      }) as never);
+      }) as unknown as BaseLlmApi;
 
+    /** The summary calls traced and the session's cost when cn exits */
+    const atExit = async (exit: () => Promise<unknown>) => {
+      const seen = {
+        exited: false,
+        calls: [] as Record<string, unknown>[],
+        cost: 0,
+      };
+      const spy = vi.spyOn(process, "exit").mockImplementation((() => {
+        seen.exited = true;
+        seen.calls = [...trace.calls];
+        seen.cost = getSessionUsage().totalCost;
+      }) as never);
       try {
-        await gracefulExit(0);
+        await exit();
       } finally {
-        exit.mockRestore();
+        spy.mockRestore();
         resetAbortRegistryForTests();
       }
+      return seen;
+    };
 
-      expect(recordedAtExit).toEqual([
+    /** The stopped call, priced and counted in the session's cost, only once */
+    const expectRecorded = (
+      seen: Awaited<ReturnType<typeof atExit>>,
+      id: string,
+    ) => {
+      expect(seen.calls).toEqual([
         expect.objectContaining({ preparation: id, aborted: true }),
       ]);
+      expect(seen.calls[0].costUsd).toBeGreaterThan(0);
+      expect(seen.cost).toBeCloseTo(seen.calls[0].costUsd as number, 9);
+    };
+
+    it("records the summary call of one the TUI kept, which cn's exit stops, before it exits", async () => {
+      keepPreparationsAcrossTurns();
+      clearSessionCheckpointState();
+      measured(sessionCheckpointState(), history, 12_000);
+      const loop = loopOf();
+      loop.responded(
+        { ...shape, chatHistory: history, llmApi: abortableProvider() },
+        1,
+      )?.(history);
+      const { id } = sessionCheckpointState().preparation!;
+      await loop.end();
+
+      expectRecorded(await atExit(() => gracefulExit(0)), id);
+    });
+
+    // Ctrl-C in cn -p after the answer: the run's end has already dropped it
+    it("records the summary call a run's end still waits for when cn exits", async () => {
+      measured(sessionCheckpointState(), history, 12_000);
+      const loop = loopOf();
+      loop.responded(
+        { ...shape, chatHistory: history, llmApi: abortableProvider() },
+        1,
+      )?.(history);
+      const { id } = sessionCheckpointState().preparation!;
+      const ending = loop.end();
+
+      expectRecorded(await atExit(() => gracefulExit(130)), id);
+      await ending;
+    });
+
+    it("records a subagent's summary call that cn's exit stops", async () => {
+      const subagent = startCheckpointLoop({
+        mainSession: false,
+        isCompacting: false,
+        signal: new AbortController().signal,
+        budget: undefined as unknown as AgentLoopBudget,
+      });
+      measured(subagent.state!, history, 12_000);
+      subagent.responded(
+        { ...shape, chatHistory: history, llmApi: abortableProvider() },
+        1,
+      )?.(history);
+      const { id } = subagent.state!.preparation!;
+
+      expectRecorded(await atExit(() => gracefulExit(0)), id);
+    });
+
+    it("exits after a short wait when the provider ignores the abort", async () => {
+      keepPreparationsAcrossTurns();
+      clearSessionCheckpointState();
+      measured(sessionCheckpointState(), history, 12_000);
+      let release = () => {};
+      let reading = () => {};
+      const sent = new Promise<void>((resolve) => {
+        reading = resolve;
+      });
+      const ignoresAbort = {
+        chatCompletionStream: vi.fn().mockImplementation(async function* () {
+          reading();
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        }),
+      } as unknown as BaseLlmApi;
+      const loop = loopOf();
+      loop.responded(
+        { ...shape, chatHistory: history, llmApi: ignoresAbort },
+        1,
+      )?.(history);
+      const preparation = sessionCheckpointState().preparation!;
+      await loop.end();
+      // The summary request went out: a stop before it settles at once
+      await sent;
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+      try {
+        const seen = await atExit(async () => {
+          const exiting = gracefulExit(0);
+          await vi.advanceTimersByTimeAsync(2_000);
+          await exiting;
+        });
+
+        expect(seen.exited).toBe(true);
+      } finally {
+        vi.useRealTimers();
+        release();
+        await preparation.result;
+      }
     });
 
     it("prepares in the TUI for the next message, which commits it without a model call", async () => {

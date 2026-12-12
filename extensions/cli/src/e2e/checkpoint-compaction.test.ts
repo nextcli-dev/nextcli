@@ -83,12 +83,13 @@ describe("E2E: checkpoint compaction", () => {
     );
   }
 
-  async function run() {
+  async function run(extraArgs: string[] = []) {
     const traceDir = path.join(context.testDir, "traces");
     const result = await runCLI(context, {
       args: [
         "-p",
         "--auto",
+        ...extraArgs,
         "--config",
         context.configPath,
         "Read a.log, b.log and c.log",
@@ -261,9 +262,14 @@ describe("E2E: checkpoint compaction", () => {
         },
       });
       await smallWindow();
+      // A priced model: the stopped call must cost what its prompt cost
+      await fs.appendFile(
+        context.configPath,
+        "    pricing:\n      input: 3\n      output: 15\n",
+      );
 
       try {
-        const { result, events } = await run();
+        const { result, events } = await run(["--format", "json"]);
 
         expect(result.exitCode).toBe(0);
         expect(result.stdout).toContain("DONE");
@@ -274,17 +280,30 @@ describe("E2E: checkpoint compaction", () => {
             e.attrs.outcome === "prepared-unused",
         );
         expect(dropped.attrs.reason).toBe("run-ended");
-        const call = events.find(
-          (e) =>
-            e.name === "llm.request" &&
-            e.attrs.preparation === dropped.attrs.preparation,
+        const calls = events.filter((e) => e.name === "llm.request");
+        const stopped = calls.filter(
+          (e) => e.attrs.preparation === dropped.attrs.preparation,
         );
-        expect(call?.attrs).toMatchObject({
+        expect(stopped).toHaveLength(1);
+        expect(stopped[0].attrs).toMatchObject({
           aborted: true,
           purpose: "summary",
           usage: { prompt_tokens: expect.any(Number) },
         });
-        expect(call.attrs.usage.prompt_tokens).toBeGreaterThan(0);
+        expect(stopped[0].attrs.usage.prompt_tokens).toBeGreaterThan(0);
+        expect(stopped[0].attrs.costUsd).toBeGreaterThan(0);
+        // The run's usage on stderr counts it with the conversation's calls
+        const summary = JSON.parse(
+          result.stderr
+            .split("\n")
+            .find((line: string) => line.startsWith('{"status"'))!,
+        );
+        const total = calls.reduce(
+          (sum: number, e: { attrs: { costUsd: number } }) =>
+            sum + e.attrs.costUsd,
+          0,
+        );
+        expect(summary.usage.cost).toBeCloseTo(total, 6);
       } finally {
         for (const res of held) {
           res.destroy();
