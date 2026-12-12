@@ -186,6 +186,20 @@ function displaySessionUsage(): void {
   }
 }
 
+/** Set once gracefulExit starts */
+let exitStarted = false;
+
+/**
+ * Ctrl-C: starts the graceful exit, or exits at once when one is already
+ * under way, so a second Ctrl-C never waits for it
+ */
+export async function exitOnInterrupt(code: number): Promise<void> {
+  if (exitStarted) {
+    return process.exit(code);
+  }
+  await gracefulExit(code);
+}
+
 /**
  * Exit the process after flushing telemetry and error reporting.
  * Use this instead of process.exit() to avoid losing metrics/logs.
@@ -195,6 +209,7 @@ function displaySessionUsage(): void {
  * signal that the process encountered errors.
  */
 export async function gracefulExit(code: number = 0): Promise<void> {
+  exitStarted = true;
   // Synchronously, before any await: stop in-flight turns so no tool call
   // that arrives during shutdown is executed
   abortAll();
