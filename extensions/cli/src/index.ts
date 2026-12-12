@@ -29,7 +29,7 @@ import {
 import { addCommonOptions, mergeParentOptions } from "./shared-options.js";
 import { post } from "./util/apiClient.js";
 import { markUnhandledError } from "./util/errorState.js";
-import { gracefulExit } from "./util/exit.js";
+import { exitOnInterrupt, gracefulExit } from "./util/exit.js";
 import { logger, parseLogLevel } from "./util/logger.js";
 import { signalForegroundProcessTrees } from "./util/processTree.js";
 import { readStdinSync } from "./util/stdin.js";
@@ -85,7 +85,7 @@ export function enableSigintHandler() {
       if (tuiUnmount) {
         tuiUnmount();
       }
-      await gracefulExit(0);
+      await exitOnInterrupt(0);
     } else {
       // First Ctrl+C or too much time elapsed - show exit message
       lastCtrlCTime = now;
@@ -183,7 +183,7 @@ process.on("SIGINT", async () => {
   // Like a terminal would, interrupt the running command first: its shell is
   // in its own process group (gracefulExit then kills every tree)
   signalForegroundProcessTrees("SIGINT");
-  await gracefulExit(130);
+  await exitOnInterrupt(130);
 });
 
 // Ctrl+Z: stop the running command along with the CLI, and resume it with it

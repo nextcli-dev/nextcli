@@ -83,12 +83,13 @@ describe("E2E: checkpoint compaction", () => {
     );
   }
 
-  async function run() {
+  async function run(extraArgs: string[] = []) {
     const traceDir = path.join(context.testDir, "traces");
     const result = await runCLI(context, {
       args: [
         "-p",
         "--auto",
+        ...extraArgs,
         "--config",
         context.configPath,
         "Read a.log, b.log and c.log",
@@ -214,6 +215,103 @@ describe("E2E: checkpoint compaction", () => {
     expect(puts("A_LOG_START")).toHaveLength(1);
     expect(puts("C_LOG_START")).toHaveLength(1);
   }, 70000);
+
+  // A headless run that ends while its summary is still being made cancels
+  // the call, which the provider may already bill: its record must be
+  // written before cn exits
+  it.each([
+    ["before its first token", false],
+    ["after its first token", true],
+  ])(
+    "records a preparation's summary call that the run's end cancels %s",
+    async (_when, started) => {
+      await fs.writeFile(path.join(context.testDir, "d.log"), "D_LOG\n");
+      const held: http.ServerResponse[] = [];
+      mockServer = await setupMockLLMTest(context, {
+        customHandler: (req, res) => {
+          let body = "";
+          req.on("data", (data) => (body += data));
+          req.on("end", () => {
+            const { messages } = JSON.parse(body) as { messages: Message[] };
+            requests.push(messages);
+            if (isSummaryRequest(messages)) {
+              // Never finishes: the run ends first
+              held.push(res);
+              if (started) {
+                res.writeHead(200, { "Content-Type": "text/event-stream" });
+                res.write(
+                  `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "## Goal" } }] })}\n\n`,
+                );
+              }
+              return;
+            }
+            const reads = messages.filter((m) => m.role === "tool").length;
+            // Past prepareAt (4,480) after b.log, under the threshold after
+            // the small d.log: the run answers before the summary is done
+            const promptTokens = [1_500, 3_500, 4_700, 4_750][reads];
+            if (reads === 3) {
+              sse(res, { content: "All logs read. DONE" }, promptTokens);
+            } else {
+              sse(
+                res,
+                readCall(reads + 1, `${"abd"[reads]}.log`),
+                promptTokens,
+              );
+            }
+          });
+        },
+      });
+      await smallWindow();
+      // A priced model: the stopped call must cost what its prompt cost
+      await fs.appendFile(
+        context.configPath,
+        "    pricing:\n      input: 3\n      output: 15\n",
+      );
+
+      try {
+        const { result, events } = await run(["--format", "json"]);
+
+        expect(result.exitCode).toBe(0);
+        expect(result.stdout).toContain("DONE");
+        expect(requests.filter(isSummaryRequest)).toHaveLength(1);
+        const dropped = events.find(
+          (e) =>
+            e.name === "context.compaction" &&
+            e.attrs.outcome === "prepared-unused",
+        );
+        expect(dropped.attrs.reason).toBe("run-ended");
+        const calls = events.filter((e) => e.name === "llm.request");
+        const stopped = calls.filter(
+          (e) => e.attrs.preparation === dropped.attrs.preparation,
+        );
+        expect(stopped).toHaveLength(1);
+        expect(stopped[0].attrs).toMatchObject({
+          aborted: true,
+          purpose: "summary",
+          usage: { prompt_tokens: expect.any(Number) },
+        });
+        expect(stopped[0].attrs.usage.prompt_tokens).toBeGreaterThan(0);
+        expect(stopped[0].attrs.costUsd).toBeGreaterThan(0);
+        // The run's usage on stderr counts it with the conversation's calls
+        const summary = JSON.parse(
+          result.stderr
+            .split("\n")
+            .find((line: string) => line.startsWith('{"status"'))!,
+        );
+        const total = calls.reduce(
+          (sum: number, e: { attrs: { costUsd: number } }) =>
+            sum + e.attrs.costUsd,
+          0,
+        );
+        expect(summary.usage.cost).toBeCloseTo(total, 6);
+      } finally {
+        for (const res of held) {
+          res.destroy();
+        }
+      }
+    },
+    70000,
+  );
 
   // The eval's task 5 at a small scale: every log the model reads is larger
   // than the room a fold keeps, so each fold can only free the log read

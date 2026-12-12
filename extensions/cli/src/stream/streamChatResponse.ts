@@ -615,7 +615,7 @@ async function runAgentLoop(
     // Otherwise, return the full response
     return isHeadless ? finalResponse : fullResponse;
   } finally {
-    checkpointRun.end();
+    await checkpointRun.end();
     unregisterAbort();
   }
 }

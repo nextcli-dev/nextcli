@@ -7,6 +7,7 @@ import { ToolPermissionServiceState } from "src/services/ToolPermissionService.j
 import { prependPrompt } from "src/util/promptProcessor.js";
 
 import { keepPreparationsAcrossTurns } from "../checkpoint/preparation.js";
+import { stopPreparations } from "../checkpoint/state.js";
 import { processCommandFlags } from "../flags/flagProcessor.js";
 import { setAgentId } from "../index.js";
 import { toolPermissionManager } from "../permissions/permissionManager.js";
@@ -385,6 +386,8 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
     const handleExitResponse = async () => {
       server.close(async () => {
         telemetryService.stopActiveTime();
+        // The usage posted below includes the summary calls this stops
+        await stopPreparations();
 
         // Update metadata one final time before exiting (with completion flag)
         try {
@@ -570,6 +573,8 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
       stopStorageSync();
       server.close(async () => {
         telemetryService.stopActiveTime();
+        // The usage posted below includes the summary calls this stops
+        await stopPreparations();
 
         // Update metadata one final time before exiting (with completion flag)
         try {
@@ -602,6 +607,8 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
     }
     server.close(async () => {
       telemetryService.stopActiveTime();
+      // The usage posted below includes the summary calls this stops
+      await stopPreparations();
 
       // Update metadata one final time before exiting (with completion flag)
       try {

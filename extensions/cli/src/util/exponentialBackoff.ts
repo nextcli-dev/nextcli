@@ -252,8 +252,7 @@ export async function chatCompletionStreamWithBackoff(
         );
       }
 
-      // Wait before retrying
-      await new Promise((resolve) => setTimeout(resolve, delay));
+      await retryDelay(delay, abortSignal);
     }
   }
 
@@ -276,6 +275,7 @@ async function waitBeforeRetry(
   opts: Required<ExponentialBackoffOptions>,
   err: any,
   streamStarted: boolean,
+  signal: AbortSignal,
 ): Promise<void> {
   const delay = calculateDelay(attempt, opts);
   logger.debug("Retry attempt", { attempt, delay, error: err.message });
@@ -291,7 +291,24 @@ async function waitBeforeRetry(
     );
   }
   logger.debug("Waiting before retry", { delayMs: delay });
-  await new Promise((resolve) => setTimeout(resolve, delay));
+  await retryDelay(delay, signal);
+}
+
+/**
+ * Waits before a retry, or less when the signal aborts: the retry loop then
+ * stops, so a stopped call is recorded without waiting out the delay
+ */
+function retryDelay(delay: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener?.("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, delay);
+    // Some tests pass a bare { aborted } in place of the turn's signal
+    signal.addEventListener?.("abort", done, { once: true });
+  });
 }
 
 /** Observers for each attempt of a retried stream. */
@@ -407,7 +424,7 @@ export async function* withExponentialBackoff<T>(
         break;
       }
 
-      await waitBeforeRetry(attempt, opts, err, receivedChunk);
+      await waitBeforeRetry(attempt, opts, err, receivedChunk, abortSignal);
     }
   }
 

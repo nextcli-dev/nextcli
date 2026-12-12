@@ -1,5 +1,6 @@
 import type { ChatHistoryItem } from "core/index.js";
 
+import { stopPreparations } from "../checkpoint/state.js";
 import { cacheHitPercent } from "../context/lastUsage.js";
 import { backgroundJobService } from "../services/BackgroundJobService.js";
 import { getSessionUsage } from "../session.js";
@@ -185,6 +186,20 @@ function displaySessionUsage(): void {
   }
 }
 
+/** Set once gracefulExit starts */
+let exitStarted = false;
+
+/**
+ * Ctrl-C: starts the graceful exit, or exits at once when one is already
+ * under way, so a second Ctrl-C never waits for it
+ */
+export async function exitOnInterrupt(code: number): Promise<void> {
+  if (exitStarted) {
+    return process.exit(code);
+  }
+  await gracefulExit(code);
+}
+
 /**
  * Exit the process after flushing telemetry and error reporting.
  * Use this instead of process.exit() to avoid losing metrics/logs.
@@ -194,9 +209,14 @@ function displaySessionUsage(): void {
  * signal that the process encountered errors.
  */
 export async function gracefulExit(code: number = 0): Promise<void> {
+  exitStarted = true;
   // Synchronously, before any await: stop in-flight turns so no tool call
   // that arrives during shutdown is executed
   abortAll();
+  // Summaries made in the background (the session's, kept between messages
+  // in the TUI and cn serve, and subagents'): their stopped calls are
+  // recorded before the usage below
+  await stopPreparations();
 
   // Display session usage breakdown in verbose mode
   displaySessionUsage();
