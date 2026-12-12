@@ -1,4 +1,4 @@
-import { constructLlmApi } from "@nextcli/openai-adapters";
+import { type BaseLlmApi, constructLlmApi } from "@nextcli/openai-adapters";
 import { vi } from "vitest";
 
 import {
@@ -441,5 +441,45 @@ describe("an overflow a Responses stream reports", () => {
     expect(isContextLengthError(raised)).toBe(true);
     expect(raised).toMatchObject({ code: "context_length_exceeded" });
     expect(stream).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a request aborted while it waits to retry", () => {
+  // A minute's wait: the request stops when the abort comes, so a stopped
+  // summary call is recorded before cn exits
+  const slow = { initialDelay: 60_000, maxDelay: 60_000, jitter: false };
+  const reset = () =>
+    Object.assign(new Error("Connection reset"), { code: "ECONNRESET" });
+
+  it("stops a stream's retry at once", async () => {
+    const controller = new AbortController();
+    const open = vi.fn(async () => {
+      // After this failure, while the retry waits
+      setImmediate(() => controller.abort());
+      throw reset();
+    });
+
+    const run = withExponentialBackoff(open, controller.signal, slow);
+
+    await expect(run.next()).rejects.toThrow("Request aborted");
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops the retry of a call that failed to open at once", async () => {
+    const controller = new AbortController();
+    const chatCompletionStream = vi.fn(() => {
+      setImmediate(() => controller.abort());
+      throw reset();
+    });
+
+    await expect(
+      chatCompletionStreamWithBackoff(
+        { chatCompletionStream } as unknown as BaseLlmApi,
+        { model: "gpt-4o", messages: [], stream: true },
+        controller.signal,
+        slow,
+      ),
+    ).rejects.toThrow("Request aborted");
+    expect(chatCompletionStream).toHaveBeenCalledTimes(1);
   });
 });
