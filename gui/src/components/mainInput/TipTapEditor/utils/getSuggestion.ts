@@ -99,7 +99,7 @@ export function getContextProviderDropdownOptions(
     (
       providerTitle: string | undefined,
       query: string,
-    ) => ContextSubmenuItemWithProvider[]
+    ) => Promise<ContextSubmenuItemWithProvider[]>
   >,
   enterSubmenu: (editor: Editor, providerId: string) => void,
   onClose: () => void,
@@ -107,9 +107,9 @@ export function getContextProviderDropdownOptions(
   inSubmenu: MutableRefObject<string | undefined>,
   ideMessenger: IIdeMessenger,
 ) {
-  const items = async ({ query }: { query: string }) => {
+  const searchItems = async (query: string): Promise<ComboBoxItem[]> => {
     if (inSubmenu.current) {
-      const results = getSubmenuContextItemsRef.current(
+      const results = await getSubmenuContextItemsRef.current(
         inSubmenu.current,
         query,
       );
@@ -158,7 +158,7 @@ export function getContextProviderDropdownOptions(
     }
 
     // No provider matches -> search all providers
-    const results = getSubmenuContextItemsRef.current(undefined, query);
+    const results = await getSubmenuContextItemsRef.current(undefined, query);
     return results.map((result) => {
       return {
         ...result,
@@ -168,6 +168,20 @@ export function getContextProviderDropdownOptions(
         icon: result.icon,
       };
     });
+  };
+
+  // TipTap shows each call's items when it resolves, so results for an
+  // earlier query that arrive late would replace the newer ones
+  let latest = Promise.resolve<ComboBoxItem[]>([]);
+  const items = async ({ query }: { query: string }) => {
+    let request = searchItems(query);
+    latest = request;
+    let result = await request;
+    while (request !== latest) {
+      request = latest;
+      result = await request;
+    }
+    return result;
   };
 
   return getSuggestion(items, enterSubmenu, onClose, onOpen);

@@ -86,6 +86,7 @@ import { ApplyAbortManager } from "./edit/applyAbortManager";
 import { streamDiffLines } from "./edit/streamDiffLines";
 import { shouldIgnore } from "./indexing/shouldIgnore";
 import { walkDirCache } from "./indexing/walkDir";
+import { WorkspaceFileIndex } from "./indexing/workspaceFileIndex";
 import { LLMLogger } from "./llm/logger";
 import {
   readStoredModelSettings,
@@ -109,10 +110,13 @@ import {
 } from "./util/telemetry/coreTelemetry";
 
 const LEGACY_DATA_CHECK_DELAY_MS = 30_000;
+/** Past this many created or deleted files, list the workspace again without checking each */
+const MAX_CHECKED_WORKSPACE_CHANGES = 50;
 
 export class Core {
   configHandler: ConfigHandler;
   codeBaseIndexer: CodebaseIndexer;
+  private fileIndex: WorkspaceFileIndex;
   completionProvider: CompletionProvider;
   nextEditProvider: NextEditProvider;
   private globalContext = new GlobalContext();
@@ -185,6 +189,9 @@ export class Core {
         this.messenger,
         this.globalContext.get("indexingPaused"),
       );
+
+      this.fileIndex = new WorkspaceFileIndex(this.ide);
+      void this.fileIndex.refresh();
 
       this.configHandler.onConfigUpdate((result) => {
         // Opt-in OpenTelemetry metrics to the user's own OTLP endpoint
@@ -596,6 +603,14 @@ export class Core {
       }
     });
 
+    on("context/searchFiles", async ({ data }) =>
+      this.fileIndex.search(
+        data.query,
+        data.limit,
+        await this.ide.getOpenFiles(),
+      ),
+    );
+
     on("context/getContextItems", this.getContextItems.bind(this));
 
     on("context/getSymbolsForFiles", async (msg) => {
@@ -853,11 +868,12 @@ export class Core {
     });
 
     on("index/forceReIndex", async ({ data }) => {
+      walkDirCache.invalidate();
+      void this.fileIndex.refresh();
       const { config } = await this.configHandler.loadConfig();
       if (!config || config.disableIndexing) {
         return; // TODO silent in case of commands?
       }
-      walkDirCache.invalidate();
       if (data?.shouldClearIndexes) {
         await this.codeBaseIndexer.clearIndexes();
       }
@@ -881,6 +897,7 @@ export class Core {
 
     // File changes - TODO - remove remaining logic for these from IDEs where possible
     on("files/changed", this.handleFilesChanged.bind(this));
+    on("files/workspaceChanged", this.handleWorkspaceFilesChanged.bind(this));
     const refreshIfNotIgnored = async (uris: string[]) => {
       const toRefresh: string[] = [];
       for (const uri of uris) {
@@ -895,9 +912,6 @@ export class Core {
         }
       }
       if (toRefresh.length > 0) {
-        this.messenger.send("refreshSubmenuItems", {
-          providers: ["file"],
-        });
         const { config } = await this.configHandler.loadConfig();
         if (config && !config.disableIndexing) {
           await this.codeBaseIndexer.refreshCodebaseIndexFiles(toRefresh);
@@ -911,6 +925,7 @@ export class Core {
       }
 
       walkDirCache.invalidate();
+      void this.fileIndex.refresh();
       void refreshIfNotIgnored(data.uris).catch((e) =>
         Logger.error(`Failed to refresh created files: ${e}`),
       );
@@ -948,6 +963,7 @@ export class Core {
       }
 
       walkDirCache.invalidate();
+      void this.fileIndex.refresh();
       void refreshIfNotIgnored(data.uris).catch((e) =>
         Logger.error(`Failed to refresh deleted files: ${e}`),
       );
@@ -1316,6 +1332,32 @@ export class Core {
       }),
     );
     void this.configHandler.reloadConfig("Autocomplete model added");
+  }
+
+  /**
+   * Files created or deleted where the editor's own events don't see them:
+   * by git, the terminal or the agent. Lists the workspace again for @ file
+   * search unless every one of them is ignored.
+   */
+  private async handleWorkspaceFilesChanged({
+    data,
+  }: Message<{ uris: string[] }>): Promise<void> {
+    if (data.uris.length <= MAX_CHECKED_WORKSPACE_CHANGES) {
+      const dirs = await this.ide.getWorkspaceDirs();
+      const ignored = await Promise.all(
+        data.uris.map((uri) =>
+          shouldIgnore(uri, this.ide, dirs).catch((e) => {
+            Logger.warn(`Couldn't check ${uri} against the ignore files: ${e}`);
+            return false;
+          }),
+        ),
+      );
+      if (ignored.every(Boolean)) {
+        return;
+      }
+    }
+    walkDirCache.invalidate();
+    void this.fileIndex.refresh();
   }
 
   private async handleFilesChanged({

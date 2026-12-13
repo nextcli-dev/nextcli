@@ -12,6 +12,7 @@ import {
 } from "../autocomplete/util/types";
 import { ProfileDescription } from "../config/ProfileLifecycleManager";
 import { SharedConfigSchema } from "../config/sharedConfig";
+import type { FileSearchResult } from "../indexing/workspaceFileIndex";
 import type {
   ModelSettingsPatch,
   ResolvedModelSettings,
@@ -194,6 +195,7 @@ export type ToCoreFromIdeOrWebviewProtocol = {
   ];
   "context/getSymbolsForFiles": [{ uris: string[] }, FileSymbolMap];
   "context/loadSubmenuItems": [{ title: string }, ContextSubmenuItem[]];
+  "context/searchFiles": [{ query: string; limit: number }, FileSearchResult];
   "autocomplete/complete": [AutocompleteInput, string[]];
   "autocomplete/cancel": [undefined, void];
   "autocomplete/accept": [{ completionId: string }, void];
@@ -325,6 +327,8 @@ export type ToCoreFromIdeOrWebviewProtocol = {
   "files/created": [{ uris?: string[] }, void];
   "files/deleted": [{ uris?: string[] }, void];
   "files/closed": [{ uris?: string[] }, void];
+  /** Created or deleted on disk, in batches, including outside the editor */
+  "files/workspaceChanged": [{ uris: string[] }, void];
   "files/smallEdit": [
     {
       actions: RangeInFileWithNextEditInfo[];

@@ -4,11 +4,12 @@ import {
   ContextSubmenuItemWithProvider,
 } from "core";
 import { deduplicateArray } from "core/util";
+import { rankFileSearchResults } from "core/util/fileSearchRanking";
 import {
   getShortestUniqueRelativeUriPaths,
   getUriPathBasename,
 } from "core/util/uri";
-import MiniSearch, { SearchResult } from "minisearch";
+import MiniSearch from "minisearch";
 import {
   createContext,
   useCallback,
@@ -21,11 +22,7 @@ import { useWebviewListener } from "../hooks/useWebviewListener";
 import { useAppSelector } from "../redux/hooks";
 import { selectSubmenuContextProviders } from "../redux/selectors";
 import { IdeMessengerContext } from "./IdeMessenger";
-import {
-  createSubmenuMiniSearch,
-  MINISEARCH_OPTIONS,
-  rankFileSearchResults,
-} from "./submenuSearch";
+import { createSubmenuMiniSearch, MINISEARCH_OPTIONS } from "./submenuSearch";
 
 const MAX_LENGTH = 70;
 
@@ -33,11 +30,11 @@ interface SubtextContextProvidersContextType {
   getSubmenuContextItems: (
     providerTitle: string | undefined,
     query: string,
-  ) => ContextSubmenuItemWithProvider[];
+  ) => Promise<ContextSubmenuItemWithProvider[]>;
 }
 
 const initialContextProviders: SubtextContextProvidersContextType = {
-  getSubmenuContextItems: () => [],
+  getSubmenuContextItems: async () => [],
 };
 
 const SubmenuContextProvidersContext =
@@ -50,6 +47,9 @@ export const SubmenuContextProvidersProvider = ({
 }) => {
   const ideMessenger = useContext(IdeMessengerContext);
   const submenuContextProviders = useAppSelector(selectSubmenuContextProviders);
+  const hasFileProvider = submenuContextProviders.some(
+    (provider) => provider.title === "file",
+  );
   const lastProviders = useRef(submenuContextProviders);
   const disableIndexing = useAppSelector(
     (store) => store.config.config.disableIndexing,
@@ -129,30 +129,53 @@ export const SubmenuContextProvidersProvider = ({
   ).current;
 
   const getSubmenuContextItems = useCallback(
-    (
+    async (
       providerTitle: string | undefined,
       query: string,
       limit: number = MAX_LENGTH,
-    ): ContextSubmenuItemWithProvider[] => {
+    ): Promise<ContextSubmenuItemWithProvider[]> => {
       try {
-        // 1. Search using minisearch
-        let searchResults: (SearchResult & ContextSubmenuItemWithProvider)[] =
-          [];
+        // 1. Files are searched on the host, the other providers with minisearch
+        let searchResults: (ContextSubmenuItemWithProvider & {
+          score: number;
+        })[] = [];
+        let filesIndexing = false;
+        if (
+          hasFileProvider &&
+          (providerTitle === undefined || providerTitle === "file")
+        ) {
+          const files = await ideMessenger.request("context/searchFiles", {
+            query,
+            limit,
+          });
+          if (files.status === "success") {
+            filesIndexing = files.content.indexing;
+            searchResults = files.content.items.map((item) => ({
+              ...item,
+              providerTitle: "file",
+              score: 0,
+            }));
+          } else {
+            console.error("Error searching files:", files.error);
+          }
+        }
 
         if (providerTitle === undefined) {
           // Include results from all providers
-          searchResults = Object.keys(minisearches).flatMap((providerTitle) =>
-            minisearches[providerTitle]
-              .search(query, MINISEARCH_OPTIONS)
-              .map((result) => {
-                return {
-                  ...result,
-                  providerTitle,
-                  title: result.title,
-                  description: result.description,
-                };
-              }),
+          const providerResults = Object.keys(minisearches).flatMap(
+            (providerTitle) =>
+              minisearches[providerTitle]
+                .search(query, MINISEARCH_OPTIONS)
+                .map((result) => {
+                  return {
+                    ...result,
+                    providerTitle,
+                    title: result.title,
+                    description: result.description,
+                  };
+                }),
           );
+          searchResults.push(...providerResults);
         } else {
           // Only include results from the specified provider
           if (minisearches[providerTitle]) {
@@ -169,18 +192,18 @@ export const SubmenuContextProvidersProvider = ({
           }
         }
 
-        // 2. Rank file results by how well the name matches
+        // 2. Rank file results by how well the name matches. Alone, they
+        // keep the order the host ranked them in
         if (
-          providerTitle === "file" ||
-          (!providerTitle &&
-            searchResults.some((r) => r.providerTitle === "file"))
+          !providerTitle &&
+          searchResults.some((r) => r.providerTitle === "file")
         ) {
           searchResults = rankFileSearchResults(
             searchResults,
             query,
             new Set(lastOpenFilesRef.current.map((file) => file.id)),
           );
-        } else {
+        } else if (providerTitle !== "file") {
           // Default sorting for non-file providers
           searchResults.sort((a, b) => b.score - a.score);
         }
@@ -211,12 +234,12 @@ export const SubmenuContextProvidersProvider = ({
             // If getting for all providers
             if (!providerTitle) {
               // then show loading if ANY loading
-              if (providersLoading.size > 0) {
+              if (providersLoading.size > 0 || filesIndexing) {
                 return loadingFiller;
               }
             } else {
               // Otherwise just check if the provider is loading
-              if (providersLoading.has(providerTitle)) {
+              if (providersLoading.has(providerTitle) || filesIndexing) {
                 return loadingFiller;
               }
             }
@@ -238,7 +261,7 @@ export const SubmenuContextProvidersProvider = ({
         return [];
       }
     },
-    [fallbackResults, minisearches],
+    [fallbackResults, minisearches, hasFileProvider, ideMessenger],
   );
 
   const loadSubmenuItems = useCallback(
@@ -256,7 +279,8 @@ export const SubmenuContextProvidersProvider = ({
                       description.dependsOnIndexing?.length > 0
                     : providers.includes(description.title);
 
-              if (!refreshProvider) {
+              // Files are searched on the host as the user types
+              if (!refreshProvider || description.title === "file") {
                 if (providers === "dependsOnIndexing") {
                   console.debug(
                     `Skipping ${description.title} provider due to disabled indexing`,

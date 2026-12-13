@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GitDiffCache } from "./autocomplete/snippets/gitDiffCache";
 import { walkDirCache } from "./indexing/walkDir";
 import type { Message } from "./protocol/messenger";
+import { Logger } from "./util/Logger";
 
 // handleFilesChanged with only the collaborators it touches. The method is
 // borrowed onto a stub so the test doesn't construct the whole Core ( messenger,
@@ -79,7 +80,7 @@ describe("handleFilesChanged walk-cache invalidation", () => {
         data: { uris: [`file:///workspace/${ignoreFile}`] },
       } as Message<{ uris?: string[] }>);
 
-      // Here, since the re-index handler returns first when indexing is off
+      // Here: the stub's invoke doesn't run the re-index handler
       expect(invalidate).toHaveBeenCalledTimes(1);
       expect(invoke).toHaveBeenCalledWith("index/forceReIndex", {
         shouldClearIndexes: true,
@@ -87,4 +88,72 @@ describe("handleFilesChanged walk-cache invalidation", () => {
       expect(refreshCodebaseIndexFiles).not.toHaveBeenCalled();
     },
   );
+});
+
+describe("handleWorkspaceFilesChanged", () => {
+  let invalidate: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    invalidate = vi.spyOn(walkDirCache, "invalidate");
+  });
+
+  function setup() {
+    const stub = {
+      ide: {
+        getWorkspaceDirs: vi.fn(async () => ["file:///workspace"]),
+        listDir: vi.fn(async () => []),
+        readFile: vi.fn(async () => ""),
+      },
+      fileIndex: { refresh: vi.fn(async () => {}) },
+    };
+    const handle = (Core.prototype as any).handleWorkspaceFilesChanged.bind(
+      stub,
+    );
+    return {
+      stub,
+      changed: (uris: string[]) =>
+        handle({ data: { uris } } as Message<{ uris: string[] }>),
+    };
+  }
+
+  it("lists the workspace again when a created file isn't ignored", async () => {
+    const { stub, changed } = setup();
+    await changed([
+      "file:///workspace/node_modules/pkg/index.js",
+      "file:///workspace/src/new.ts",
+    ]);
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    expect(stub.fileIndex.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("does nothing when every file is ignored, like build output", async () => {
+    const { stub, changed } = setup();
+    await changed([
+      "file:///workspace/node_modules/pkg/index.js",
+      "file:///workspace/dist/bundle.js",
+      "file:///workspace/src/.env",
+    ]);
+    expect(invalidate).not.toHaveBeenCalled();
+    expect(stub.fileIndex.refresh).not.toHaveBeenCalled();
+  });
+
+  it("lists again without checking each file in a large batch", async () => {
+    const { stub, changed } = setup();
+    await changed(
+      Array.from(
+        { length: 51 },
+        (_, i) => `file:///workspace/node_modules/pkg/${i}.js`,
+      ),
+    );
+    expect(stub.ide.listDir).not.toHaveBeenCalled();
+    expect(stub.fileIndex.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("lists again when a file can't be checked", async () => {
+    vi.spyOn(Logger, "warn").mockImplementation(() => {});
+    const { stub, changed } = setup();
+    await changed(["not a uri"]);
+    expect(stub.fileIndex.refresh).toHaveBeenCalledTimes(1);
+  });
 });
