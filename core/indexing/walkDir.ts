@@ -4,7 +4,12 @@ import type { FileType, IDE } from "..";
 
 import { joinPathsToUri } from "../util/uri";
 import { getGlobalContinueIgArray } from "./continueignore";
-import { defaultIgnoreFileAndDir, gitIgArrayFromFile } from "./ignore";
+import {
+  DEFAULT_IGNORE_DIRS,
+  DEFAULT_IGNORE_FILETYPES,
+  defaultIgnoreFileAndDir,
+  gitIgArrayFromFile,
+} from "./ignore";
 
 export interface WalkerOptions {
   include?: "dirs" | "files" | "both";
@@ -39,6 +44,74 @@ type IgnoreContext = {
   dirname: string;
 };
 
+/**
+ * The default and global ignores a walk starts from. A directory without
+ * its own .gitignore or .continueignore gets `all` as its context, so an
+ * entry is checked against `all` once for each such ancestor.
+ *
+ * `split` keeps those checks cheap. A pattern with no slash, or only a
+ * trailing one, matches a path below any ancestor exactly when it matches
+ * the entry's own name, because the walk only reaches an entry whose
+ * ancestors all passed it. Such patterns are checked once per entry, on the
+ * name; the rest are checked per ancestor as before. Only set when no
+ * pattern is a negation, so `all` ignores a path exactly when one part does.
+ */
+interface DefaultIgnores {
+  all: Ignore;
+  split?: { byName: Ignore; byPath: Ignore };
+}
+
+const defaultIgnoresByBase = new WeakMap<
+  Ignore,
+  { globalPatterns: string; time: number; value: DefaultIgnores }
+>();
+
+// Walks share one instance per set of patterns, so a cached ignore context
+// can tell which walk's ignores it was built from. The ignore library keeps
+// every result it computes, so an instance lives only as long as the
+// context cache instead of for the whole session
+function getDefaultIgnores(override: Ignore | undefined): DefaultIgnores {
+  const base = override ?? defaultIgnoreFileAndDir;
+  const globalPatterns = getGlobalContinueIgArray();
+  const key = globalPatterns.join("\n");
+  const known = defaultIgnoresByBase.get(base);
+  if (
+    known &&
+    known.globalPatterns === key &&
+    known.time > Date.now() - IGNORE_FILE_CACHE_TIME
+  ) {
+    return known.value;
+  }
+
+  const value: DefaultIgnores = {
+    all: ignore().add(base).add(globalPatterns),
+  };
+  // Only the built-in defaults come with a pattern list to split
+  if (!override) {
+    const patterns = [
+      ...DEFAULT_IGNORE_FILETYPES,
+      ...DEFAULT_IGNORE_DIRS,
+      ...globalPatterns,
+    ];
+    if (!patterns.some((pattern) => pattern.startsWith("!"))) {
+      const matchesName = (pattern: string) => {
+        const name = pattern.endsWith("/") ? pattern.slice(0, -1) : pattern;
+        return name !== "" && !name.includes("/");
+      };
+      value.split = {
+        byName: ignore().add(patterns.filter(matchesName)),
+        byPath: ignore().add(patterns.filter((p) => !matchesName(p))),
+      };
+    }
+  }
+  defaultIgnoresByBase.set(base, {
+    globalPatterns: key,
+    time: Date.now(),
+    value,
+  });
+  return value;
+}
+
 class WalkDirCache {
   dirListCache: Map<
     string,
@@ -52,6 +125,8 @@ class WalkDirCache {
     {
       time: number;
       ignore: Promise<Ignore>;
+      /** The `DefaultIgnores.all` the context was built on */
+      defaults: Ignore;
     }
   > = new Map();
   /** Drops a failed listing so the next walk asks the IDE again */
@@ -100,9 +175,8 @@ class DFSWalker {
     let ignoreCacheHits = 0;
 
     let section = Date.now();
-    const defaultAndGlobalIgnores = ignore()
-      .add(this.options.overrideDefaultIgnores ?? defaultIgnoreFileAndDir)
-      .add(getGlobalContinueIgArray());
+    const defaults = getDefaultIgnores(this.options.overrideDefaultIgnores);
+    const defaultAndGlobalIgnores = defaults.all;
     ignoreFileTime += Date.now() - section;
 
     const rootContext: WalkContext = {
@@ -170,6 +244,7 @@ class DFSWalker {
       const cachedIgnore = walkDirCache.dirIgnoreCache.get(dirUri);
       if (
         cachedIgnore &&
+        cachedIgnore.defaults === defaultAndGlobalIgnores &&
         cachedIgnore.time > Date.now() - IGNORE_FILE_CACHE_TIME
       ) {
         ignoreLoading = cachedIgnore.ignore;
@@ -184,6 +259,7 @@ class DFSWalker {
         walkDirCache.dirIgnoreCache.set(dirUri, {
           time: Date.now(),
           ignore: ignoreLoading,
+          defaults: defaultAndGlobalIgnores,
         });
       }
       let newIgnore: Ignore;
@@ -232,6 +308,7 @@ class DFSWalker {
           }
         }
         let shouldIgnore = false;
+        let ignoredByName: boolean | undefined;
         for (const ig of ignoreContexts) {
           if (shouldIgnore) {
             continue;
@@ -243,7 +320,18 @@ class DFSWalker {
           // The ignore library expects a path relative to the ignore file location
           const matchPath = relPath.substring(prefixLength);
           section = Date.now();
-          if (ig.ignore.ignores(matchPath)) {
+          if (defaults.split && ig.ignore === defaultAndGlobalIgnores) {
+            // A directory without its own ignore files: see DefaultIgnores
+            if (ignoredByName === undefined) {
+              const isDir = this.entryIsDirectory(entry);
+              ignoredByName = defaults.split.byName.ignores(
+                isDir ? `${entry[0]}/` : entry[0],
+              );
+            }
+            if (ignoredByName || defaults.split.byPath.ignores(matchPath)) {
+              shouldIgnore = true;
+            }
+          } else if (ig.ignore.ignores(matchPath)) {
             shouldIgnore = true;
           }
           ignoreTime += Date.now() - section;
