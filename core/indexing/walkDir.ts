@@ -61,20 +61,15 @@ interface DefaultIgnores {
   split?: { byName: Ignore; byPath: Ignore };
 }
 
-const defaultIgnoresByBase = new WeakMap<
-  Ignore,
-  { globalPatterns: string; time: number; value: DefaultIgnores }
->();
-
 // Walks share one instance per set of patterns, so a cached ignore context
 // can tell which walk's ignores it was built from. The ignore library keeps
-// every result it computes, so an instance lives only as long as the
-// context cache instead of for the whole session
+// every result it computes, so an instance is replaced when the context
+// cache expires and dropped when it's invalidated
 function getDefaultIgnores(override: Ignore | undefined): DefaultIgnores {
   const base = override ?? defaultIgnoreFileAndDir;
   const globalPatterns = getGlobalContinueIgArray();
   const key = globalPatterns.join("\n");
-  const known = defaultIgnoresByBase.get(base);
+  const known = walkDirCache.defaultIgnores.get(base);
   if (
     known &&
     known.globalPatterns === key &&
@@ -104,7 +99,7 @@ function getDefaultIgnores(override: Ignore | undefined): DefaultIgnores {
       };
     }
   }
-  defaultIgnoresByBase.set(base, {
+  walkDirCache.defaultIgnores.set(base, {
     globalPatterns: key,
     time: Date.now(),
     value,
@@ -129,6 +124,11 @@ class WalkDirCache {
       defaults: Ignore;
     }
   > = new Map();
+  /** See getDefaultIgnores */
+  defaultIgnores = new WeakMap<
+    Ignore,
+    { globalPatterns: string; time: number; value: DefaultIgnores }
+  >();
   /** Drops a failed listing so the next walk asks the IDE again */
   forgetFailedListing(uri: string, failed: Promise<[string, FileType][]>) {
     if (this.dirListCache.get(uri)?.entries === failed) {
@@ -144,6 +144,7 @@ class WalkDirCache {
   invalidate() {
     this.dirListCache.clear();
     this.dirIgnoreCache.clear();
+    this.defaultIgnores = new WeakMap();
   }
   // invalidateIgnore(uri: string) {
   //   this.dirIgnoreCache.delete(uri);

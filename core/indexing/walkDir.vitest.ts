@@ -7,6 +7,7 @@ import type { IDE } from "..";
 import { loadCodebaseRules } from "../config/markdown/loadCodebaseRules";
 import { getGlobalContinueIgnorePath } from "../util/paths";
 import { joinPathsToUri } from "../util/uri";
+import { defaultIgnoreFileAndDir } from "./ignore";
 import { walkDir, walkDirCache, walkDirs } from "./walkDir";
 
 const FILE = 1;
@@ -243,6 +244,16 @@ describe("walkDir default and global ignores below the top level", () => {
 
     const files = await walkDir(root, ide);
     expect(files).toEqual([`${root}/src/app.ts`]);
+  });
+
+  it("drops the shared default ignores on invalidate", async () => {
+    await walkRelative({ "src/app.ts": "" });
+    expect(walkDirCache.defaultIgnores.has(defaultIgnoreFileAndDir)).toBe(true);
+
+    walkDirCache.invalidate();
+    expect(walkDirCache.defaultIgnores.has(defaultIgnoreFileAndDir)).toBe(
+      false,
+    );
   });
 });
 
