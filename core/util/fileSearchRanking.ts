@@ -17,7 +17,7 @@ export function normalizeFileQuery(text: string): string {
     .join("");
 }
 
-const FUZZY_ONLY = 6;
+export const FUZZY_ONLY = 6;
 
 /**
   How well a file's name and path match the query (trimmed and lowercased,
@@ -61,12 +61,44 @@ function matchTier(result: RankableResult, q: string, nq: string): number {
   return FUZZY_ONLY;
 }
 
+/** A result with what it's ranked by */
+export interface RankedFile<T extends RankableResult = RankableResult> {
+  result: T;
+  tier: number;
+  open: boolean;
+}
+
+export function rankFile<T extends RankableResult>(
+  result: T,
+  q: string,
+  nq: string,
+  openFileIds: ReadonlySet<string>,
+): RankedFile<T> {
+  return {
+    result,
+    tier: matchTier(result, q, nq),
+    open: openFileIds.has(result.id),
+  };
+}
+
 /**
-  Sorts file search results by how well the name matches the query. Within
-  the same match, open files come first, then shorter names, then the
-  score, then shorter paths; among fuzzy-only matches the score comes
-  before the name length. The file type and folder don't count.
+  Orders files by how well the name matches the query. Within the same
+  match, open files come first, then shorter names, then the score, then
+  shorter paths; among fuzzy-only matches the score comes before the name
+  length. The file type and folder don't count.
 */
+export function compareRankedFiles(a: RankedFile, b: RankedFile): number {
+  const byLength = a.result.title.length - b.result.title.length;
+  const byScore = b.result.score - a.result.score;
+  return (
+    a.tier - b.tier ||
+    Number(b.open) - Number(a.open) ||
+    (a.tier === FUZZY_ONLY ? byScore || byLength : byLength || byScore) ||
+    a.result.description.length - b.result.description.length
+  );
+}
+
+/** Sorts file search results by compareRankedFiles */
 export function rankFileSearchResults<T extends RankableResult>(
   results: T[],
   query: string,
@@ -75,20 +107,7 @@ export function rankFileSearchResults<T extends RankableResult>(
   const q = query.trim().toLowerCase();
   const nq = normalizeFileQuery(q);
   return results
-    .map((result) => ({
-      result,
-      tier: matchTier(result, q, nq),
-      open: openFileIds.has(result.id),
-    }))
-    .sort((a, b) => {
-      const byLength = a.result.title.length - b.result.title.length;
-      const byScore = b.result.score - a.result.score;
-      return (
-        a.tier - b.tier ||
-        Number(b.open) - Number(a.open) ||
-        (a.tier === FUZZY_ONLY ? byScore || byLength : byLength || byScore) ||
-        a.result.description.length - b.result.description.length
-      );
-    })
+    .map((result) => rankFile(result, q, nq, openFileIds))
+    .sort(compareRankedFiles)
     .map(({ result }) => result);
 }

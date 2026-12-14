@@ -1,7 +1,10 @@
 import type { ContextSubmenuItem, IDE } from "..";
 import {
+  compareRankedFiles,
+  FUZZY_ONLY,
   normalizeFileQuery,
-  rankFileSearchResults,
+  rankFile,
+  type RankedFile,
 } from "../util/fileSearchRanking";
 import { findUriInDirs, getUriPathBasename } from "../util/uri";
 import { walkDirs } from "./walkDir";
@@ -136,39 +139,59 @@ export class WorkspaceFileIndex {
     const openFiles = new Set(openFileUris);
     const q = query.trim().toLowerCase();
     if (!q) {
-      const open = files.filter((file) => openFiles.has(file.id));
-      const rest = files
-        .filter((file) => !openFiles.has(file.id))
-        .slice(0, limit);
+      const open: IndexedFile[] = [];
+      const rest: IndexedFile[] = [];
+      for (const file of files) {
+        if (openFiles.has(file.id)) {
+          open.push(file);
+        } else if (rest.length < limit) {
+          rest.push(file);
+        }
+      }
       return {
         items: [...open, ...rest].slice(0, limit).map(toItem),
         indexing: false,
       };
     }
 
+    // A short query can match most of the workspace: keep only the best
+    // `limit` files, in rank order, instead of sorting every match
     const nq = normalizeFileQuery(q);
-    const matches: (IndexedFile & { score: number })[] = [];
-    const inOrder: (IndexedFile & { score: number })[] = [];
+    const best: RankedFile<IndexedFile & { score: number }>[] = [];
+    const offer = (file: RankedFile<IndexedFile & { score: number }>) => {
+      let at = best.length;
+      while (at > 0 && compareRankedFiles(file, best[at - 1]) < 0) {
+        at--;
+      }
+      if (at < limit) {
+        best.splice(at, 0, file);
+        best.length = Math.min(best.length, limit);
+      }
+    };
+    let matches = 0;
     for (const file of files) {
       if (file.path.includes(q) || (nq && file.normalizedPath.includes(nq))) {
-        matches.push({ ...file, score: 0 });
+        matches++;
+        offer(rankFile({ ...file, score: 0 }, q, nq, openFiles));
       } else if (
         nq &&
-        matches.length < limit &&
+        matches < limit &&
         hasLettersInOrder(nq, file.normalizedPath)
       ) {
         // Ranked after every file that contains the query, so only needed
-        // while there are too few of those. Letters in the name count more
+        // while there are too few of those. Letters in the name count more.
+        // Neither the name nor the path contains the query, so no tier but
+        // the fuzzy one can match
         const inName = hasLettersInOrder(nq, normalizeFileQuery(file.title));
-        inOrder.push({ ...file, score: inName ? 1 : 0 });
+        offer({
+          result: { ...file, score: inName ? 1 : 0 },
+          tier: FUZZY_ONLY,
+          open: openFiles.has(file.id),
+        });
       }
     }
-    const candidates =
-      matches.length < limit ? [...matches, ...inOrder] : matches;
     return {
-      items: rankFileSearchResults(candidates, query, openFiles)
-        .slice(0, limit)
-        .map(toItem),
+      items: best.map(({ result }) => toItem(result)),
       indexing: false,
     };
   }
