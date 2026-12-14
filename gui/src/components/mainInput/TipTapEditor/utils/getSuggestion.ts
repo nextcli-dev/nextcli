@@ -13,27 +13,42 @@ import { ComboBoxItem, ComboBoxItemType, ComboBoxSubAction } from "../../types";
 import { TIPPY_DIV_ID } from "../TipTapEditor";
 import { SlashCommand } from "../extensions/SlashCommand";
 
+/**
+ * `items` can pass `showLater` items that replace the ones it resolved
+ * with: TipTap asks for items again only when the query changes.
+ */
 function getSuggestion(
-  items: (props: { query: string }) => Promise<ComboBoxItem[]>,
+  items: (
+    props: { query: string },
+    showLater: (items: ComboBoxItem[]) => void,
+  ) => Promise<ComboBoxItem[]>,
   enterSubmenu: (editor: Editor, providerId: string) => void = (editor) => {},
   onClose: () => void = () => {},
   onOpen: () => void = () => {},
 ) {
+  let component: any;
+  let shownProps: any;
+  // TipTap starts the dropdown as soon as `items` resolves, before anything
+  // shown later can come back from the extension host
+  const showLater = (later: ComboBoxItem[]) =>
+    component?.updateProps({ ...shownProps, items: later, enterSubmenu });
+
   return {
-    items,
+    items: (props: { query: string }) => items(props, showLater),
     allowSpaces: true,
     render: () => {
-      let component: any;
       let popup: any;
 
       const onExit = () => {
         popup?.[0]?.destroy();
         component?.destroy();
+        component = undefined;
         onClose();
       };
 
       return {
         onStart: (props: any) => {
+          shownProps = props;
           component = new ReactRenderer(AtMentionDropdown, {
             props: { ...props, enterSubmenu, onClose: onExit },
             editor: props.editor,
@@ -66,6 +81,7 @@ function getSuggestion(
         },
 
         onUpdate(props: any) {
+          shownProps = props;
           component.updateProps({ ...props, enterSubmenu });
 
           if (!props.clientRect) {
@@ -99,6 +115,7 @@ export function getContextProviderDropdownOptions(
     (
       providerTitle: string | undefined,
       query: string,
+      waitForFiles?: boolean,
     ) => Promise<ContextSubmenuItemWithProvider[]>
   >,
   enterSubmenu: (editor: Editor, providerId: string) => void,
@@ -107,11 +124,15 @@ export function getContextProviderDropdownOptions(
   inSubmenu: MutableRefObject<string | undefined>,
   ideMessenger: IIdeMessenger,
 ) {
-  const searchItems = async (query: string): Promise<ComboBoxItem[]> => {
+  const searchItems = async (
+    query: string,
+    waitForFiles = false,
+  ): Promise<ComboBoxItem[]> => {
     if (inSubmenu.current) {
       const results = await getSubmenuContextItemsRef.current(
         inSubmenu.current,
         query,
+        waitForFiles,
       );
       return results.map((result) => {
         return {
@@ -158,7 +179,11 @@ export function getContextProviderDropdownOptions(
     }
 
     // No provider matches -> search all providers
-    const results = await getSubmenuContextItemsRef.current(undefined, query);
+    const results = await getSubmenuContextItemsRef.current(
+      undefined,
+      query,
+      waitForFiles,
+    );
     return results.map((result) => {
       return {
         ...result,
@@ -173,13 +198,26 @@ export function getContextProviderDropdownOptions(
   // TipTap shows each call's items when it resolves, so results for an
   // earlier query that arrive late would replace the newer ones
   let latest = Promise.resolve<ComboBoxItem[]>([]);
-  const items = async ({ query }: { query: string }) => {
-    let request = searchItems(query);
+  const items = async (
+    { query }: { query: string },
+    showLater: (items: ComboBoxItem[]) => void,
+  ) => {
+    const own = searchItems(query);
+    let request = own;
     latest = request;
     let result = await request;
     while (request !== latest) {
       request = latest;
       result = await request;
+    }
+    // Still loading, e.g. the host is listing the workspace's files: ask
+    // once more for when it's done, unless the query has changed by then
+    if (request === own && result.some((item) => item.id === "loading")) {
+      void searchItems(query, true).then((later) => {
+        if (latest === own) {
+          showLater(later);
+        }
+      });
     }
     return result;
   };

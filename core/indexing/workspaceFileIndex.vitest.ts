@@ -301,6 +301,27 @@ describe("WorkspaceFileIndex", () => {
     expect(descriptions(index, "late")).toEqual(["late.ts"]);
   });
 
+  it("waits for the first listing before searching when asked to", async () => {
+    const setup = createIde({ "file:///repo": ["src/app.ts"] });
+    const { started, release } = setup.hold();
+    const index = new WorkspaceFileIndex(setup.ide);
+    void index.refresh();
+    await started;
+
+    const answer = index.firstListing().then(() => index.search("app", 70, []));
+    release();
+    expect(await answer).toEqual({
+      items: [
+        {
+          id: "file:///repo/src/app.ts",
+          title: "app.ts",
+          description: "src/app.ts",
+        },
+      ],
+      indexing: false,
+    });
+  });
+
   it("lists once for changes reported within a second of each other", async () => {
     vi.useFakeTimers();
     try {

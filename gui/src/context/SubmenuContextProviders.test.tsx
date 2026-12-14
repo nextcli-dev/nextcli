@@ -31,9 +31,11 @@ const OVERVIEW: ContextSubmenuItem = {
 async function setup(
   providers: ContextProviderDescription[],
   files: { items: ContextSubmenuItem[]; indexing: boolean },
+  openFiles: string[] = [],
 ) {
   const ideMessenger = new MockIdeMessenger();
-  ideMessenger.responses.getOpenFiles = [];
+  ideMessenger.responses.getOpenFiles = openFiles;
+  ideMessenger.responses.getWorkspaceDirs = ["file:///repo"];
   ideMessenger.responseHandlers["context/searchFiles"] = async () => files;
   ideMessenger.responseHandlers["context/loadSubmenuItems"] = async ({
     title,
@@ -68,10 +70,18 @@ async function setup(
       }),
     );
   });
+  // The open files are read on mount
+  await waitFor(() =>
+    expect(request).toHaveBeenCalledWith("getOpenFiles", undefined),
+  );
+  await act(async () => {});
   return {
     request,
-    search: (provider: string | undefined, query: string) =>
-      api.getSubmenuContextItems(provider, query),
+    search: (
+      provider: string | undefined,
+      query: string,
+      waitForFiles?: boolean,
+    ) => api.getSubmenuContextItems(provider, query, waitForFiles),
   };
 }
 
@@ -88,6 +98,7 @@ describe("SubmenuContextProvidersProvider file search", () => {
     expect(request).toHaveBeenCalledWith("context/searchFiles", {
       query: "over",
       limit: 70,
+      waitForFiles: false,
     });
     expect(request).not.toHaveBeenCalledWith("context/loadSubmenuItems", {
       title: "file",
@@ -115,12 +126,36 @@ describe("SubmenuContextProvidersProvider file search", () => {
     );
   });
 
-  it("shows the loading row while the host lists the files", async () => {
-    const { search } = await setup([FILES], { items: [], indexing: true });
+  it("shows no files, not the open ones, when nothing matches", async () => {
+    const { search } = await setup([FILES], { items: [], indexing: false }, [
+      "file:///repo/.env",
+    ]);
+
+    expect(await search("file", "zzz")).toEqual([]);
+  });
+
+  it("shows the loading row while the host lists the files, even with files open", async () => {
+    const { search } = await setup([FILES], { items: [], indexing: true }, [
+      "file:///repo/.env",
+    ]);
 
     expect((await search("file", "over")).map((i) => i.id)).toEqual([
       "loading",
     ]);
+  });
+
+  it("asks the host to answer once it has listed the files", async () => {
+    const { request, search } = await setup([FILES], {
+      items: [OVERVIEW],
+      indexing: false,
+    });
+
+    await search("file", "over", true);
+    expect(request).toHaveBeenCalledWith("context/searchFiles", {
+      query: "over",
+      limit: 70,
+      waitForFiles: true,
+    });
   });
 
   it("doesn't ask the host for files without the Files provider", async () => {

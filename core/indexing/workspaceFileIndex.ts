@@ -99,6 +99,13 @@ export class WorkspaceFileIndex {
     );
   }
 
+  /** Resolves once the files have been listed, or the listing has failed */
+  async firstListing(): Promise<void> {
+    if (!this.files) {
+      await this.building;
+    }
+  }
+
   /**
    * Lists the files again. A call while a listing runs starts one more after
    * it, and resolves when that one is done.

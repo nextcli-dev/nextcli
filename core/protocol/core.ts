@@ -195,7 +195,11 @@ export type ToCoreFromIdeOrWebviewProtocol = {
   ];
   "context/getSymbolsForFiles": [{ uris: string[] }, FileSymbolMap];
   "context/loadSubmenuItems": [{ title: string }, ContextSubmenuItem[]];
-  "context/searchFiles": [{ query: string; limit: number }, FileSearchResult];
+  /** With `waitForFiles`, answers once the first listing of the files is done */
+  "context/searchFiles": [
+    { query: string; limit: number; waitForFiles?: boolean },
+    FileSearchResult,
+  ];
   "autocomplete/complete": [AutocompleteInput, string[]];
   "autocomplete/cancel": [undefined, void];
   "autocomplete/accept": [{ completionId: string }, void];

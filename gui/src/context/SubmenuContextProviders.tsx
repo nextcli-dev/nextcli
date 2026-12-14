@@ -3,12 +3,7 @@ import {
   ContextProviderName,
   ContextSubmenuItemWithProvider,
 } from "core";
-import { deduplicateArray } from "core/util";
 import { rankFileSearchResults } from "core/util/fileSearchRanking";
-import {
-  getShortestUniqueRelativeUriPaths,
-  getUriPathBasename,
-} from "core/util/uri";
 import MiniSearch from "minisearch";
 import {
   createContext,
@@ -27,9 +22,11 @@ import { createSubmenuMiniSearch, MINISEARCH_OPTIONS } from "./submenuSearch";
 const MAX_LENGTH = 70;
 
 interface SubtextContextProvidersContextType {
+  /** With `waitForFiles`, the host answers once it has listed the files */
   getSubmenuContextItems: (
     providerTitle: string | undefined,
     query: string,
+    waitForFiles?: boolean,
   ) => Promise<ContextSubmenuItemWithProvider[]>;
 }
 
@@ -62,55 +59,15 @@ export const SubmenuContextProvidersProvider = ({
     [id: string]: ContextSubmenuItemWithProvider[];
   }>({});
 
-  // Update open files for file provider on an interval
-  const lastOpenFilesRef = useRef<ContextSubmenuItemWithProvider[]>([]);
+  // Open files rank first among equally good file matches
+  const openFileUris = useRef<string[]>([]);
   useEffect(() => {
-    function hasOpenFilesChanged(
-      newFiles: ContextSubmenuItemWithProvider[],
-      oldFiles: ContextSubmenuItemWithProvider[],
-    ) {
-      const newIds = new Set(newFiles.map((f) => f.id));
-      const oldIds = new Set(oldFiles.map((f) => f.id));
-
-      if (newIds.size !== oldIds.size) return true;
-
-      for (const id of newIds) {
-        if (!oldIds.has(id)) return true;
-      }
-
-      for (const id of oldIds) {
-        if (!newIds.has(id)) return true;
-      }
-      return false;
-    }
-
     let isMounted = true;
     const refreshOpenFiles = async () => {
-      if (!isMounted) return;
-
-      const openFiles = await ideMessenger.ide.getOpenFiles();
-      const workspaceDirs = await ideMessenger.ide.getWorkspaceDirs();
-      const withUniquePaths = getShortestUniqueRelativeUriPaths(
-        openFiles,
-        workspaceDirs,
-      );
-      const openFileItems = withUniquePaths.map((file) => ({
-        id: file.uri,
-        title: getUriPathBasename(file.uri),
-        description: file.uniquePath,
-        providerTitle: "file",
-      }));
-
-      if (hasOpenFilesChanged(openFileItems, lastOpenFilesRef.current)) {
-        setFallbackResults((prev) => ({
-          ...prev,
-          file: deduplicateArray(
-            [...openFileItems, ...(prev.file ?? [])],
-            (a, b) => a.id === b.id,
-          ),
-        }));
+      const uris = await ideMessenger.ide.getOpenFiles();
+      if (isMounted) {
+        openFileUris.current = uris;
       }
-      lastOpenFilesRef.current = openFileItems;
     };
 
     const interval = setInterval(refreshOpenFiles, 2000);
@@ -132,7 +89,7 @@ export const SubmenuContextProvidersProvider = ({
     async (
       providerTitle: string | undefined,
       query: string,
-      limit: number = MAX_LENGTH,
+      waitForFiles = false,
     ): Promise<ContextSubmenuItemWithProvider[]> => {
       try {
         // 1. Files are searched on the host, the other providers with minisearch
@@ -146,7 +103,8 @@ export const SubmenuContextProvidersProvider = ({
         ) {
           const files = await ideMessenger.request("context/searchFiles", {
             query,
-            limit,
+            limit: MAX_LENGTH,
+            waitForFiles,
           });
           if (files.status === "success") {
             filesIndexing = files.content.indexing;
@@ -201,19 +159,22 @@ export const SubmenuContextProvidersProvider = ({
           searchResults = rankFileSearchResults(
             searchResults,
             query,
-            new Set(lastOpenFilesRef.current.map((file) => file.id)),
+            new Set(openFileUris.current),
           );
         } else if (providerTitle !== "file") {
           // Default sorting for non-file providers
           searchResults.sort((a, b) => b.score - a.score);
         }
 
-        // 3. Add fallback results if no search results
+        // 3. Add fallback results if no search results. The host's answer for
+        // files stands, even when it's empty
         if (searchResults.length === 0) {
           const fallbackItems = (
-            providerTitle ? (fallbackResults[providerTitle] ?? []) : []
+            providerTitle && providerTitle !== "file"
+              ? (fallbackResults[providerTitle] ?? [])
+              : []
           )
-            .slice(0, limit)
+            .slice(0, MAX_LENGTH)
             .map((result) => {
               return {
                 ...result,
@@ -247,14 +208,16 @@ export const SubmenuContextProvidersProvider = ({
 
           return fallbackItems;
         }
-        const limitedResults = searchResults.slice(0, limit).map((result) => {
-          return {
-            id: result.id,
-            title: result.title,
-            description: result.description,
-            providerTitle: result.providerTitle,
-          };
-        });
+        const limitedResults = searchResults
+          .slice(0, MAX_LENGTH)
+          .map((result) => {
+            return {
+              id: result.id,
+              title: result.title,
+              description: result.description,
+              providerTitle: result.providerTitle,
+            };
+          });
         return limitedResults;
       } catch (error) {
         console.error("Error in getSubmenuContextItems:", error);
@@ -332,20 +295,10 @@ export const SubmenuContextProvidersProvider = ({
                 [providerTitle]: minisearch,
               }));
 
-              if (providerTitle === "file") {
-                setFallbackResults((prev) => ({
-                  ...prev,
-                  file: deduplicateArray(
-                    [...lastOpenFilesRef.current, ...itemsWithProvider],
-                    (a, b) => a.id === b.id,
-                  ),
-                }));
-              } else {
-                setFallbackResults((prev) => ({
-                  ...prev,
-                  [providerTitle]: itemsWithProvider,
-                }));
-              }
+              setFallbackResults((prev) => ({
+                ...prev,
+                [providerTitle]: itemsWithProvider,
+              }));
             } catch (error) {
               console.error(
                 `Error loading items for ${description.title}:`,

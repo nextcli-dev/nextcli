@@ -603,13 +603,16 @@ export class Core {
       }
     });
 
-    on("context/searchFiles", async ({ data }) =>
-      this.fileIndex.search(
+    on("context/searchFiles", async ({ data }) => {
+      if (data.waitForFiles) {
+        await this.fileIndex.firstListing();
+      }
+      return this.fileIndex.search(
         data.query,
         data.limit,
         await this.ide.getOpenFiles(),
-      ),
-    );
+      );
+    });
 
     on("context/getContextItems", this.getContextItems.bind(this));
 
