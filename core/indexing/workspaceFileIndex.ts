@@ -96,7 +96,12 @@ export class WorkspaceFileIndex {
         );
         const files = uris
           .map((uri) => toIndexedFile(uri, dirs))
-          .sort((a, b) => a.depth - b.depth || (a.path < b.path ? -1 : 1));
+          // Two workspace folders with the same name give equal paths
+          .sort(
+            (a, b) =>
+              a.depth - b.depth ||
+              (a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
+          );
         if (files.length > MAX_INDEXED_FILES) {
           console.warn(
             `@ file search covers the ${MAX_INDEXED_FILES} shallowest of ${files.length} files`,
