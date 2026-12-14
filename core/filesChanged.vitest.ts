@@ -105,7 +105,8 @@ describe("handleWorkspaceFilesChanged", () => {
         listDir: vi.fn(async (_dir: string): Promise<[string, number][]> => []),
         readFile: vi.fn(async () => ""),
       },
-      fileIndex: { refresh: vi.fn(async () => {}) },
+      fileIndex: { refreshSoon: vi.fn() },
+      allIgnored: (Core.prototype as any).allIgnored,
     };
     const handle = (Core.prototype as any).handleWorkspaceFilesChanged.bind(
       stub,
@@ -124,7 +125,7 @@ describe("handleWorkspaceFilesChanged", () => {
       "file:///workspace/src/new.ts",
     ]);
     expect(invalidate).toHaveBeenCalledTimes(1);
-    expect(stub.fileIndex.refresh).toHaveBeenCalledTimes(1);
+    expect(stub.fileIndex.refreshSoon).toHaveBeenCalledTimes(1);
   });
 
   it("does nothing when every file is ignored, like build output", async () => {
@@ -135,26 +136,44 @@ describe("handleWorkspaceFilesChanged", () => {
       "file:///workspace/src/.env",
     ]);
     expect(invalidate).not.toHaveBeenCalled();
-    expect(stub.fileIndex.refresh).not.toHaveBeenCalled();
+    expect(stub.fileIndex.refreshSoon).not.toHaveBeenCalled();
   });
 
-  it("lists again without checking each file in a large batch", async () => {
+  const buildOutput = Array.from({ length: 300 }, (_, i) =>
+    i % 2
+      ? `file:///workspace/dist/js/${i}.js`
+      : `file:///workspace/dist/css/${i}.css`,
+  );
+
+  it("checks each folder of build output once, not each file", async () => {
+    const { stub, changed } = setup();
+    await changed(buildOutput);
+    // dist/js and dist/css: each lists itself and the root
+    expect(stub.ide.listDir).toHaveBeenCalledTimes(4);
+    expect(stub.fileIndex.refreshSoon).not.toHaveBeenCalled();
+  });
+
+  it("lists again when build output comes with a file that isn't ignored", async () => {
+    const { stub, changed } = setup();
+    await changed([...buildOutput, "file:///workspace/src/generated.ts"]);
+    expect(stub.fileIndex.refreshSoon).toHaveBeenCalledTimes(1);
+  });
+
+  it("lists again without checking further after 50 checks", async () => {
     const { stub, changed } = setup();
     await changed(
-      Array.from(
-        { length: 51 },
-        (_, i) => `file:///workspace/node_modules/pkg/${i}.js`,
-      ),
+      Array.from({ length: 60 }, (_, i) => `file:///workspace/${i}.log`),
     );
-    expect(stub.ide.listDir).not.toHaveBeenCalled();
-    expect(stub.fileIndex.refresh).toHaveBeenCalledTimes(1);
+    // 50 checks: the root, which needs no listing, and 49 files
+    expect(stub.ide.listDir).toHaveBeenCalledTimes(49);
+    expect(stub.fileIndex.refreshSoon).toHaveBeenCalledTimes(1);
   });
 
   it("lists again when a file can't be checked", async () => {
     vi.spyOn(Logger, "warn").mockImplementation(() => {});
     const { stub, changed } = setup();
     await changed(["not a uri"]);
-    expect(stub.fileIndex.refresh).toHaveBeenCalledTimes(1);
+    expect(stub.fileIndex.refreshSoon).toHaveBeenCalledTimes(1);
   });
 
   it("lists again when a deleted file's folder is gone too", async () => {
@@ -167,6 +186,6 @@ describe("handleWorkspaceFilesChanged", () => {
       return [];
     });
     await changed(["file:///workspace/old/a.ts"]);
-    expect(stub.fileIndex.refresh).toHaveBeenCalledTimes(1);
+    expect(stub.fileIndex.refreshSoon).toHaveBeenCalledTimes(1);
   });
 });

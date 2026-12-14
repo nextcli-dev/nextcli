@@ -110,8 +110,8 @@ import {
 } from "./util/telemetry/coreTelemetry";
 
 const LEGACY_DATA_CHECK_DELAY_MS = 30_000;
-/** Past this many created or deleted files, list the workspace again without checking each */
-const MAX_CHECKED_WORKSPACE_CHANGES = 50;
+/** Past this many ignore checks for one batch of changed files, list the workspace again */
+const MAX_IGNORE_CHECKS = 50;
 
 export class Core {
   configHandler: ConfigHandler;
@@ -869,7 +869,7 @@ export class Core {
 
     on("index/forceReIndex", async ({ data }) => {
       walkDirCache.invalidate();
-      void this.fileIndex.refresh();
+      this.fileIndex.refreshSoon();
       const { config } = await this.configHandler.loadConfig();
       if (!config || config.disableIndexing) {
         return; // TODO silent in case of commands?
@@ -925,7 +925,7 @@ export class Core {
       }
 
       walkDirCache.invalidate();
-      void this.fileIndex.refresh();
+      this.fileIndex.refreshSoon();
       void refreshIfNotIgnored(data.uris).catch((e) =>
         Logger.error(`Failed to refresh created files: ${e}`),
       );
@@ -963,7 +963,7 @@ export class Core {
       }
 
       walkDirCache.invalidate();
-      void this.fileIndex.refresh();
+      this.fileIndex.refreshSoon();
       void refreshIfNotIgnored(data.uris).catch((e) =>
         Logger.error(`Failed to refresh deleted files: ${e}`),
       );
@@ -1342,24 +1342,62 @@ export class Core {
   private async handleWorkspaceFilesChanged({
     data,
   }: Message<{ uris: string[] }>): Promise<void> {
-    if (data.uris.length <= MAX_CHECKED_WORKSPACE_CHANGES) {
-      const dirs = await this.ide.getWorkspaceDirs();
-      const ignored = await Promise.all(
-        data.uris.map((uri) =>
-          // A file that can't be checked, e.g. one deleted with its folder,
-          // may still be in the list
-          matchesIgnoreRules(uri, this.ide, dirs).catch((e) => {
-            Logger.warn(`Couldn't check ${uri} against the ignore files: ${e}`);
-            return false;
-          }),
-        ),
-      );
-      if (ignored.every(Boolean)) {
-        return;
-      }
+    if (await this.allIgnored(data.uris)) {
+      return;
     }
     walkDirCache.invalidate();
-    void this.fileIndex.refresh();
+    this.fileIndex.refreshSoon();
+  }
+
+  /**
+   * Whether every one of the files is ignored. Build output lands in a few
+   * ignored folders, so each folder is checked once, shallowest first, and
+   * a file only when its folder isn't ignored. Gives up after
+   * MAX_IGNORE_CHECKS checks.
+   */
+  private async allIgnored(uris: string[]): Promise<boolean> {
+    const dirs = await this.ide.getWorkspaceDirs();
+    const isIgnored = (uri: string) =>
+      // A file that can't be checked, e.g. one deleted with its folder,
+      // may still be in the list
+      matchesIgnoreRules(uri, this.ide, dirs).catch((e) => {
+        Logger.warn(`Couldn't check ${uri} against the ignore files: ${e}`);
+        return false;
+      });
+
+    const byFolder = new Map<string, string[]>();
+    for (const uri of uris) {
+      const folder = uri.slice(0, uri.lastIndexOf("/"));
+      const files = byFolder.get(folder);
+      if (files) {
+        files.push(uri);
+      } else {
+        byFolder.set(folder, [uri]);
+      }
+    }
+    const ignoredFolders: string[] = [];
+    let checks = 0;
+    const shallowestFirst = [...byFolder.keys()].sort(
+      (a, b) => a.length - b.length,
+    );
+    for (const folder of shallowestFirst) {
+      if (ignoredFolders.some((ignored) => folder.startsWith(`${ignored}/`))) {
+        continue;
+      }
+      if (++checks > MAX_IGNORE_CHECKS) {
+        return false;
+      }
+      if (await isIgnored(folder)) {
+        ignoredFolders.push(folder);
+        continue;
+      }
+      for (const uri of byFolder.get(folder)!) {
+        if (++checks > MAX_IGNORE_CHECKS || !(await isIgnored(uri))) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   private async handleFilesChanged({

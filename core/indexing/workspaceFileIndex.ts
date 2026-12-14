@@ -11,6 +11,9 @@ import { walkDirs } from "./walkDir";
 
 /** Past this many files the index keeps the shallowest ones and logs a warning */
 const MAX_INDEXED_FILES = 500_000;
+/** See refreshSoon */
+const REFRESH_DELAY_MS = 1000;
+const MAX_REFRESH_DELAY_MS = 5000;
 
 interface IndexedFile extends ContextSubmenuItem {
   /** The description, lowercased */
@@ -69,8 +72,32 @@ export class WorkspaceFileIndex {
   private files: IndexedFile[] | undefined;
   private building: Promise<void> | undefined;
   private stale = false;
+  private refreshTimer: NodeJS.Timeout | undefined;
+  private changedSince: number | undefined;
 
   constructor(private readonly ide: IDE) {}
+
+  /**
+   * Refreshes once changes stop arriving for a second, and at the latest
+   * five seconds after the first one. A burst of changes, or the editor and
+   * the file watcher reporting the same one, then costs one listing.
+   */
+  refreshSoon(): void {
+    const now = Date.now();
+    this.changedSince ??= now;
+    clearTimeout(this.refreshTimer);
+    this.refreshTimer = setTimeout(
+      () => {
+        this.refreshTimer = undefined;
+        this.changedSince = undefined;
+        void this.refresh();
+      },
+      Math.min(
+        REFRESH_DELAY_MS,
+        this.changedSince + MAX_REFRESH_DELAY_MS - now,
+      ),
+    );
+  }
 
   /**
    * Lists the files again. A call while a listing runs starts one more after

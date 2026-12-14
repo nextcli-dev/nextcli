@@ -301,6 +301,43 @@ describe("WorkspaceFileIndex", () => {
     expect(descriptions(index, "late")).toEqual(["late.ts"]);
   });
 
+  it("lists once for changes reported within a second of each other", async () => {
+    vi.useFakeTimers();
+    try {
+      const index = new WorkspaceFileIndex(createIde({}).ide);
+      const refresh = vi.spyOn(index, "refresh").mockResolvedValue();
+      // The editor's event, then the file watcher's for the same file
+      index.refreshSoon();
+      vi.advanceTimersByTime(600);
+      index.refreshSoon();
+      vi.advanceTimersByTime(999);
+      expect(refresh).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("lists five seconds after the first of changes that keep coming", async () => {
+    vi.useFakeTimers();
+    try {
+      const index = new WorkspaceFileIndex(createIde({}).ide);
+      const refresh = vi.spyOn(index, "refresh").mockResolvedValue();
+      for (let elapsed = 0; elapsed < 4500; elapsed += 500) {
+        index.refreshSoon();
+        vi.advanceTimersByTime(500);
+      }
+      index.refreshSoon();
+      vi.advanceTimersByTime(499);
+      expect(refresh).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps the last list when a refresh fails", async () => {
     const { ide, index } = await readyIndex(["src/app.ts"]);
     vi.spyOn(console, "warn").mockImplementation(() => {});
