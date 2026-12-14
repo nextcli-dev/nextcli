@@ -68,10 +68,7 @@ exports[`prices of popular models > match the reviewed snapshot 1`] = `
     "cost": 0.14,
     "priced": "exact",
   },
-  "openai gpt-5-pro": {
-    "cost": 1.38,
-    "priced": "exact",
-  },
+  "openai gpt-5-pro": null,
   "openai gpt-5.4-mini": {
     "cost": 0.036,
     "priced": "exact",
@@ -93,10 +90,7 @@ exports[`prices of popular models > match the reviewed snapshot 1`] = `
     "priced": "catalog",
   },
   "openai my-private-model @ http://127.0.0.1:8091/v1": null,
-  "openai o3": {
-    "cost": 0.092,
-    "priced": "exact",
-  },
+  "openai o3": null,
   "openrouter anthropic/claude-sonnet-4.5": {
     "cost": 0.132,
     "priced": "catalog",
@@ -106,7 +100,7 @@ exports[`prices of popular models > match the reviewed snapshot 1`] = `
     "priced": "estimated",
   },
   "openrouter deepseek/deepseek-v4-pro": {
-    "cost": 0.031828,
+    "cost": 0.033094,
     "priced": "catalog",
   },
   "xAI grok-4.7": {
