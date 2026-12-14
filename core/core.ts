@@ -84,7 +84,7 @@ import { performAuth, removeMCPAuth } from "./context/mcp/MCPOauth";
 import { myersDiff } from "./diff/myers";
 import { ApplyAbortManager } from "./edit/applyAbortManager";
 import { streamDiffLines } from "./edit/streamDiffLines";
-import { shouldIgnore } from "./indexing/shouldIgnore";
+import { matchesIgnoreRules, shouldIgnore } from "./indexing/shouldIgnore";
 import { walkDirCache } from "./indexing/walkDir";
 import { WorkspaceFileIndex } from "./indexing/workspaceFileIndex";
 import { LLMLogger } from "./llm/logger";
@@ -1346,7 +1346,9 @@ export class Core {
       const dirs = await this.ide.getWorkspaceDirs();
       const ignored = await Promise.all(
         data.uris.map((uri) =>
-          shouldIgnore(uri, this.ide, dirs).catch((e) => {
+          // A file that can't be checked, e.g. one deleted with its folder,
+          // may still be in the list
+          matchesIgnoreRules(uri, this.ide, dirs).catch((e) => {
             Logger.warn(`Couldn't check ${uri} against the ignore files: ${e}`);
             return false;
           }),

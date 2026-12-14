@@ -102,7 +102,7 @@ describe("handleWorkspaceFilesChanged", () => {
     const stub = {
       ide: {
         getWorkspaceDirs: vi.fn(async () => ["file:///workspace"]),
-        listDir: vi.fn(async () => []),
+        listDir: vi.fn(async (_dir: string): Promise<[string, number][]> => []),
         readFile: vi.fn(async () => ""),
       },
       fileIndex: { refresh: vi.fn(async () => {}) },
@@ -154,6 +154,19 @@ describe("handleWorkspaceFilesChanged", () => {
     vi.spyOn(Logger, "warn").mockImplementation(() => {});
     const { stub, changed } = setup();
     await changed(["not a uri"]);
+    expect(stub.fileIndex.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("lists again when a deleted file's folder is gone too", async () => {
+    vi.spyOn(Logger, "warn").mockImplementation(() => {});
+    const { stub, changed } = setup();
+    stub.ide.listDir.mockImplementation(async (dir: string) => {
+      if (dir === "file:///workspace/old") {
+        throw new Error(`ENOENT: ${dir}`);
+      }
+      return [];
+    });
+    await changed(["file:///workspace/old/a.ts"]);
     expect(stub.fileIndex.refresh).toHaveBeenCalledTimes(1);
   });
 });
