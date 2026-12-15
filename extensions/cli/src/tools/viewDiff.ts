@@ -75,13 +75,11 @@ export const viewDiffTool: Tool = {
         return `Error: The specified path is not a git repository: ${repoPath}`;
       }
 
-      const { stdout, stderr } = await execPromise("git diff", {
+      // A failing git diff rejects; one that only warns, such as "LF will
+      // be replaced by CRLF" with core.autocrlf, still printed the diff
+      const { stdout } = await execPromise("git diff", {
         cwd: repoPath,
       });
-
-      if (stderr) {
-        return `Error executing git diff: ${stderr}`;
-      }
 
       if (!stdout.trim()) {
         return "No changes detected in the git repository.";

@@ -20,6 +20,8 @@ describe("Diff", () => {
     const git = (...args: string[]) =>
       execFileSync("git", args, { cwd: dir, stdio: "pipe" });
     git("init", "-q");
+    // On by default on Windows: git diff then warns on stderr and exits 0
+    git("config", "core.autocrlf", "true");
     fs.mkdirSync(path.join(dir, "src"));
     fs.writeFileSync(path.join(dir, "src", "a.ts"), "old\n");
     git("add", ".");
