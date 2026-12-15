@@ -140,8 +140,8 @@ Secret-like environment variables (API keys, tokens, passwords) are removed befo
     parsedArgs: Record<string, unknown>,
     options?: { strict?: boolean; cwd?: string },
   ): ToolPolicy => {
-    // Commands run in process.cwd(); strict mode follows the files they read
-    // through symlinks from there
+    // A command runs in process.cwd(), or in options.cwd after a leading cd;
+    // strict mode follows the files it reads through symlinks from there
     return evaluateTerminalCommandSecurity(
       basePolicy,
       parsedArgs.command as string,

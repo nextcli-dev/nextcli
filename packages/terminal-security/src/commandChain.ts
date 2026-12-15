@@ -165,10 +165,9 @@ const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 /**
  * The folder `cd dir` or `pushd dir` enters, when it names an existing path
  * inside `cwd` and outside `.git` (a file makes `cd` fail, which leaves the
- * shell in `cwd`),
- * read the way the shell will: symlinks followed, and a relative name taken
- * from `cwd` (the shell starts there without CDPATH, see
- * secureShellCommand). Only a name of letters, digits, `_`, `.`, `-`, spaces
+ * shell in `cwd`), read the way the shell will: symlinks followed, and a
+ * relative name taken from `cwd` (the shell starts there without CDPATH,
+ * see secureShellCommand). Only a name of letters, digits, `_`, `.`, `-`, spaces
  * and `/` that starts with none of `-`, a space or `//` qualifies: bash or
  * PowerShell reads anything else as more than a name (`~`, `$`, a glob, a
  * brace, the stack entries `-` and `+1`, PowerShell's `@HOME` splat and

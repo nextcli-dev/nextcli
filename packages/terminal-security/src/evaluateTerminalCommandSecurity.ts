@@ -1584,14 +1584,13 @@ function readArguments(baseCommand: string, args: string[]): string[] {
   if (baseCommand !== "grep") {
     return args;
   }
-  return args.filter((arg, index) => {
-    const isFilter = (word: string | undefined) =>
-      word !== undefined && /^--(exclude|include)/.test(word);
-    return (
+  const isFilter = (word: string | undefined) =>
+    word !== undefined && /^--(exclude|include)/.test(word);
+  return args.filter(
+    (arg, index) =>
       !isFilter(arg) &&
-      !(isFilter(args[index - 1]) && !args[index - 1].includes("="))
-    );
-  });
+      !(isFilter(args[index - 1]) && !args[index - 1].includes("=")),
+  );
 }
 
 function argumentPointsOutsideWorkspace(arg: string): boolean {
