@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.23.3](https://github.com/nextcli-dev/nextcli/compare/cli-v0.23.2...cli-v0.23.3) (2026-12-15)
+
+
+### Bug Fixes
+
+* **vscode:** search @ files on the extension host instead of a capped list ([#288](https://github.com/nextcli-dev/nextcli/issues/288)) ([d721f95](https://github.com/nextcli-dev/nextcli/commit/d721f95b91d5d834dcc033407ae1469391be9e9d))
+
+
+### Performance Improvements
+
+* **core:** check default ignores once per entry in walkDir ([#287](https://github.com/nextcli-dev/nextcli/issues/287)) ([2a6f61d](https://github.com/nextcli-dev/nextcli/commit/2a6f61d1194d0ad90d25b7e0ada3bf2c6ab7de50))
+
 ## [0.23.2](https://github.com/nextcli-dev/nextcli/compare/cli-v0.23.1...cli-v0.23.2) (2026-12-12)
 
 
