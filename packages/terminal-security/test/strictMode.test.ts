@@ -233,10 +233,45 @@ describe("evaluateTerminalCommandSecurity strict mode", () => {
   );
 
   it.each([
+    // The files to read come from a list file, not the line
+    "sort --files0-from=list.txt",
+    "sort --files0-from list.txt",
+    "sort --files0=list.txt",
+    "wc --files0-from=list.txt",
+    "wc --files=list.txt",
+    "du --files0-from=list.txt",
+    "find -files0-from list.txt -name x",
+    // Commands that print names, except through these options, which print
+    // a file's lines
+    "tree --fromfile .git/config",
+    "file -f .git/config",
+    "file -m .git/config a.txt",
+    "md5sum -c .git/config",
+    "wc -c .git/config",
+  ])("asks for %s, which can print a file the line doesn't name", (command) => {
+    expect(
+      evaluateTerminalCommandSecurity(allow, command, { strict: true }),
+    ).toBe(ask);
+  });
+
+  it.each([
+    "sort -u names.txt",
+    "wc -l src/a.ts",
+    "du -sh src",
+    "find . -name '*.ts'",
+    "file src/a.ts",
+    "md5sum package.json",
+  ])("still allows %s, which reads only the files it names", (command) => {
+    expect(
+      evaluateTerminalCommandSecurity(allow, command, { strict: true }),
+    ).toBe(allow);
+  });
+
+  it.each([
     "cat .github/workflows/ci.yml",
     "cat .gitignore",
     "ls .git",
-    "wc -c .git/config",
+    "stat .git/config",
     "find . -path ./.git -prune -o -name '*.ts' -print",
     "find . -not -path '*/.git/*' -name '*.ts'",
   ])(

@@ -1503,27 +1503,35 @@ const FILE_READ_COMMANDS = new Set([
 
 /**
  * File reading commands that print only names or metadata of the files they
- * are given, never their content, so reading inside `.git` is harmless
+ * are given, never their content, so reading inside `.git` is harmless. None
+ * has an option that prints a file's lines, as `file -f`, `tree --fromfile`
+ * and `md5sum -c` do; find's `-files0-from` asks (readsNamesFromFile).
  */
 const NAME_ONLY_COMMANDS = new Set([
-  "b2sum",
-  "cksum",
   "dir",
-  "file",
   "find",
   "ls",
-  "md5",
-  "md5sum",
   "readlink",
   "realpath",
-  "sha1sum",
-  "sha256sum",
-  "shasum",
   "stat",
   "test",
-  "tree",
-  "wc",
 ]);
+
+/**
+ * Whether a command takes the names of the files it reads from a file
+ * (`--files0-from`), so the files it reads aren't on the line: sort prints
+ * them, and wc, du and find print each name they can't open, which is the
+ * list file's text
+ */
+function readsNamesFromFile(baseCommand: string, args: string[]): boolean {
+  if (baseCommand === "find") {
+    return args.includes("-files0-from");
+  }
+  return (
+    ["sort", "wc", "du"].includes(baseCommand) &&
+    args.some((arg) => isLongOption(arg, "--files0-from", 3))
+  );
+}
 
 /** The path an argument names: the word, or the value of `--opt=value` */
 function argumentPath(arg: string): string | undefined {
@@ -1642,6 +1650,9 @@ function strictSafeCommandNeedsPermission(
   baseCommand: string,
   args: string[],
 ): boolean {
+  if (readsNamesFromFile(baseCommand, args)) {
+    return true;
+  }
   if (
     FILE_READ_COMMANDS.has(baseCommand) &&
     (args.some(argumentPointsOutsideWorkspace) ||
