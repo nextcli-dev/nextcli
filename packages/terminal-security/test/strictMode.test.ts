@@ -351,6 +351,45 @@ describe("evaluateTerminalCommandSecurity strict mode", () => {
   });
 
   it.each([
+    "cat .g*/config",
+    "cat .gi?/config",
+    "cat .[g]it/config",
+    "cat .[!x]it/config",
+    "cat .[[:alpha:]]it/config",
+    "head .git*/config",
+    "cat .{git,x}/config",
+    "cat {.git,x}/config",
+    "cat .{f..h}it/config",
+    "cat {/etc/passwd,x}",
+    "head {~,x}/.aws/credentials",
+    "cat {..,x}/secret",
+    "cat .*/secret",
+  ])(
+    "asks for %s, which the shell expands into .git or out of the workspace",
+    (command) => {
+      expect(
+        evaluateTerminalCommandSecurity(allow, command, { strict: true }),
+      ).toBe(ask);
+    },
+  );
+
+  it.each([
+    "cat .github/*.yml",
+    "cat *.md",
+    "cat .env.*",
+    "cat src/{a,b}.ts",
+    "grep -rn '.*Error' src",
+    "grep -E 'a{2,3}' src/a.ts",
+    "jq '.[] | .name' package.json",
+    "jq '{a: .x, b: .y}' package.json",
+    "find . -name '.*' -type f",
+  ])("still allows %s, whose expansions stay in the workspace", (command) => {
+    expect(
+      evaluateTerminalCommandSecurity(allow, command, { strict: true }),
+    ).toBe(allow);
+  });
+
+  it.each([
     "grep -rn --exclude-dir=node_modules TODO .git",
     "grep --include=*.ts extraheader .git/config",
   ])("asks for %s, which still names .git as a file to read", (command) => {

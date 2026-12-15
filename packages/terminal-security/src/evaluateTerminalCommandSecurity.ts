@@ -1402,7 +1402,160 @@ export function isGitInternalPath(path: string): boolean {
   // The names Windows resolves to `.git`, as Git's core.protectNTFS reads
   // them: any case (`.Git`, also on macOS), trailing dots and spaces
   // (`.git.`, `.git `), the 8.3 short name `git~1`, and a stream (`.git::$x`)
-  return /(^|[\\/])(\.git|git~1)[. ]*([\\/:]|$)/i.test(path);
+  return expandsToAny(
+    path,
+    (word) =>
+      /(^|[\\/])(\.git|git~1)[. ]*([\\/:]|$)/i.test(word) ||
+      word.split("/").some((part) => globMatches(part, ".git")),
+  );
+}
+
+/**
+ * Whether a word the shell can expand names a path `test` accepts. The
+ * parser keeps a word as written, but bash expands braces first
+ * (`.{git,x}/config` is `.git/config .x/config`, `{~,x}/.ssh` is `~/.ssh
+ * x/.ssh`, and zsh writes `> .{git,}/config` to both files), and then
+ * globs, which `test` checks with globMatches. A word with more than 256
+ * expansions counts as a match.
+ */
+function expandsToAny(word: string, test: (word: string) => boolean) {
+  const words = braceExpansions(word, 256);
+  return words === undefined || words.some(test);
+}
+
+/**
+ * The words bash's brace expansion makes of `word`, or undefined past
+ * `limit`. A letter sequence (`{f..h}`) gives each letter; a number
+ * sequence gives `0`, since digits can't spell `.git`, `..` or `~`.
+ */
+function braceExpansions(word: string, limit: number): string[] | undefined {
+  const done: string[] = [];
+  const pending = [word];
+  while (pending.length > 0) {
+    const current = pending.pop() as string;
+    const group = firstBraceGroup(current);
+    if (group === undefined) {
+      done.push(current);
+    } else {
+      for (const alternative of group.alternatives) {
+        pending.push(
+          current.slice(0, group.start) +
+            alternative +
+            current.slice(group.end + 1),
+        );
+      }
+    }
+    if (done.length + pending.length > limit) {
+      return undefined;
+    }
+  }
+  return done;
+}
+
+/**
+ * The first `{...}` that bash expands: one with a comma outside any inner
+ * braces, or a sequence. `${VAR}` and `{x}` stay as written.
+ */
+function firstBraceGroup(
+  word: string,
+): { start: number; end: number; alternatives: string[] } | undefined {
+  for (
+    let start = word.indexOf("{");
+    start !== -1;
+    start = word.indexOf("{", start + 1)
+  ) {
+    if (word[start - 1] === "$") {
+      continue;
+    }
+    let depth = 0;
+    let end = -1;
+    const commas: number[] = [];
+    for (let i = start; i < word.length && end === -1; i++) {
+      if (word[i] === "{") {
+        depth++;
+      } else if (word[i] === "}" && --depth === 0) {
+        end = i;
+      } else if (word[i] === "," && depth === 1) {
+        commas.push(i);
+      }
+    }
+    if (end === -1) {
+      continue;
+    }
+    if (commas.length > 0) {
+      const bounds = [start, ...commas, end];
+      return {
+        start,
+        end,
+        alternatives: commas
+          .concat(end)
+          .map((bound, index) => word.slice(bounds[index] + 1, bound)),
+      };
+    }
+    const sequence =
+      /^(?:([a-z])\.\.([a-z])|-?\d+\.\.-?\d+)(?:\.\.-?\d+)?$/i.exec(
+        word.slice(start + 1, end),
+      );
+    if (sequence) {
+      const [from, to] = [sequence[1], sequence[2]].map((letter) =>
+        letter?.charCodeAt(0),
+      );
+      const alternatives =
+        from === undefined || to === undefined
+          ? ["0"]
+          : Array.from({ length: Math.abs(to - from) + 1 }, (_, index) =>
+              String.fromCharCode(Math.min(from, to) + index),
+            );
+      return { start, end, alternatives };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Whether `part`, one path component with a glob character, can match the
+ * dot name `name` (`.git`, `..`). Like bash and zsh without dotglob, only a
+ * glob that starts with a dot matches one: `.g*` and `.[g]it` match `.git`,
+ * `*` and `[.]git` don't. Case is ignored, as for a `.git` written out.
+ */
+function globMatches(part: string, name: string): boolean {
+  if (!part.startsWith(".") || !/[*?[]/.test(part)) {
+    return false;
+  }
+  let source = "";
+  for (let i = 0; i < part.length; i++) {
+    const char = part[i];
+    if (char === "*") {
+      source += "[^]*";
+    } else if (char === "?") {
+      source += "[^]";
+    } else if (char === "[") {
+      const negated = part[i + 1] === "!" || part[i + 1] === "^";
+      const first = i + (negated ? 2 : 1);
+      // A `]` right after the opening is a member, not the end
+      const close = part.indexOf("]", first + 1);
+      if (close === -1) {
+        source += "\\[";
+        continue;
+      }
+      const members = part.slice(first, close);
+      if (/\[[:=.]/.test(members)) {
+        // A class such as [[:alpha:]]: anything from here on
+        source += "[^]*";
+        break;
+      }
+      source += `[${negated ? "^" : ""}${members.replace(/[\\\]^]/g, "\\$&")}]`;
+      i = close;
+    } else {
+      source += char.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+    }
+  }
+  try {
+    return new RegExp(`^${source}$`, "i").test(name);
+  } catch {
+    // A range such as [z-a]
+    return true;
+  }
 }
 
 const REDIRECT_OPERATORS = [">", ">>", ">&", "<", "<&"];
@@ -1459,14 +1612,18 @@ function isOutsideWorkspacePath(path: string): boolean {
   if (HARMLESS_WRITE_TARGETS.includes(path)) {
     return false;
   }
-  return (
-    path.startsWith("/") ||
-    path.startsWith("~") ||
-    /^\$\{?(HOME|USERPROFILE)\b/.test(path) ||
-    /^%(USERPROFILE|APPDATA|SYSTEMROOT|WINDIR)%/i.test(path) ||
-    /^[a-z]:[\\/]/i.test(path) ||
-    path.startsWith("\\\\") ||
-    /(^|[\\/])\.\.([\\/]|$)/.test(path)
+  // bash before 5.2 expands `.*` to `..` as well
+  return expandsToAny(
+    path,
+    (word) =>
+      word.startsWith("/") ||
+      word.startsWith("~") ||
+      /^\$\{?(HOME|USERPROFILE)\b/.test(word) ||
+      /^%(USERPROFILE|APPDATA|SYSTEMROOT|WINDIR)%/i.test(word) ||
+      /^[a-z]:[\\/]/i.test(word) ||
+      word.startsWith("\\\\") ||
+      /(^|[\\/])\.\.([\\/]|$)/.test(word) ||
+      word.split("/").some((part) => globMatches(part, "..")),
   );
 }
 
@@ -1575,12 +1732,30 @@ function argumentPath(arg: string): string | undefined {
   return arg;
 }
 
+/** find tests whose value is a pattern for names, not a file */
+const FIND_PATTERN_TESTS = new Set([
+  "-name",
+  "-iname",
+  "-path",
+  "-ipath",
+  "-wholename",
+  "-iwholename",
+  "-regex",
+  "-iregex",
+  "-lname",
+  "-ilname",
+]);
+
 /**
  * The arguments of a command that can name a file it reads: all of them,
- * except the globs grep's --exclude, --exclude-dir and --include take
+ * except the patterns find's -name and -path take (`-name '.*'`) and the
+ * globs grep's --exclude, --exclude-dir and --include take
  * (`--exclude-dir=.git` keeps grep out of `.git`)
  */
 function readArguments(baseCommand: string, args: string[]): string[] {
+  if (baseCommand === "find") {
+    return args.filter((_, index) => !FIND_PATTERN_TESTS.has(args[index - 1]));
+  }
   if (baseCommand !== "grep") {
     return args;
   }

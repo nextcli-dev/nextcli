@@ -2015,6 +2015,34 @@ describe("build and test commands follow the tool policy (#10512)", () => {
     );
   });
 
+  // The shell expands braces and globs before the command runs, so the
+  // checks look at what a word expands to, not only at the word
+  it.each([
+    "tee .{git,x}/config",
+    "cp hook.sh {,.git/hooks/}",
+    "echo x > .{git,}/config",
+    "touch .g{h..j}t/hooks/x",
+    "tee {~/.bashrc,x}",
+    "echo x > {~/.bashrc,}",
+    "cp a {..,x}/b",
+    "touch .*/b",
+  ])(
+    "still asks for %s, which the shell expands into .git or out of the workspace",
+    (command) => {
+      expect(evaluateTerminalCommandSecurity(AUTO, command)).toBe(ASK);
+    },
+  );
+
+  it.each([
+    "cp a src/{x,y}/",
+    "touch src/{a..c}.ts",
+    "mkdir -p dist/{esm,cjs}",
+    "cp .github/*.yml backup/",
+    "touch .env.{local,test}",
+  ])("keeps %s automatic, which expands to workspace paths", (command) => {
+    expect(evaluateTerminalCommandSecurity(AUTO, command)).toBe(AUTO);
+  });
+
   it("still disables catastrophic commands chained to unknown ones", () => {
     expect(evaluateTerminalCommandSecurity(AUTO, "pytest && rm -rf /")).toBe(
       "disabled",
