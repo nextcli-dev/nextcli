@@ -84,8 +84,9 @@ import { performAuth, removeMCPAuth } from "./context/mcp/MCPOauth";
 import { myersDiff } from "./diff/myers";
 import { ApplyAbortManager } from "./edit/applyAbortManager";
 import { streamDiffLines } from "./edit/streamDiffLines";
-import { shouldIgnore } from "./indexing/shouldIgnore";
+import { matchesIgnoreRules, shouldIgnore } from "./indexing/shouldIgnore";
 import { walkDirCache } from "./indexing/walkDir";
+import { WorkspaceFileIndex } from "./indexing/workspaceFileIndex";
 import { LLMLogger } from "./llm/logger";
 import {
   readStoredModelSettings,
@@ -109,10 +110,13 @@ import {
 } from "./util/telemetry/coreTelemetry";
 
 const LEGACY_DATA_CHECK_DELAY_MS = 30_000;
+/** Past this many ignore checks for one batch of changed files, list the workspace again */
+const MAX_IGNORE_CHECKS = 50;
 
 export class Core {
   configHandler: ConfigHandler;
   codeBaseIndexer: CodebaseIndexer;
+  private fileIndex: WorkspaceFileIndex;
   completionProvider: CompletionProvider;
   nextEditProvider: NextEditProvider;
   private globalContext = new GlobalContext();
@@ -185,6 +189,9 @@ export class Core {
         this.messenger,
         this.globalContext.get("indexingPaused"),
       );
+
+      this.fileIndex = new WorkspaceFileIndex(this.ide);
+      void this.fileIndex.refresh();
 
       this.configHandler.onConfigUpdate((result) => {
         // Opt-in OpenTelemetry metrics to the user's own OTLP endpoint
@@ -596,6 +603,17 @@ export class Core {
       }
     });
 
+    on("context/searchFiles", async ({ data }) => {
+      if (data.waitForFiles) {
+        await this.fileIndex.firstListing();
+      }
+      return this.fileIndex.search(
+        data.query,
+        data.limit,
+        await this.ide.getOpenFiles(),
+      );
+    });
+
     on("context/getContextItems", this.getContextItems.bind(this));
 
     on("context/getSymbolsForFiles", async (msg) => {
@@ -853,11 +871,12 @@ export class Core {
     });
 
     on("index/forceReIndex", async ({ data }) => {
+      walkDirCache.invalidate();
+      this.fileIndex.refreshSoon();
       const { config } = await this.configHandler.loadConfig();
       if (!config || config.disableIndexing) {
         return; // TODO silent in case of commands?
       }
-      walkDirCache.invalidate();
       if (data?.shouldClearIndexes) {
         await this.codeBaseIndexer.clearIndexes();
       }
@@ -881,6 +900,7 @@ export class Core {
 
     // File changes - TODO - remove remaining logic for these from IDEs where possible
     on("files/changed", this.handleFilesChanged.bind(this));
+    on("files/workspaceChanged", this.handleWorkspaceFilesChanged.bind(this));
     const refreshIfNotIgnored = async (uris: string[]) => {
       const toRefresh: string[] = [];
       for (const uri of uris) {
@@ -895,9 +915,6 @@ export class Core {
         }
       }
       if (toRefresh.length > 0) {
-        this.messenger.send("refreshSubmenuItems", {
-          providers: ["file"],
-        });
         const { config } = await this.configHandler.loadConfig();
         if (config && !config.disableIndexing) {
           await this.codeBaseIndexer.refreshCodebaseIndexFiles(toRefresh);
@@ -911,6 +928,7 @@ export class Core {
       }
 
       walkDirCache.invalidate();
+      this.fileIndex.refreshSoon();
       void refreshIfNotIgnored(data.uris).catch((e) =>
         Logger.error(`Failed to refresh created files: ${e}`),
       );
@@ -948,6 +966,7 @@ export class Core {
       }
 
       walkDirCache.invalidate();
+      this.fileIndex.refreshSoon();
       void refreshIfNotIgnored(data.uris).catch((e) =>
         Logger.error(`Failed to refresh deleted files: ${e}`),
       );
@@ -1316,6 +1335,72 @@ export class Core {
       }),
     );
     void this.configHandler.reloadConfig("Autocomplete model added");
+  }
+
+  /**
+   * Files created or deleted where the editor's own events don't see them:
+   * by git, the terminal or the agent. Lists the workspace again for @ file
+   * search unless every one of them is ignored.
+   */
+  private async handleWorkspaceFilesChanged({
+    data,
+  }: Message<{ uris: string[] }>): Promise<void> {
+    if (await this.allIgnored(data.uris)) {
+      return;
+    }
+    walkDirCache.invalidate();
+    this.fileIndex.refreshSoon();
+  }
+
+  /**
+   * Whether every one of the files is ignored. Build output lands in a few
+   * ignored folders, so each folder is checked once, shallowest first, and
+   * a file only when its folder isn't ignored. Gives up after
+   * MAX_IGNORE_CHECKS checks.
+   */
+  private async allIgnored(uris: string[]): Promise<boolean> {
+    const dirs = await this.ide.getWorkspaceDirs();
+    const isIgnored = (uri: string) =>
+      // A file that can't be checked, e.g. one deleted with its folder,
+      // may still be in the list
+      matchesIgnoreRules(uri, this.ide, dirs).catch((e) => {
+        Logger.warn(`Couldn't check ${uri} against the ignore files: ${e}`);
+        return false;
+      });
+
+    const byFolder = new Map<string, string[]>();
+    for (const uri of uris) {
+      const folder = uri.slice(0, uri.lastIndexOf("/"));
+      const files = byFolder.get(folder);
+      if (files) {
+        files.push(uri);
+      } else {
+        byFolder.set(folder, [uri]);
+      }
+    }
+    const ignoredFolders: string[] = [];
+    let checks = 0;
+    const shallowestFirst = [...byFolder.keys()].sort(
+      (a, b) => a.length - b.length,
+    );
+    for (const folder of shallowestFirst) {
+      if (ignoredFolders.some((ignored) => folder.startsWith(`${ignored}/`))) {
+        continue;
+      }
+      if (++checks > MAX_IGNORE_CHECKS) {
+        return false;
+      }
+      if (await isIgnored(folder)) {
+        ignoredFolders.push(folder);
+        continue;
+      }
+      for (const uri of byFolder.get(folder)!) {
+        if (++checks > MAX_IGNORE_CHECKS || !(await isIgnored(uri))) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   private async handleFilesChanged({

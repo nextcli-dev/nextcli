@@ -42,6 +42,7 @@ export const WEBVIEW_TO_CORE_PASS_THROUGH: (keyof ToCoreFromWebviewProtocol)[] =
     "context/getContextItems",
     "context/getSymbolsForFiles",
     "context/loadSubmenuItems",
+    "context/searchFiles",
     "autocomplete/complete",
     "autocomplete/cancel",
     "autocomplete/accept",

@@ -54,6 +54,7 @@ import {
 import { fireAndForget } from "../util/errorHandling";
 import { FileSearch } from "../util/FileSearch";
 import { VsCodeIdeUtils } from "../util/ideUtils";
+import { watchWorkspaceFiles } from "../util/workspaceFileWatcher";
 import { VsCodeIde } from "../VsCodeIde";
 
 import { ConfigYamlDocumentLinkProvider } from "./ConfigYamlDocumentLinkProvider";
@@ -512,6 +513,14 @@ export class VsCodeExtension {
         uris: event.files.map((uri) => uri.toString()),
       });
     });
+
+    // onDidCreateFiles and onDidDeleteFiles only see the editor's own file
+    // operations; @ file search also needs what git, the terminal and the agent do
+    context.subscriptions.push(
+      watchWorkspaceFiles((uris) =>
+        this.core.invoke("files/workspaceChanged", { uris }),
+      ),
+    );
 
     vscode.workspace.onDidChangeWorkspaceFolders(async (event) => {
       const dirs = vscode.workspace.workspaceFolders?.map(
