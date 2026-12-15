@@ -324,9 +324,12 @@ function evaluateTokens(
           );
         }
         if (typeof target === "string") {
+          const reads = op === "<" || op === "<&";
           if (
-            op !== "<" &&
-            op !== "<&" &&
+            // Strict mode reads a file given with `<` as it reads one named
+            // on the line: not outside the workspace or inside `.git`
+            // (cat < .git/config)
+            (!reads || mode.strict) &&
             // An empty target is a variable that expanded to nothing here
             // (`> $F`), so it could be any file
             (target === "" ||

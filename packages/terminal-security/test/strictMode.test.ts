@@ -287,6 +287,31 @@ describe("evaluateTerminalCommandSecurity strict mode", () => {
   );
 
   it.each([
+    "cat < .git/config",
+    "cat <.git/config",
+    "sort < .git/config",
+    "wc -l < .git/config",
+    "cat < /etc/passwd",
+    "head -5 < ~/.ssh/id_rsa",
+    "cat 0< ../secrets.txt",
+  ])("asks for %s, which reads a file with <", (command) => {
+    expect(
+      evaluateTerminalCommandSecurity(allow, command, { strict: true }),
+    ).toBe(ask);
+  });
+
+  it.each([
+    "cat < src/a.ts",
+    "wc -l < src/a.ts",
+    "git log -1 < /dev/null",
+    "sort <&0",
+  ])("still allows %s, which reads a workspace file with <", (command) => {
+    expect(
+      evaluateTerminalCommandSecurity(allow, command, { strict: true }),
+    ).toBe(allow);
+  });
+
+  it.each([
     "sort -u names.txt",
     "diff -u a.txt b.txt",
     "diff --report-identical-files a.txt b.txt",

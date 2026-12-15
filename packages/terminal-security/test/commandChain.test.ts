@@ -360,6 +360,32 @@ describe("read-only lines on Automatic", () => {
   });
 });
 
+describe("a read with < in a chain", () => {
+  // A command of the chain is checked without its redirect, so the check of
+  // the line around the commands is what sees `<`
+  it("asks when it reads inside .git or outside the workspace", () => {
+    for (const line of [
+      "git status && cat < .git/config",
+      "git status; sort < /etc/passwd",
+    ]) {
+      expect(
+        isTrustedTerminalCommand(line, ["cat*", "sort*"], AUTO, IN_WS),
+      ).toBe(false);
+    }
+  });
+
+  it("runs one that reads a workspace file", () => {
+    expect(
+      isTrustedTerminalCommand(
+        "git status && wc -l < sub/a.txt",
+        [],
+        AUTO,
+        IN_WS,
+      ),
+    ).toBe(true);
+  });
+});
+
 describe("trustedCommandRulesToRemember", () => {
   it("remembers each command that isn't trusted yet", () => {
     expect(
