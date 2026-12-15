@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import path from "node:path";
+
 import {
   classifyDestructiveCommand,
   normalizeCommandName,
@@ -32,10 +35,23 @@ export interface EvaluateOptions {
    * commands that change files can opt in.
    */
   strict?: boolean;
+  /**
+   * The directory the command runs in. In strict mode, a file the command
+   * reads is then followed through symlinks, and one that leads out of
+   * `cwd` or into its `.git` asks (a committed `notes` → `.git/config`).
+   * Without it, only the path as written is checked.
+   */
+  cwd?: string;
 }
 
 interface Mode {
   strict: boolean;
+  /**
+   * The directories the command may run in (EvaluateOptions.cwd, or each
+   * folder a chain's commands run in): a file it reads is followed through
+   * symlinks from each
+   */
+  cwds: readonly string[];
   /** Check only the line around its commands; see evaluateLineStructure */
   structureOnly?: boolean;
 }
@@ -63,7 +79,10 @@ export function evaluateTerminalCommandSecurity(
   command: string | null | undefined,
   options?: EvaluateOptions,
 ): ToolPolicy {
-  return evaluate(basePolicy, command, { strict: options?.strict === true });
+  return evaluate(basePolicy, command, {
+    strict: options?.strict === true,
+    cwds: options?.cwd === undefined ? [] : [options.cwd],
+  });
 }
 
 /**
@@ -77,12 +96,18 @@ export function evaluateTerminalCommandSecurity(
  *
  * A redirect that writes a file asks, as in strict mode, wherever it points:
  * `> out.txt` follows a symlink the line can't show, or one an earlier
- * command of the line creates. `/dev/null` and `2>&1` write no file.
+ * command of the line creates. `/dev/null` and `2>&1` write no file. A file
+ * read with `<` is followed through symlinks from each of `cwds`, the
+ * folders the line's commands run in.
  */
-export function evaluateLineStructure(command: string): ToolPolicy {
+export function evaluateLineStructure(
+  command: string,
+  cwds: readonly string[] = [],
+): ToolPolicy {
   return evaluate("allowedWithoutPermission", command, {
     strict: true,
     structureOnly: true,
+    cwds,
   });
 }
 
@@ -334,7 +359,9 @@ function evaluateTokens(
             // (`> $F`), so it could be any file
             (target === "" ||
               isOutsideWorkspacePath(target) ||
-              isGitInternalPath(target))
+              isGitInternalPath(target) ||
+              (reads &&
+                mode.cwds.some((cwd) => leadsOutOfReach(target, cwd, false))))
           ) {
             mostRestrictivePolicy = getMostRestrictive(
               mostRestrictivePolicy,
@@ -388,7 +415,7 @@ function evaluateTokens(
       const nestedPolicy = evaluateTerminalCommandSecurity(
         basePolicy,
         subCmd,
-        mode.strict ? { strict: true } : undefined,
+        mode.strict ? { strict: true, cwd: mode.cwds[0] } : undefined,
       );
       mostRestrictivePolicy = getMostRestrictive(
         mostRestrictivePolicy,
@@ -567,7 +594,10 @@ function evaluateSingleCommand(
   // but that run repo code or write files (npm run, make, cargo, tar, git
   // branch, git log --output=) need permission. Read-only ones stay approved.
   if (isSafeCommand(baseCommand, args)) {
-    if (mode.strict && strictSafeCommandNeedsPermission(baseCommand, args)) {
+    if (
+      mode.strict &&
+      strictSafeCommandNeedsPermission(baseCommand, args, mode.cwds)
+    ) {
       return "allowedWithPermission";
     }
     return "allowedWithoutPermission";
@@ -1576,6 +1606,40 @@ function argumentPointsIntoGit(arg: string): boolean {
 }
 
 /**
+ * Whether a file a command reads in `cwd` leads, through symlinks, out of
+ * `cwd` or into its `.git` folder: a committed link `notes` → `.git/config`
+ * or `~/.docker/config.json`, or a folder link on the way. A name-only
+ * command may read in `.git`. A path that doesn't exist reads nothing.
+ */
+function leadsOutOfReach(
+  file: string,
+  cwd: string,
+  nameOnly: boolean,
+): boolean {
+  let relative: string;
+  try {
+    const root = fs.realpathSync(cwd);
+    relative = path.relative(root, fs.realpathSync(path.resolve(root, file)));
+  } catch {
+    return false;
+  }
+  return (
+    path.isAbsolute(relative) ||
+    relative.split(path.sep)[0] === ".." ||
+    (!nameOnly && isGitInternalPath(relative))
+  );
+}
+
+function argumentLeadsOutOfReach(
+  arg: string,
+  cwds: readonly string[],
+  nameOnly: boolean,
+): boolean {
+  const file = argumentPath(arg);
+  return !!file && cwds.some((cwd) => leadsOutOfReach(file, cwd, nameOnly));
+}
+
+/**
  * Whether `arg` is the long option `name` or an abbreviation of it at least
  * `min` characters long, as getopt_long and git's option parser accept
  * (`--out` for `--output`)
@@ -1656,6 +1720,7 @@ const GIT_BRANCH_LISTING_OPTIONS = new Set([
 function strictSafeCommandNeedsPermission(
   baseCommand: string,
   args: string[],
+  cwds: readonly string[],
 ): boolean {
   if (readsNamesFromFile(baseCommand, args)) {
     return true;
@@ -1677,11 +1742,12 @@ function strictSafeCommandNeedsPermission(
     return true;
   }
   const reads = readArguments(baseCommand, args);
+  const nameOnly = NAME_ONLY_COMMANDS.has(baseCommand);
   if (
     FILE_READ_COMMANDS.has(baseCommand) &&
     (reads.some(argumentPointsOutsideWorkspace) ||
-      (!NAME_ONLY_COMMANDS.has(baseCommand) &&
-        reads.some(argumentPointsIntoGit)))
+      (!nameOnly && reads.some(argumentPointsIntoGit)) ||
+      reads.some((arg) => argumentLeadsOutOfReach(arg, cwds, nameOnly)))
   ) {
     return true;
   }
@@ -1704,7 +1770,8 @@ function strictSafeCommandNeedsPermission(
         arg === "--output" ||
         arg.startsWith("--output=") ||
         argumentPointsOutsideWorkspace(arg) ||
-        argumentPointsIntoGit(arg),
+        argumentPointsIntoGit(arg) ||
+        argumentLeadsOutOfReach(arg, cwds, false),
     );
   }
   return (

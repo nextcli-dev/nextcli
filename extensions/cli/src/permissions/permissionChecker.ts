@@ -434,7 +434,7 @@ function decide(
     const evaluatedPolicy = tool.evaluateToolCallPolicy(
       basePolicy,
       toolCall.arguments,
-      { strict },
+      { strict, cwd: member?.cwd },
     );
 
     // If dynamic evaluation says disabled, that ALWAYS takes precedence

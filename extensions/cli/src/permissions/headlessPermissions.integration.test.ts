@@ -1,3 +1,9 @@
+import fs from "fs";
+import os from "os";
+import path from "path";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
 import {
   getServiceSync,
   initializeServices,
@@ -13,6 +19,7 @@ import {
 } from "./defaultPolicies.js";
 import { checkToolPermission } from "./permissionChecker.js";
 import { resolvePermissionPrecedence } from "./precedenceResolver.js";
+import { parseToolPattern } from "./toolPattern.js";
 
 const DEFAULT_TOOL_POLICIES = getDefaultToolPolicies();
 
@@ -318,5 +325,68 @@ describe("Headless Permissions Integration", () => {
         ).permission,
       ).toBe("exclude");
     });
+  });
+});
+
+// A committed link reads a file the line doesn't name: .git/config, which
+// can hold a CI checkout's token, or a file outside the working directory
+describe("headless Bash reads through a symlink", () => {
+  let dir: string;
+  let repo: string;
+
+  beforeEach(() => {
+    dir = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "headless-links-")),
+    );
+    repo = path.join(dir, "repo");
+    fs.mkdirSync(path.join(repo, ".git"), { recursive: true });
+    fs.mkdirSync(path.join(repo, "sub"));
+    fs.mkdirSync(path.join(dir, "other"));
+    fs.writeFileSync(path.join(repo, ".git", "config"), "[http]\n");
+    fs.writeFileSync(path.join(repo, "sub", "a.txt"), "x");
+    fs.writeFileSync(path.join(dir, "other", "key"), "secret");
+    const dirLink = process.platform === "win32" ? "junction" : "dir";
+    fs.symlinkSync(
+      path.join(repo, ".git"),
+      path.join(repo, "sub", "docs"),
+      dirLink,
+    );
+    fs.symlinkSync(path.join(dir, "other"), path.join(repo, "out"), dirLink);
+    vi.spyOn(process, "cwd").mockReturnValue(repo);
+  });
+
+  afterEach(() => {
+    vi.mocked(process.cwd).mockRestore();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  // An operator's --allow "Bash(cd*)" lets a line start with a cd; the
+  // commands after it are still checked strictly, from the folder it enters
+  const bash = (command: string) =>
+    checkToolPermission(
+      { name: "Bash", arguments: { command } },
+      {
+        policies: [
+          { ...parseToolPattern("Bash(cd*)", "allow"), origin: "flag" },
+          ...getDefaultToolPolicies(true),
+        ],
+        unattended: true,
+      },
+    ).permission;
+
+  it.each([
+    "cat out/key",
+    "head -1 sub/docs/config",
+    "cd sub && cat docs/config",
+    "cd sub && git status && cat < docs/config",
+  ])("asks for %j", (command) => {
+    expect(bash(command)).toBe("ask");
+  });
+
+  it("runs reads that stay in the working directory", () => {
+    expect(bash("cat sub/a.txt")).toBe("allow");
+    expect(bash("cd sub && cat a.txt | head -1")).toBe("allow");
+    expect(bash("cd sub && wc -l < a.txt")).toBe("allow");
+    expect(bash("ls sub/docs")).toBe("allow");
   });
 });

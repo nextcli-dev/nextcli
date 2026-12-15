@@ -1,4 +1,8 @@
-import { describe, expect, it } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { afterAll, describe, expect, it } from "vitest";
 
 import { evaluateTerminalCommandSecurity } from "../src/index.js";
 
@@ -368,6 +372,81 @@ describe("evaluateTerminalCommandSecurity strict mode", () => {
       expect(
         evaluateTerminalCommandSecurity(allow, command, { strict: true }),
       ).toBe(allow);
+    },
+  );
+});
+
+// A workspace with .git and a folder outside it, and the links a commit can
+// add: to .git, to the outside folder, to a folder inside, and to
+// .git/config. A folder link is a junction on Windows, where a file symlink
+// needs a privilege.
+describe("strict mode with the directory the command runs in", () => {
+  const allow = "allowedWithoutPermission";
+  const ask = "allowedWithPermission";
+  const TMP = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "strict-links-")),
+  );
+  const WS = path.join(TMP, "ws");
+  const OUTSIDE = path.join(TMP, "outside");
+  for (const dir of [path.join(WS, ".git"), path.join(WS, "src"), OUTSIDE]) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  fs.writeFileSync(
+    path.join(WS, ".git/config"),
+    "[http]\n\textraheader = AUTHORIZATION: basic x\n",
+  );
+  fs.writeFileSync(path.join(WS, "src/a.ts"), "x\n");
+  fs.writeFileSync(path.join(OUTSIDE, "secret.txt"), "x\n");
+  const DIR_LINK = process.platform === "win32" ? "junction" : "dir";
+  fs.symlinkSync(path.join(WS, ".git"), path.join(WS, "docs-git"), DIR_LINK);
+  fs.symlinkSync(OUTSIDE, path.join(WS, "docs-out"), DIR_LINK);
+  fs.symlinkSync(path.join(WS, "src"), path.join(WS, "docs-src"), DIR_LINK);
+  let fileLinks = true;
+  try {
+    fs.symlinkSync(path.join(WS, ".git/config"), path.join(WS, "notes"));
+  } catch {
+    fileLinks = false;
+  }
+  afterAll(() => fs.rmSync(TMP, { recursive: true, force: true }));
+
+  const strict = (command: string) =>
+    evaluateTerminalCommandSecurity(allow, command, { strict: true, cwd: WS });
+
+  it.each([
+    "cat docs-git/config",
+    "cat ./docs-git/config",
+    "grep extraheader docs-git/config",
+    "grep --file=docs-git/config src/a.ts",
+    "sed -n 1,5p docs-git/config",
+    "cat < docs-git/config",
+    "cat docs-out/secret.txt",
+    "head -5 docs-out/secret.txt",
+    "ls docs-out",
+    "git blame --contents docs-out/secret.txt src/a.ts",
+  ])(
+    "asks for %s, which a link takes into .git or out of the workspace",
+    (command) => {
+      expect(strict(command)).toBe(ask);
+    },
+  );
+
+  it.skipIf(!fileLinks)("asks for a file link to .git/config", () => {
+    expect(strict("cat notes")).toBe(ask);
+    expect(strict("wc -l < notes")).toBe(ask);
+  });
+
+  it.each([
+    "cat src/a.ts",
+    "cat docs-src/a.ts",
+    "cat < docs-src/a.ts",
+    "ls docs-git",
+    "cat missing.txt",
+    "git log -3 -- src",
+    "grep -rn TODO src",
+  ])(
+    "still allows %s, which stays in the workspace or reads only names",
+    (command) => {
+      expect(strict(command)).toBe(allow);
     },
   );
 });

@@ -395,6 +395,35 @@ describe("a read with < in a chain", () => {
   });
 });
 
+describe("a read with < through a link in a chain", () => {
+  fs.writeFileSync(path.join(WS, ".git", "config"), "x");
+  fs.writeFileSync(path.join(OUTSIDE, "key"), "x");
+  fs.writeFileSync(path.join(WS, "sub", "a.txt"), "x");
+  fs.symlinkSync(path.join(WS, ".git"), path.join(WS, "sub", "docs"), DIR_LINK);
+
+  it.each([
+    "git status && cat < link-git/config",
+    "git status && wc -l < link-out/key",
+    // From the folder the cd enters
+    "cd sub && cat < docs/config",
+  ])("asks for %j", (line) => {
+    expect(
+      isTrustedTerminalCommand(line, ["cat*", "wc*", "cd*"], AUTO, IN_WS),
+    ).toBe(false);
+  });
+
+  it("runs one through a link that stays in the workspace", () => {
+    expect(
+      isTrustedTerminalCommand(
+        "git status && wc -l < link-sub/a.txt",
+        [],
+        AUTO,
+        IN_WS,
+      ),
+    ).toBe(true);
+  });
+});
+
 describe("trustedCommandRulesToRemember", () => {
   it("remembers each command that isn't trusted yet", () => {
     expect(
@@ -503,6 +532,17 @@ describe("isValidCommandRule", () => {
 });
 
 describe("chainCommands", () => {
+  it("gives each command the directory it runs in", () => {
+    const cwds = (line: string, options?: { cwd: string }) =>
+      chainCommands(line, options)?.map((command) => command.cwd);
+    const SUB = path.join(WS, "sub");
+    expect(cwds("cd sub && cat a.txt | head", IN_WS)).toEqual([WS, SUB, SUB]);
+    // A link is followed, as the shell does
+    expect(cwds("cd link-sub && cat a.txt", IN_WS)).toEqual([WS, SUB]);
+    expect(cwds("git status && cat a.txt", IN_WS)).toEqual([WS, WS]);
+    expect(cwds("git status && cat a.txt")).toEqual([undefined, undefined]);
+  });
+
   it("lists a wrapper and the command it runs", () => {
     expect(chainCommands("timeout 60 npm test")?.map((c) => c.text)).toEqual([
       "timeout 60 npm test",
