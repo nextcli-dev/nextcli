@@ -1714,7 +1714,7 @@ function isReadOnlyTextCommand(baseCommand: string, args: string[]): boolean {
         (arg) => arg.startsWith("--pre") || arg.startsWith("--hostname-bin"),
       );
     case "tree":
-      // -o writes a file, and -R writes one in each folder
+      // -o writes a file, and -R writes a 00Tree.html in each folder (tree(1))
       return !args.some((arg) => /^-[^-]*[oR]/.test(arg));
     case "sed": {
       // Only `sed -n '<N>p'` and `sed -n '<N>,<M>p'`, which print lines.

@@ -193,7 +193,10 @@ function entersSubdirectory(args: readonly string[], cwd: string): boolean {
       return false;
     }
     // Git looks for a repository from the new folder up, so every folder
-    // between it and cwd counts
+    // between it and cwd counts. The walk can miss `root` on Windows, where
+    // path.relative ignores case and `!==` doesn't (a junction to
+    // `c:\WORK\sub` under `C:\work`): stop at the drive root instead of
+    // looping there.
     for (let dir = target; dir !== root; dir = path.dirname(dir)) {
       if (looksLikeGitDirectory(dir) || path.dirname(dir) === dir) {
         return false;
