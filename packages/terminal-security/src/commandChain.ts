@@ -210,15 +210,19 @@ function entersSubdirectory(args: readonly string[], cwd: string): boolean {
 
 /**
  * Whether git would take a folder for a repository of its own: a bare one
- * has `HEAD` and `objects` at its top. A commit can add such a folder (a
+ * has `HEAD` and `objects` at its top, or `HEAD` and a `commondir` file
+ * naming the folder that has them. A commit can add such a folder (a
  * `.git` folder it can't), and git run inside it reads its `config`, which
  * can name a program to run (`core.fsmonitor`, `diff.external`,
  * `gpg.program`). Git also wants `refs`; this asks without it.
  */
 function looksLikeGitDirectory(dir: string): boolean {
+  // A `commondir` file takes objects, refs and config from another folder
+  // (gitrepository-layout(5)), so HEAD and commondir are enough
   return (
     fs.existsSync(path.join(dir, "HEAD")) &&
-    fs.existsSync(path.join(dir, "objects"))
+    (fs.existsSync(path.join(dir, "objects")) ||
+      fs.existsSync(path.join(dir, "commondir")))
   );
 }
 

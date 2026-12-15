@@ -41,11 +41,19 @@ for (const dir of [
 }
 fs.mkdirSync(OUTSIDE);
 // A bare repository a commit can add (HEAD, objects, refs, config), with a
-// folder inside it, and a folder that only has a file named HEAD
-for (const dir of ["vendor/bare/objects", "vendor/bare/refs", "docs"]) {
+// folder inside it; a folder that takes the rest from it through a
+// `commondir` file; and a folder that only has a file named HEAD
+for (const dir of [
+  "vendor/bare/objects",
+  "vendor/bare/refs",
+  "vendor/wt",
+  "docs",
+]) {
   fs.mkdirSync(path.join(WS, dir), { recursive: true });
 }
 fs.writeFileSync(path.join(WS, "vendor/bare/HEAD"), "ref: refs/heads/main\n");
+fs.writeFileSync(path.join(WS, "vendor/wt/HEAD"), "ref: refs/heads/main\n");
+fs.writeFileSync(path.join(WS, "vendor/wt/commondir"), "../bare\n");
 fs.writeFileSync(
   path.join(WS, "vendor/bare/config"),
   "[diff]\n\texternal = ./x\n",
@@ -323,6 +331,7 @@ describe("a cd before other commands", () => {
   it.each([
     "cd vendor/bare && git log",
     "cd vendor/bare/objects && git diff HEAD~1",
+    "cd vendor/wt && git status",
   ])("asks for %j, which enters a bare repository", (line) => {
     expect(isTrustedTerminalCommand(line, CD_RULES, AUTO, IN_WS)).toBe(false);
   });
