@@ -1653,6 +1653,12 @@ function strictSafeCommandNeedsPermission(
   if (readsNamesFromFile(baseCommand, args)) {
     return true;
   }
+  // rg skips `.git` as a hidden folder, but --hidden, -u and -g '*' search
+  // it, and so does plain `rg x` when an ignore file in the tree (`.ignore`,
+  // `.rgignore`, a pull request's own) lists `!.git`
+  if (baseCommand === "rg") {
+    return true;
+  }
   // A recursive diff reads every file of two folders, `.git` included, and
   // prints one that only one side has with -N (diff -rN . other)
   if (

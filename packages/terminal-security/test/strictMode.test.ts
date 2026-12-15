@@ -138,7 +138,6 @@ describe("evaluateTerminalCommandSecurity strict mode", () => {
     "tr a-z A-Z",
     "diff a.txt b.txt",
     "jq .scripts package.json",
-    "rg -n foo src",
     "tree -L 2",
     "sed -n 10,20p src/a.ts",
     "sed -n 5p src/a.ts",
@@ -265,6 +264,22 @@ describe("evaluateTerminalCommandSecurity strict mode", () => {
   ])(
     "asks for %s, which compares folders as a whole, .git included",
     (command) => {
+      expect(
+        evaluateTerminalCommandSecurity(allow, command, { strict: true }),
+      ).toBe(ask);
+    },
+  );
+
+  it.each([
+    "rg -n foo src",
+    "rg foo",
+    "rg --hidden foo",
+    "rg -uu foo",
+    "rg -g '*' foo",
+  ])(
+    "asks in strict mode only for %s, which a file in the tree can point at .git",
+    (command) => {
+      expect(evaluateTerminalCommandSecurity(allow, command)).toBe(allow);
       expect(
         evaluateTerminalCommandSecurity(allow, command, { strict: true }),
       ).toBe(ask);
