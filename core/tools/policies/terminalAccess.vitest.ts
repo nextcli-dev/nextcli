@@ -9,9 +9,21 @@ import { terminalCommandTrust } from "./terminalAccess";
 
 const RUN = BuiltInToolNames.RunTerminalCommand;
 
-// The folder the command runs in, with a subfolder to cd into
+// The folder the command runs in, with subfolders to cd into
 const CWD = fs.mkdtempSync(path.join(os.tmpdir(), "terminal-access-"));
 fs.mkdirSync(path.join(CWD, "core"));
+fs.mkdirSync(path.join(CWD, "secrets"));
+// A committed link into .git, from the top and from a subfolder
+fs.mkdirSync(path.join(CWD, ".git"));
+fs.writeFileSync(path.join(CWD, ".git", "config"), "[http]\n");
+fs.writeFileSync(path.join(CWD, "core", "a.ts"), "x\n");
+const DIR_LINK = process.platform === "win32" ? "junction" : "dir";
+fs.symlinkSync(path.join(CWD, ".git"), path.join(CWD, "notes"), DIR_LINK);
+fs.symlinkSync(
+  path.join(CWD, ".git"),
+  path.join(CWD, "core", "notes"),
+  DIR_LINK,
+);
 afterAll(() => fs.rmSync(CWD, { recursive: true, force: true }));
 
 describe("terminalCommandTrust", () => {
@@ -92,5 +104,76 @@ describe("terminalCommandTrust", () => {
     expect(
       terminalCommandTrust(RUN, {}, ["git push*"], "allowedWithPermission"),
     ).toEqual({});
+  });
+
+  describe("read-only commands under Ask First", () => {
+    const trust = (command: string, rules: string[] = []) =>
+      terminalCommandTrust(
+        RUN,
+        { command },
+        rules,
+        "allowedWithPermission",
+        CWD,
+      );
+
+    it.each([
+      "cd core && git status --porcelain | head; git rev-parse --abbrev-ref HEAD; git log --oneline -3 main",
+      "cd core && git grep -l -E 'from \"core(/|\")' origin/main -- src | grep -v -E '\\.test\\.|__tests__' | wc -l",
+      "cat src/a.ts | sort | uniq -c",
+      "ls -la",
+    ])("runs %j with nothing trusted", (command) => {
+      expect(trust(command)).toEqual({
+        trusted: true,
+        rememberRules: undefined,
+      });
+    });
+
+    it("offers rules only for the commands that aren't read-only", () => {
+      expect(trust("cd core && git status && npx vitest run")).toEqual({
+        trusted: false,
+        rememberRules: ["npx vitest*"],
+      });
+    });
+
+    it.each([
+      "cat .env",
+      "cat ./.env.local",
+      "grep -n KEY config/.env.production",
+      `cat ${path.join(CWD, ".env")}`,
+      "head -5 id_rsa",
+      "ls secrets",
+      "cd secrets && ls",
+      "cat src/secrets/a.ts",
+    ])("asks for %j, which names a file the read tools refuse", (command) => {
+      expect(trust(command).trusted).toBe(false);
+    });
+
+    it("asks for a read a link takes into .git", () => {
+      for (const command of [
+        "cat notes/config",
+        "head -5 < notes/config",
+        "cd core && cat notes/config",
+      ]) {
+        expect(trust(command).trusted).toBe(false);
+      }
+      expect(trust("cd core && cat a.ts").trusted).toBe(true);
+    });
+
+    it("still asks for commands that write, run code or leave the workspace", () => {
+      for (const command of [
+        "cp a b",
+        "npm test",
+        "git commit -m x",
+        "cat ../other/a.ts",
+        "cat .git/config",
+        "git status > out.txt",
+      ]) {
+        expect(trust(command).trusted).toBe(false);
+      }
+    });
+
+    it("runs a protected read the user trusts", () => {
+      expect(trust("cat .env", ["cat .env"]).trusted).toBe(true);
+    });
   });
 });

@@ -105,6 +105,11 @@ export interface ChainCommand {
    * a leading `cd` enters, for the commands after it
    */
   cwd?: string;
+  /**
+   * The line starts with this command, a `cd`, `pushd` or `Set-Location`
+   * into a subdirectory of ChainOptions.cwd (see subdirectoryEntered)
+   */
+  entersSubdirectory?: true;
 }
 
 /**
@@ -246,18 +251,27 @@ function startsWithWords(line: string, words: readonly string[]): boolean {
   return new RegExp(`^\\s*${escaped.join("[ \\t]+")}(?=[\\s;&|]|$)`).test(line);
 }
 
+/** The folder `words` enters when it is a `cd`, `pushd` or `Set-Location` into a subdirectory of `cwd` */
+function subdirectoryCdEnters(
+  words: readonly string[],
+  cwd: string | undefined,
+): string | undefined {
+  return cwd &&
+    DIRECTORY_COMMANDS.has(normalizeCommandName(words[0]).toLowerCase())
+    ? subdirectoryEntered(words.slice(1), cwd)
+    : undefined;
+}
+
 /**
  * Whether a command changes what the commands after it do: an assignment on
  * its own, `export`, `source`, `alias`, `Set-Alias`..., or a `cd`, `pushd` or
- * `Set-Location` other than into a subdirectory at the start of the line
+ * `Set-Location` other than the one into a subdirectory that starts the line
  * (`cd .. && git push` pushes another repository). Later in the line, an
- * earlier command could have made the directory a symlink. Without `cwd`,
- * every `cd` counts.
+ * earlier command could have made the directory a symlink.
  */
 function changesShellState(
   words: readonly string[],
-  index: number,
-  cwd: string | undefined,
+  leadingCdIntoSubdirectory: boolean,
 ): boolean {
   if (words.every((word) => ASSIGNMENT.test(word))) {
     return true;
@@ -267,7 +281,7 @@ function changesShellState(
     return true;
   }
   if (DIRECTORY_COMMANDS.has(name)) {
-    return index > 0 || !cwd || !subdirectoryEntered(words.slice(1), cwd);
+    return !leadingCdIntoSubdirectory;
   }
   return false;
 }
@@ -311,24 +325,22 @@ export function chainCommands(
     !line.includes("\\") || startsWithWords(line, split.commands[0])
       ? options?.cwd
       : undefined;
+  // Without cwd, every cd counts as changing the shell. The commands after a
+  // leading cd run in the folder it enters.
+  const entered = subdirectoryCdEnters(split.commands[0], cwd);
   if (
     !split.single &&
-    split.commands.some((words, index) => changesShellState(words, index, cwd))
+    split.commands.some((words, index) =>
+      changesShellState(words, index === 0 && entered !== undefined),
+    )
   ) {
     return undefined;
   }
-  // The commands after a leading cd run in the folder it enters
-  const [first] = split.commands;
-  const entered =
-    cwd &&
-    split.commands.length > 1 &&
-    DIRECTORY_COMMANDS.has(normalizeCommandName(first[0]).toLowerCase())
-      ? subdirectoryEntered(first.slice(1), cwd)
-      : undefined;
   return split.commands.map((words, index) => ({
     words,
     text: commandText(words),
     cwd: index > 0 && entered ? entered : options?.cwd,
+    ...(index === 0 && entered ? { entersSubdirectory: true as const } : {}),
   }));
 }
 
@@ -339,6 +351,51 @@ export interface ChainOptions {
    * (`cd sub && npm test`).
    */
   cwd?: string;
+  /**
+   * Files that read-only commands may not name without asking, such as
+   * `.env` (see isReadOnlyChainCommand). Called with each argument that
+   * could be a path: a word that isn't an option, and the value of
+   * `--opt=value`.
+   */
+  isProtectedPath?: (path: string) => boolean;
+}
+
+/**
+ * Whether one command of a plain chain only reads: the evaluator approves it
+ * in strict mode, the mode unattended runs use (`ls`, `cat src/a.ts`, `git
+ * status`, `grep`; nothing that writes a file, runs repository code or reads
+ * outside the workspace or inside `.git`, also through a symlink from the
+ * command's directory), or it is the `cd` into a subdirectory that starts
+ * the line. A command that names a protected file
+ * (`cat .env`) isn't, though a broader read (`grep -r x src`) can still reach
+ * one.
+ */
+export function isReadOnlyChainCommand(
+  command: ChainCommand,
+  options?: Pick<ChainOptions, "isProtectedPath">,
+): boolean {
+  const isProtectedPath = options?.isProtectedPath;
+  if (
+    isProtectedPath &&
+    command.words.slice(1).some((word) => {
+      const eq = word.indexOf("=");
+      const value = !word.startsWith("-")
+        ? word
+        : eq === -1
+          ? undefined
+          : word.slice(eq + 1);
+      return value !== undefined && value !== "" && isProtectedPath(value);
+    })
+  ) {
+    return false;
+  }
+  return (
+    command.entersSubdirectory === true ||
+    evaluateTerminalCommandSecurity("allowedWithoutPermission", command.text, {
+      strict: true,
+      cwd: command.cwd,
+    }) === "allowedWithoutPermission"
+  );
 }
 
 /**
@@ -411,10 +468,10 @@ export function rulesToRemember(
 }
 
 /**
- * The extension's check for a command the user trusts: under the tool's
- * policy, each command of the line matches a trusted rule or is approved by
- * the evaluator on its own, and the line passes allowsCommandChain. A tool
- * the user excluded stays excluded.
+ * The extension's check for a line that runs without asking: each command of
+ * the line matches a trusted rule, only reads (isReadOnlyChainCommand), or,
+ * under Automatic, is approved by the evaluator on its own, and the line
+ * passes allowsCommandChain. A tool the user excluded stays excluded.
  */
 export function isTrustedTerminalCommand(
   line: string,
@@ -426,7 +483,8 @@ export function isTrustedTerminalCommand(
     basePolicy !== "disabled" &&
     allowsCommandChain(
       line,
-      (command) => isCoveredWithoutAsking(command, trustedRules, basePolicy),
+      (command) =>
+        isCoveredWithoutAsking(command, trustedRules, basePolicy, options),
       options,
     )
   );
@@ -466,15 +524,22 @@ export function trustedCommandRulesToRemember(
   }
   return rulesToRemember(
     line,
-    (command) => isCoveredWithoutAsking(command, trustedRules, basePolicy),
+    (command) =>
+      isCoveredWithoutAsking(command, trustedRules, basePolicy, options),
     options,
   );
 }
 
+/**
+ * A trusted rule, or a read-only command under either policy. Automatic
+ * also covers what the evaluator approves for it: build, test and file
+ * commands such as `cp` and `pytest`, and reads of protected files.
+ */
 function isCoveredWithoutAsking(
   command: ChainCommand,
   trustedRules: readonly string[],
   basePolicy: ToolPolicy,
+  options: ChainOptions | undefined,
 ): boolean {
   return (
     trustedRules.some(
@@ -482,6 +547,7 @@ function isCoveredWithoutAsking(
         isValidCommandRule(rule) &&
         commandMatchesAllowRule(command.words, rule),
     ) ||
+    isReadOnlyChainCommand(command, options) ||
     evaluateTerminalCommandSecurity(basePolicy, command.text) ===
       "allowedWithoutPermission"
   );

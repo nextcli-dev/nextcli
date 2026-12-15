@@ -4,6 +4,7 @@ import {
   trustedCommandRulesToRemember,
 } from "@continuedev/terminal-security";
 
+import { isSecurityConcernArgument } from "../../indexing/ignore";
 import { BuiltInToolNames } from "../builtIn";
 
 export interface TerminalCommandTrust {
@@ -17,12 +18,15 @@ export interface TerminalCommandTrust {
 }
 
 /**
- * Whether a Run Terminal Command call is covered by the commands the user
- * trusts, under the tool's policy, and which rules would cover it. Empty for
- * any other tool or a call without a command. The webview turns an ask into
- * a run when `trusted` is set; it never relaxes an excluded tool or a command
- * the evaluator disables. `cwd` is the folder the command runs in
- * (localTerminalDirectory); without it, a `cd` before another command asks.
+ * Whether a Run Terminal Command call runs without asking, under the tool's
+ * policy: each command is trusted or read-only (isReadOnlyChainCommand), or
+ * under Automatic approved by the evaluator; and which rules would cover the
+ * rest. A read-only command that names a file the read tools refuse
+ * (`cat .env`) isn't. Empty for any other tool or a call without a command.
+ * The webview turns an ask into a run when `trusted` is set; it never
+ * relaxes an excluded tool or a command the evaluator disables. `cwd` is the
+ * folder the command runs in (localTerminalDirectory); without it, a `cd`
+ * before another command asks.
  */
 export function terminalCommandTrust(
   toolName: string,
@@ -38,15 +42,19 @@ export function terminalCommandTrust(
   ) {
     return {};
   }
+  const options = { cwd, isProtectedPath: isSecurityConcernArgument };
   return {
-    trusted: isTrustedTerminalCommand(command, trustedCommands, basePolicy, {
-      cwd,
-    }),
+    trusted: isTrustedTerminalCommand(
+      command,
+      trustedCommands,
+      basePolicy,
+      options,
+    ),
     rememberRules: trustedCommandRulesToRemember(
       command,
       trustedCommands,
       basePolicy,
-      { cwd },
+      options,
     ),
   };
 }

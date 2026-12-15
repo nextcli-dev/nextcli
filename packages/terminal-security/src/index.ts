@@ -28,6 +28,7 @@ export {
   commandMatchesDenyRule,
   evaluateTerminalLinePolicy,
   globToRegExp,
+  isReadOnlyChainCommand,
   isTrustedTerminalCommand,
   ruleForCommand,
   rulesToRemember,

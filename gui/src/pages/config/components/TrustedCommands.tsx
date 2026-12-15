@@ -34,11 +34,14 @@ export function TrustedCommands() {
     <div className="flex flex-col gap-1 pb-1 pl-5 pr-2">
       <span className="text-description text-2xs">
         Runs these commands without asking: <code>git commit*</code> covers{" "}
-        <code>git commit -m x</code>. A line of several commands runs only when
-        every command in it is trusted, or on Automatic approved by the checks,
-        and it still asks for a redirect or <code>tee</code> that writes a file,
-        a pipe into a shell and broad deletes. <code>git*</code> trusts every
-        git command, <code>git push --force</code> included.
+        <code>git commit -m x</code>. Read-only commands such as{" "}
+        <code>git status</code>, <code>cat</code> and <code>grep</code> run
+        without being listed, except on files like <code>.env</code>. A line of
+        several commands runs only when every command in it is trusted,
+        read-only, or on Automatic approved by the checks, and it still asks for
+        a redirect or <code>tee</code> that writes a file, a pipe into a shell
+        and broad deletes. <code>git*</code> trusts every git command,{" "}
+        <code>git push --force</code> included.
       </span>
       {rules.length > 0 && (
         <div className="flex flex-wrap gap-1">
