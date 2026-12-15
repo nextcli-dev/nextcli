@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import path from "node:path";
+
 import {
   classifyDestructiveCommand,
   normalizeCommandName,
@@ -32,10 +35,23 @@ export interface EvaluateOptions {
    * commands that change files can opt in.
    */
   strict?: boolean;
+  /**
+   * The directory the command runs in. In strict mode, a file the command
+   * reads is then followed through symlinks, and one that leads out of
+   * `cwd` or into its `.git` asks (a committed `notes` → `.git/config`).
+   * Without it, only the path as written is checked.
+   */
+  cwd?: string;
 }
 
 interface Mode {
   strict: boolean;
+  /**
+   * The directories the command may run in (EvaluateOptions.cwd, or each
+   * folder a chain's commands run in): a file it reads is followed through
+   * symlinks from each
+   */
+  cwds: readonly string[];
   /** Check only the line around its commands; see evaluateLineStructure */
   structureOnly?: boolean;
 }
@@ -63,7 +79,10 @@ export function evaluateTerminalCommandSecurity(
   command: string | null | undefined,
   options?: EvaluateOptions,
 ): ToolPolicy {
-  return evaluate(basePolicy, command, { strict: options?.strict === true });
+  return evaluate(basePolicy, command, {
+    strict: options?.strict === true,
+    cwds: options?.cwd === undefined ? [] : [options.cwd],
+  });
 }
 
 /**
@@ -77,12 +96,18 @@ export function evaluateTerminalCommandSecurity(
  *
  * A redirect that writes a file asks, as in strict mode, wherever it points:
  * `> out.txt` follows a symlink the line can't show, or one an earlier
- * command of the line creates. `/dev/null` and `2>&1` write no file.
+ * command of the line creates. `/dev/null` and `2>&1` write no file. A file
+ * read with `<` is followed through symlinks from each of `cwds`, the
+ * folders the line's commands run in.
  */
-export function evaluateLineStructure(command: string): ToolPolicy {
+export function evaluateLineStructure(
+  command: string,
+  cwds: readonly string[] = [],
+): ToolPolicy {
   return evaluate("allowedWithoutPermission", command, {
     strict: true,
     structureOnly: true,
+    cwds,
   });
 }
 
@@ -324,14 +349,19 @@ function evaluateTokens(
           );
         }
         if (typeof target === "string") {
+          const reads = op === "<" || op === "<&";
           if (
-            op !== "<" &&
-            op !== "<&" &&
+            // Strict mode reads a file given with `<` as it reads one named
+            // on the line: not outside the workspace or inside `.git`
+            // (cat < .git/config)
+            (!reads || mode.strict) &&
             // An empty target is a variable that expanded to nothing here
             // (`> $F`), so it could be any file
             (target === "" ||
               isOutsideWorkspacePath(target) ||
-              isGitInternalPath(target))
+              isGitInternalPath(target) ||
+              (reads &&
+                mode.cwds.some((cwd) => leadsOutOfReach(target, cwd, false))))
           ) {
             mostRestrictivePolicy = getMostRestrictive(
               mostRestrictivePolicy,
@@ -385,7 +415,7 @@ function evaluateTokens(
       const nestedPolicy = evaluateTerminalCommandSecurity(
         basePolicy,
         subCmd,
-        mode.strict ? { strict: true } : undefined,
+        mode.strict ? { strict: true, cwd: mode.cwds[0] } : undefined,
       );
       mostRestrictivePolicy = getMostRestrictive(
         mostRestrictivePolicy,
@@ -564,7 +594,10 @@ function evaluateSingleCommand(
   // but that run repo code or write files (npm run, make, cargo, tar, git
   // branch, git log --output=) need permission. Read-only ones stay approved.
   if (isSafeCommand(baseCommand, args)) {
-    if (mode.strict && strictSafeCommandNeedsPermission(baseCommand, args)) {
+    if (
+      mode.strict &&
+      strictSafeCommandNeedsPermission(baseCommand, args, mode.cwds)
+    ) {
       return "allowedWithPermission";
     }
     return "allowedWithoutPermission";
@@ -1369,7 +1402,160 @@ export function isGitInternalPath(path: string): boolean {
   // The names Windows resolves to `.git`, as Git's core.protectNTFS reads
   // them: any case (`.Git`, also on macOS), trailing dots and spaces
   // (`.git.`, `.git `), the 8.3 short name `git~1`, and a stream (`.git::$x`)
-  return /(^|[\\/])(\.git|git~1)[. ]*([\\/:]|$)/i.test(path);
+  return expandsToAny(
+    path,
+    (word) =>
+      /(^|[\\/])(\.git|git~1)[. ]*([\\/:]|$)/i.test(word) ||
+      word.split("/").some((part) => globMatches(part, ".git")),
+  );
+}
+
+/**
+ * Whether a word the shell can expand names a path `test` accepts. The
+ * parser keeps a word as written, but bash expands braces first
+ * (`.{git,x}/config` is `.git/config .x/config`, `{~,x}/.ssh` is `~/.ssh
+ * x/.ssh`, and zsh writes `> .{git,}/config` to both files), and then
+ * globs, which `test` checks with globMatches. A word with more than 256
+ * expansions counts as a match.
+ */
+function expandsToAny(word: string, test: (word: string) => boolean) {
+  const words = braceExpansions(word, 256);
+  return words === undefined || words.some(test);
+}
+
+/**
+ * The words bash's brace expansion makes of `word`, or undefined past
+ * `limit`. A letter sequence (`{f..h}`) gives each letter; a number
+ * sequence gives `0`, since digits can't spell `.git`, `..` or `~`.
+ */
+function braceExpansions(word: string, limit: number): string[] | undefined {
+  const done: string[] = [];
+  const pending = [word];
+  while (pending.length > 0) {
+    const current = pending.pop() as string;
+    const group = firstBraceGroup(current);
+    if (group === undefined) {
+      done.push(current);
+    } else {
+      for (const alternative of group.alternatives) {
+        pending.push(
+          current.slice(0, group.start) +
+            alternative +
+            current.slice(group.end + 1),
+        );
+      }
+    }
+    if (done.length + pending.length > limit) {
+      return undefined;
+    }
+  }
+  return done;
+}
+
+/**
+ * The first `{...}` that bash expands: one with a comma outside any inner
+ * braces, or a sequence. `${VAR}` and `{x}` stay as written.
+ */
+function firstBraceGroup(
+  word: string,
+): { start: number; end: number; alternatives: string[] } | undefined {
+  for (
+    let start = word.indexOf("{");
+    start !== -1;
+    start = word.indexOf("{", start + 1)
+  ) {
+    if (word[start - 1] === "$") {
+      continue;
+    }
+    let depth = 0;
+    let end = -1;
+    const commas: number[] = [];
+    for (let i = start; i < word.length && end === -1; i++) {
+      if (word[i] === "{") {
+        depth++;
+      } else if (word[i] === "}" && --depth === 0) {
+        end = i;
+      } else if (word[i] === "," && depth === 1) {
+        commas.push(i);
+      }
+    }
+    if (end === -1) {
+      continue;
+    }
+    if (commas.length > 0) {
+      const bounds = [start, ...commas, end];
+      return {
+        start,
+        end,
+        alternatives: commas
+          .concat(end)
+          .map((bound, index) => word.slice(bounds[index] + 1, bound)),
+      };
+    }
+    const sequence =
+      /^(?:([a-z])\.\.([a-z])|-?\d+\.\.-?\d+)(?:\.\.-?\d+)?$/i.exec(
+        word.slice(start + 1, end),
+      );
+    if (sequence) {
+      const [from, to] = [sequence[1], sequence[2]].map((letter) =>
+        letter?.charCodeAt(0),
+      );
+      const alternatives =
+        from === undefined || to === undefined
+          ? ["0"]
+          : Array.from({ length: Math.abs(to - from) + 1 }, (_, index) =>
+              String.fromCharCode(Math.min(from, to) + index),
+            );
+      return { start, end, alternatives };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Whether `part`, one path component with a glob character, can match the
+ * dot name `name` (`.git`, `..`). Like bash and zsh without dotglob, only a
+ * glob that starts with a dot matches one: `.g*` and `.[g]it` match `.git`,
+ * `*` and `[.]git` don't. Case is ignored, as for a `.git` written out.
+ */
+function globMatches(part: string, name: string): boolean {
+  if (!part.startsWith(".") || !/[*?[]/.test(part)) {
+    return false;
+  }
+  let source = "";
+  for (let i = 0; i < part.length; i++) {
+    const char = part[i];
+    if (char === "*") {
+      source += "[^]*";
+    } else if (char === "?") {
+      source += "[^]";
+    } else if (char === "[") {
+      const negated = part[i + 1] === "!" || part[i + 1] === "^";
+      const first = i + (negated ? 2 : 1);
+      // A `]` right after the opening is a member, not the end
+      const close = part.indexOf("]", first + 1);
+      if (close === -1) {
+        source += "\\[";
+        continue;
+      }
+      const members = part.slice(first, close);
+      if (/\[[:=.]/.test(members)) {
+        // A class such as [[:alpha:]]: anything from here on
+        source += "[^]*";
+        break;
+      }
+      source += `[${negated ? "^" : ""}${members.replace(/[\\\]^]/g, "\\$&")}]`;
+      i = close;
+    } else {
+      source += char.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+    }
+  }
+  try {
+    return new RegExp(`^${source}$`, "i").test(name);
+  } catch {
+    // A range such as [z-a]
+    return true;
+  }
 }
 
 const REDIRECT_OPERATORS = [">", ">>", ">&", "<", "<&"];
@@ -1426,18 +1612,57 @@ function isOutsideWorkspacePath(path: string): boolean {
   if (HARMLESS_WRITE_TARGETS.includes(path)) {
     return false;
   }
-  return (
-    path.startsWith("/") ||
-    path.startsWith("~") ||
-    /^\$\{?(HOME|USERPROFILE)\b/.test(path) ||
-    /^%(USERPROFILE|APPDATA|SYSTEMROOT|WINDIR)%/i.test(path) ||
-    /^[a-z]:[\\/]/i.test(path) ||
-    path.startsWith("\\\\") ||
-    /(^|[\\/])\.\.([\\/]|$)/.test(path)
+  // bash before 5.2 expands `.*` to `..` as well
+  return expandsToAny(
+    path,
+    (word) =>
+      word.startsWith("/") ||
+      word.startsWith("~") ||
+      /^\$\{?(HOME|USERPROFILE)\b/.test(word) ||
+      /^%(USERPROFILE|APPDATA|SYSTEMROOT|WINDIR)%/i.test(word) ||
+      /^[a-z]:[\\/]/i.test(word) ||
+      word.startsWith("\\\\") ||
+      /(^|[\\/])\.\.([\\/]|$)/.test(word) ||
+      word.split("/").some((part) => globMatches(part, "..")),
   );
 }
 
-/** Commands whose arguments are files they print. */
+/**
+ * Text tools that print what they read and write no file. `sort`, `uniq`,
+ * `printf`, `rg`, `tree` and `sed` are read-only only in some forms; see
+ * isReadOnlyTextCommand.
+ */
+const READ_ONLY_TEXT_COMMANDS = [
+  "b2sum",
+  "basename",
+  "cksum",
+  "cmp",
+  "column",
+  "comm",
+  "cut",
+  "diff",
+  "dirname",
+  "expand",
+  "false",
+  "fold",
+  "jq",
+  "md5",
+  "md5sum",
+  "paste",
+  "readlink",
+  "realpath",
+  "rev",
+  "sha1sum",
+  "sha256sum",
+  "shasum",
+  "tac",
+  "test",
+  "tr",
+  "true",
+  "unexpand",
+];
+
+/** Commands whose arguments are files they read. */
 const FILE_READ_COMMANDS = new Set([
   "cat",
   "dir",
@@ -1454,39 +1679,414 @@ const FILE_READ_COMMANDS = new Set([
   "strings",
   "tail",
   "wc",
+  "rg",
+  "sed",
+  "sort",
+  "tree",
+  "uniq",
+  // basename, dirname, true, false and tr read no file
+  ...READ_ONLY_TEXT_COMMANDS.filter(
+    (command) =>
+      !["basename", "dirname", "true", "false", "tr"].includes(command),
+  ),
 ]);
 
-function argumentPointsOutsideWorkspace(arg: string): boolean {
+/**
+ * File reading commands that print only names or metadata of the files they
+ * are given, never their content, so reading inside `.git` is harmless. None
+ * has an option that prints a file's lines, as `file -f`, `tree --fromfile`
+ * and `md5sum -c` do; find's `-files0-from` asks (readsNamesFromFile).
+ */
+const NAME_ONLY_COMMANDS = new Set([
+  "dir",
+  "find",
+  "ls",
+  "readlink",
+  "realpath",
+  "stat",
+  "test",
+]);
+
+/**
+ * Whether a command takes the names of the files it reads from a file
+ * (`--files0-from`), so the files it reads aren't on the line: sort prints
+ * them, and wc, du and find print each name they can't open, which is the
+ * list file's text
+ */
+function readsNamesFromFile(baseCommand: string, args: string[]): boolean {
+  if (baseCommand === "find") {
+    return args.includes("-files0-from");
+  }
+  return (
+    ["sort", "wc", "du"].includes(baseCommand) &&
+    args.some((arg) => isLongOption(arg, "--files0-from", 3))
+  );
+}
+
+/** The path an argument names: the word, or the value of `--opt=value` */
+function argumentPath(arg: string): string | undefined {
   if (arg.startsWith("-")) {
     const eq = arg.indexOf("=");
-    return eq !== -1 && isOutsideWorkspacePath(arg.slice(eq + 1));
+    return eq === -1 ? undefined : arg.slice(eq + 1);
   }
-  return isOutsideWorkspacePath(arg);
+  return arg;
+}
+
+/** find tests whose value is a pattern for names, not a file */
+const FIND_PATTERN_TESTS = new Set([
+  "-name",
+  "-iname",
+  "-path",
+  "-ipath",
+  "-wholename",
+  "-iwholename",
+  "-regex",
+  "-iregex",
+  "-lname",
+  "-ilname",
+]);
+
+/**
+ * The arguments of a command that can name a file it reads: all of them,
+ * except the patterns find's -name and -path take (`-name '.*'`) and the
+ * globs grep's --exclude, --exclude-dir and --include take
+ * (`--exclude-dir=.git` keeps grep out of `.git`)
+ */
+function readArguments(baseCommand: string, args: string[]): string[] {
+  if (baseCommand === "find") {
+    return args.filter((_, index) => !FIND_PATTERN_TESTS.has(args[index - 1]));
+  }
+  if (baseCommand !== "grep") {
+    return args;
+  }
+  const isFilter = (word: string | undefined) =>
+    word !== undefined && /^--(exclude|include)/.test(word);
+  return args.filter(
+    (arg, index) =>
+      !isFilter(arg) &&
+      !(isFilter(args[index - 1]) && !args[index - 1].includes("=")),
+  );
+}
+
+/** grep's short options that take a value, attached (`-A3`) or as the next word */
+const GREP_SHORT_VALUE_OPTIONS = "ABCDdefmX";
+
+/** grep's long options that take a value, after `=` or as the next word */
+const GREP_LONG_VALUE_OPTIONS = [
+  "--after-context",
+  "--before-context",
+  "--binary-files",
+  "--context",
+  "--devices",
+  "--directories",
+  "--exclude",
+  "--exclude-dir",
+  "--exclude-from",
+  "--file",
+  "--group-separator",
+  "--include",
+  "--label",
+  "--max-count",
+  "--regexp",
+];
+
+/**
+ * Whether a recursive grep can read `.git`, where a CI checkout can keep
+ * its token. It can when it follows symlinks (GNU -R, BSD -S: a link
+ * `docs` → `.git` or out of the workspace isn't skipped by
+ * --exclude-dir=.git), and when it walks a folder that holds `.git`
+ * (`grep -rn x .`, or `grep -rn x` with no folder) without
+ * `--exclude-dir=.git`. Without the directory it runs in, `.` counts as
+ * such a folder. A repository nested deeper in the folder searched isn't
+ * found; a commit can't create one, since git refuses a `.git` path.
+ */
+function grepReadsGitFolder(args: string[], cwds: readonly string[]): boolean {
+  let recursive = false;
+  let followsLinks = false;
+  let excludesGit = false;
+  let patternGiven = false;
+  const words: string[] = [];
+  // A word that BSD grep reads as a file and GNU grep as the value of -C,
+  // --context or --label
+  const maybeFolders: string[] = [];
+  const takeValue = (name: string, value: string | undefined) => {
+    if (name === "d" || isLongOption(name, "--directories", 4)) {
+      // grep takes `rec`, an abbreviation of the action, too
+      recursive ||=
+        value !== undefined && value.length >= 3 && "recurse".startsWith(value);
+    } else if (
+      name === "e" ||
+      name === "f" ||
+      isLongOption(name, "--regexp", 4) ||
+      isLongOption(name, "--file", 4)
+    ) {
+      patternGiven = true;
+    } else if (isLongOption(name, "--exclude-dir", 10)) {
+      excludesGit ||= value === ".git";
+    } else if (
+      (name === "C" ||
+        isLongOption(name, "--context", 4) ||
+        isLongOption(name, "--label", 4)) &&
+      value !== undefined
+    ) {
+      maybeFolders.push(value);
+    }
+  };
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--") {
+      words.push(...args.slice(i + 1));
+      break;
+    }
+    if (arg.startsWith("--")) {
+      const eq = arg.indexOf("=");
+      const name = eq === -1 ? arg : arg.slice(0, eq);
+      if (isLongOption(name, "--recursive", 5)) {
+        recursive = true;
+      } else if (isLongOption(name, "--dereference-recursive", 5)) {
+        recursive = followsLinks = true;
+      } else if (name.startsWith("--include-dir")) {
+        // BSD grep: the last of --exclude-dir and --include-dir that matches
+        // a folder wins, so an --include-dir can let `.git` back in
+        excludesGit = false;
+      } else if (eq !== -1) {
+        takeValue(name, arg.slice(eq + 1));
+      } else if (
+        GREP_LONG_VALUE_OPTIONS.some((option) => isLongOption(name, option, 4))
+      ) {
+        takeValue(name, args[++i]);
+      }
+    } else if (arg.startsWith("-") && arg !== "-") {
+      for (let j = 1; j < arg.length; j++) {
+        const letter = arg[j];
+        if (letter === "r") {
+          recursive = true;
+        } else if (letter === "R") {
+          recursive = followsLinks = true;
+        } else if (letter === "S") {
+          followsLinks = true;
+        } else if (GREP_SHORT_VALUE_OPTIONS.includes(letter)) {
+          takeValue(letter, j + 1 < arg.length ? arg.slice(j + 1) : args[++i]);
+          break;
+        }
+      }
+    } else {
+      words.push(arg);
+    }
+  }
+  if (!recursive) {
+    return false;
+  }
+  if (followsLinks) {
+    return true;
+  }
+  if (excludesGit) {
+    return false;
+  }
+  const files = patternGiven ? words : words.slice(1);
+  const folders = [
+    ...words,
+    ...maybeFolders,
+    ...(files.length === 0 ? ["."] : []),
+  ];
+  return folders.some((folder) =>
+    cwds.length === 0
+      ? path.posix.normalize(`${folder}/`) === "./"
+      : cwds.some((cwd) => holdsGitFolder(folder, cwd)),
+  );
+}
+
+/** Whether `folder`, resolved through symlinks from `cwd`, holds a `.git` folder */
+function holdsGitFolder(folder: string, cwd: string): boolean {
+  try {
+    const dir = fs.realpathSync(path.resolve(fs.realpathSync(cwd), folder));
+    return fs.statSync(path.join(dir, ".git")).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function argumentPointsOutsideWorkspace(arg: string): boolean {
+  const path = argumentPath(arg);
+  return path !== undefined && isOutsideWorkspacePath(path);
+}
+
+/** `.git/config` can hold a token (a CI checkout's http.extraheader) */
+function argumentPointsIntoGit(arg: string): boolean {
+  const path = argumentPath(arg);
+  return path !== undefined && isGitInternalPath(path);
 }
 
 /**
+ * Whether a file a command reads in `cwd` leads, through symlinks, out of
+ * `cwd` or into its `.git` folder: a committed link `notes` → `.git/config`
+ * or `~/.docker/config.json`, or a folder link on the way. A name-only
+ * command may read in `.git`. A path that doesn't exist reads nothing.
+ */
+function leadsOutOfReach(
+  file: string,
+  cwd: string,
+  nameOnly: boolean,
+): boolean {
+  let relative: string;
+  try {
+    const root = fs.realpathSync(cwd);
+    relative = path.relative(root, fs.realpathSync(path.resolve(root, file)));
+  } catch {
+    return false;
+  }
+  return (
+    path.isAbsolute(relative) ||
+    relative.split(path.sep)[0] === ".." ||
+    (!nameOnly && isGitInternalPath(relative))
+  );
+}
+
+function argumentLeadsOutOfReach(
+  arg: string,
+  cwds: readonly string[],
+  nameOnly: boolean,
+): boolean {
+  const file = argumentPath(arg);
+  return !!file && cwds.some((cwd) => leadsOutOfReach(file, cwd, nameOnly));
+}
+
+/**
+ * Whether `arg` is the long option `name` or an abbreviation of it at least
+ * `min` characters long, as getopt_long and git's option parser accept
+ * (`--out` for `--output`)
+ */
+function isLongOption(arg: string, name: string, min: number): boolean {
+  const given = arg.split("=")[0];
+  return given.length >= min && name.startsWith(given);
+}
+
+/** Git options before the subcommand that only turn the pager off */
+const GIT_PAGER_OPTIONS = ["--no-pager", "-P"];
+
+/**
+ * The git subcommand and its arguments. Only `--no-pager` and `-P` may come
+ * before it: any other option there (`-c`, `-C`, `--git-dir`, `--exec-path`)
+ * changes which repository, configuration or programs git uses, so there is
+ * no subcommand to approve.
+ */
+function gitSubcommand(args: string[]): {
+  subcommand?: string;
+  rest: string[];
+} {
+  let index = 0;
+  while (index < args.length && GIT_PAGER_OPTIONS.includes(args[index])) {
+    index++;
+  }
+  const subcommand = args[index];
+  if (subcommand === undefined || subcommand.startsWith("-")) {
+    return { rest: [] };
+  }
+  return { subcommand, rest: args.slice(index + 1) };
+}
+
+/** Git subcommands that only read the repository */
+const READ_ONLY_GIT_SUBCOMMANDS = new Set([
+  "blame",
+  "cat-file",
+  "check-ignore",
+  "count-objects",
+  "describe",
+  "diff",
+  "diff-tree",
+  "for-each-ref",
+  "grep",
+  "log",
+  "ls-files",
+  "ls-tree",
+  "merge-base",
+  "name-rev",
+  "rev-list",
+  "rev-parse",
+  "shortlog",
+  "show",
+  "show-ref",
+  "status",
+]);
+
+/** `git branch` options that only list branches */
+const GIT_BRANCH_LISTING_OPTIONS = new Set([
+  "--show-current",
+  "-a",
+  "--all",
+  "-r",
+  "--remotes",
+  "-v",
+  "-vv",
+  "--verbose",
+  "-l",
+  "--list",
+]);
+
+/**
  * `isSafeCommand` approves some commands that run repository code, write
- * files, or print a file outside the workspace. Strict mode (unattended
- * runs) asks for those. A workspace read such as `ls` or `cat package.json`
- * stays approved.
+ * files, or print a file outside the workspace or inside `.git`. Strict mode
+ * (unattended runs) asks for those. A workspace read such as `ls` or `cat
+ * package.json` stays approved.
  */
 function strictSafeCommandNeedsPermission(
   baseCommand: string,
   args: string[],
+  cwds: readonly string[],
 ): boolean {
+  if (readsNamesFromFile(baseCommand, args)) {
+    return true;
+  }
+  // rg skips `.git` as a hidden folder, but --hidden, -u and -g '*' search
+  // it, and so does plain `rg x` when an ignore file in the tree (`.ignore`,
+  // `.rgignore`, a pull request's own) lists `!.git`
+  if (baseCommand === "rg") {
+    return true;
+  }
+  if (baseCommand === "grep" && grepReadsGitFolder(args, cwds)) {
+    return true;
+  }
+  // A recursive diff reads every file of two folders, `.git` included, and
+  // prints one that only one side has with -N (diff -rN . other)
+  if (
+    baseCommand === "diff" &&
+    args.some(
+      (arg) => /^-[^-]*r/.test(arg) || isLongOption(arg, "--recursive", 5),
+    )
+  ) {
+    return true;
+  }
+  const reads = readArguments(baseCommand, args);
+  const nameOnly = NAME_ONLY_COMMANDS.has(baseCommand);
   if (
     FILE_READ_COMMANDS.has(baseCommand) &&
-    args.some(argumentPointsOutsideWorkspace)
+    (reads.some(argumentPointsOutsideWorkspace) ||
+      (!nameOnly && reads.some(argumentPointsIntoGit)) ||
+      reads.some((arg) => argumentLeadsOutOfReach(arg, cwds, nameOnly)))
   ) {
     return true;
   }
   if (baseCommand === "git") {
-    const subcommand = args.find((arg) => !arg.startsWith("-"));
-    if (subcommand === "branch" || subcommand === "remote") {
-      return true;
+    const { subcommand, rest } = gitSubcommand(args);
+    if (subcommand === "branch") {
+      return !rest.every((arg) => GIT_BRANCH_LISTING_OPTIONS.has(arg));
     }
-    return args.some(
-      (arg) => arg === "--output" || arg.startsWith("--output="),
+    if (subcommand === "remote") {
+      // Only the names: -v and get-url print URLs, and a CI job's token can
+      // be in one (https://gitlab-ci-token:...@host, or through insteadOf)
+      return rest.length > 0;
+    }
+    // A read-only subcommand writes no file (--output) and reads none
+    // outside the workspace or inside .git (blame --contents). diff
+    // --no-index compares two folders as a whole, `.git` included.
+    return rest.some(
+      (arg) =>
+        arg === "--no-index" ||
+        arg === "--output" ||
+        arg.startsWith("--output=") ||
+        argumentPointsOutsideWorkspace(arg) ||
+        argumentPointsIntoGit(arg) ||
+        argumentLeadsOutOfReach(arg, cwds, false),
     );
   }
   return (
@@ -1500,6 +2100,58 @@ function strictSafeCommandNeedsPermission(
     baseCommand === "tar" ||
     baseCommand === "zip"
   );
+}
+
+/**
+ * Whether a text tool only prints: READ_ONLY_TEXT_COMMANDS, and the forms of
+ * `sort`, `uniq`, `printf`, `rg`, `tree` and `sed` that write no file and run
+ * no other program
+ */
+function isReadOnlyTextCommand(baseCommand: string, args: string[]): boolean {
+  if (READ_ONLY_TEXT_COMMANDS.includes(baseCommand)) {
+    return true;
+  }
+  switch (baseCommand) {
+    case "sort":
+      // -o writes a file, -T temporary files, --compress-program runs one
+      return !args.some(
+        (arg) =>
+          /^-[^-]*[oT]/.test(arg) ||
+          isLongOption(arg, "--output", 3) ||
+          isLongOption(arg, "--temporary-directory", 3) ||
+          isLongOption(arg, "--compress-program", 4),
+      );
+    case "uniq":
+      // A second file operand is the output file
+      return (
+        args.filter((arg) => arg === "-" || !arg.startsWith("-")).length <= 1
+      );
+    case "printf":
+      // bash's `printf -v name` sets a variable
+      return !args.some((arg) => arg.startsWith("-v"));
+    case "rg":
+      // --pre and --hostname-bin run a program
+      return !args.some(
+        (arg) => arg.startsWith("--pre") || arg.startsWith("--hostname-bin"),
+      );
+    case "tree":
+      // -o writes a file, and -R writes a 00Tree.html in each folder (tree(1))
+      return !args.some((arg) => /^-[^-]*[oR]/.test(arg));
+    case "sed": {
+      // Only `sed -n '<N>p'` and `sed -n '<N>,<M>p'`, which print lines.
+      // Other scripts can write a file (w) or run a command (e).
+      const options = args.filter((arg) => arg.startsWith("-"));
+      const operands = args.filter((arg) => !arg.startsWith("-"));
+      return (
+        options.length === 1 &&
+        options[0] === "-n" &&
+        operands.length > 0 &&
+        /^\d+(,\d+)?p$/.test(operands[0])
+      );
+    }
+    default:
+      return false;
+  }
 }
 
 /**
@@ -1553,18 +2205,49 @@ function isSafeCommand(baseCommand: string, args: string[]): boolean {
     return true;
   }
 
-  // Safe find (without dangerous flags)
+  if (isReadOnlyTextCommand(baseCommand, args)) {
+    return true;
+  }
+
+  // Safe find (without dangerous flags). -fprint and the like write a file
+  // whose content the line chooses (`-fprintf .git/hooks/pre-commit ...`).
   if (baseCommand === "find") {
-    const dangerousFlags = ["-exec", "-execdir", "-ok", "-okdir", "-delete"];
+    const dangerousFlags = [
+      "-exec",
+      "-execdir",
+      "-ok",
+      "-okdir",
+      "-delete",
+      "-fprint",
+      "-fprint0",
+      "-fprintf",
+      "-fls",
+    ];
     if (!args.some((arg) => dangerousFlags.includes(arg))) {
       return true;
     }
   }
 
-  // Safe git operations
+  // Git subcommands that read the repository. `branch` and `remote` can
+  // also change it; strict mode allows only their listing forms.
   if (baseCommand === "git") {
-    const safeGitOps = ["status", "log", "diff", "show", "branch", "remote"];
-    if (args.length > 0 && safeGitOps.includes(args[0])) {
+    const { subcommand, rest } = gitSubcommand(args);
+    // `git grep -O` opens the matches with a command of its choosing
+    if (
+      subcommand === "grep" &&
+      rest.some(
+        (arg) =>
+          /^-[^-]*O/.test(arg) || isLongOption(arg, "--open-files-in-pager", 4),
+      )
+    ) {
+      return false;
+    }
+    if (
+      subcommand !== undefined &&
+      (READ_ONLY_GIT_SUBCOMMANDS.has(subcommand) ||
+        subcommand === "branch" ||
+        subcommand === "remote")
+    ) {
       return true;
     }
   }

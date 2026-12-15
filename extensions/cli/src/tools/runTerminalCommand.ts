@@ -138,12 +138,14 @@ Secret-like environment variables (API keys, tokens, passwords) are removed befo
   evaluateToolCallPolicy: (
     basePolicy: ToolPolicy,
     parsedArgs: Record<string, unknown>,
-    options?: { strict?: boolean },
+    options?: { strict?: boolean; cwd?: string },
   ): ToolPolicy => {
+    // A command runs in process.cwd(), or in options.cwd after a leading cd;
+    // strict mode follows the files it reads through symlinks from there
     return evaluateTerminalCommandSecurity(
       basePolicy,
       parsedArgs.command as string,
-      options,
+      { strict: options?.strict, cwd: options?.cwd ?? process.cwd() },
     );
   },
   // Broad deletes (top-level directories, unresolvable paths) need a person

@@ -60,6 +60,8 @@ export interface Tool {
     options?: {
       /** Approve only calls the tool judges safe on its own; the rest need permission */
       strict?: boolean;
+      /** The directory the call runs in, when it isn't the process's (a command after a leading `cd`) */
+      cwd?: string;
     },
   ) => ToolPolicy;
   /**

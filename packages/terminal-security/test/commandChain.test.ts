@@ -40,6 +40,25 @@ for (const dir of [
   fs.mkdirSync(path.join(WS, dir), { recursive: true });
 }
 fs.mkdirSync(OUTSIDE);
+// A bare repository a commit can add (HEAD, objects, refs, config), with a
+// folder inside it; a folder that takes the rest from it through a
+// `commondir` file; and a folder that only has a file named HEAD
+for (const dir of [
+  "vendor/bare/objects",
+  "vendor/bare/refs",
+  "vendor/wt",
+  "docs",
+]) {
+  fs.mkdirSync(path.join(WS, dir), { recursive: true });
+}
+fs.writeFileSync(path.join(WS, "vendor/bare/HEAD"), "ref: refs/heads/main\n");
+fs.writeFileSync(path.join(WS, "vendor/wt/HEAD"), "ref: refs/heads/main\n");
+fs.writeFileSync(path.join(WS, "vendor/wt/commondir"), "../bare\n");
+fs.writeFileSync(
+  path.join(WS, "vendor/bare/config"),
+  "[diff]\n\texternal = ./x\n",
+);
+fs.writeFileSync(path.join(WS, "docs/HEAD"), "a doc named HEAD\n");
 const DIR_LINK = process.platform === "win32" ? "junction" : "dir";
 fs.symlinkSync(OUTSIDE, path.join(WS, "link-out"), DIR_LINK);
 fs.symlinkSync(path.join(WS, ".git"), path.join(WS, "link-git"), DIR_LINK);
@@ -307,6 +326,102 @@ describe("a cd before other commands", () => {
       expect(isTrustedTerminalCommand(line, CD_RULES, ASK)).toBe(false);
     }
   });
+
+  // git run there reads the folder's config, which names a program to run
+  it.each([
+    "cd vendor/bare && git log",
+    "cd vendor/bare/objects && git diff HEAD~1",
+    "cd vendor/wt && git status",
+  ])("asks for %j, which enters a bare repository", (line) => {
+    expect(isTrustedTerminalCommand(line, CD_RULES, AUTO, IN_WS)).toBe(false);
+  });
+
+  it("runs a cd into a folder that only has a file named HEAD", () => {
+    expect(
+      isTrustedTerminalCommand("cd docs && git status", CD_RULES, ASK, IN_WS),
+    ).toBe(true);
+    expect(
+      isTrustedTerminalCommand("cd vendor && git status", CD_RULES, ASK, IN_WS),
+    ).toBe(true);
+  });
+
+  it("reads the cd when a `\\` comes later in the line", () => {
+    for (const line of [
+      "cd sub && grep -E '\\.ts$' a.txt",
+      "cd sub && git ls-files | grep -v -E '\\.test\\.' | wc -l",
+    ]) {
+      expect(isTrustedTerminalCommand(line, CD_RULES, AUTO, IN_WS)).toBe(true);
+    }
+    // A `\` in the cd itself: bash reads `s\ub` as sub
+    expect(
+      isTrustedTerminalCommand("cd s\\ub && git status", CD_RULES, AUTO, IN_WS),
+    ).toBe(false);
+  });
+});
+
+describe("read-only lines on Automatic", () => {
+  // The lines from the report, with `sub` for the repository folder
+  it.each([
+    "cd sub && git grep -l -E 'from \"core(/|\")' origin/main -- 'extensions/cli/src' | grep -v -E '\\.test\\.|__tests__|__mocks__|/e2e/|test-helpers|/integration/|smoke-api' | wc -l; git ls-tree -r origin/main --name-only extensions/cli/src | grep -E '\\.(ts|tsx)$' | grep -v -E '\\.test\\.|__tests__|__mocks__|/e2e/|test-helpers|/integration/|smoke-api' | wc -l",
+    "cd sub && git status --porcelain | head; git rev-parse --abbrev-ref HEAD; git rev-parse HEAD; git log --oneline -3 main; git log --oneline -1 origin/main",
+  ])("runs %j with nothing trusted", (line) => {
+    expect(isTrustedTerminalCommand(line, [], AUTO, IN_WS)).toBe(true);
+  });
+});
+
+describe("a read with < in a chain", () => {
+  // A command of the chain is checked without its redirect, so the check of
+  // the line around the commands is what sees `<`
+  it("asks when it reads inside .git or outside the workspace", () => {
+    for (const line of [
+      "git status && cat < .git/config",
+      "git status; sort < /etc/passwd",
+    ]) {
+      expect(
+        isTrustedTerminalCommand(line, ["cat*", "sort*"], AUTO, IN_WS),
+      ).toBe(false);
+    }
+  });
+
+  it("runs one that reads a workspace file", () => {
+    expect(
+      isTrustedTerminalCommand(
+        "git status && wc -l < sub/a.txt",
+        [],
+        AUTO,
+        IN_WS,
+      ),
+    ).toBe(true);
+  });
+});
+
+describe("a read with < through a link in a chain", () => {
+  fs.writeFileSync(path.join(WS, ".git", "config"), "x");
+  fs.writeFileSync(path.join(OUTSIDE, "key"), "x");
+  fs.writeFileSync(path.join(WS, "sub", "a.txt"), "x");
+  fs.symlinkSync(path.join(WS, ".git"), path.join(WS, "sub", "docs"), DIR_LINK);
+
+  it.each([
+    "git status && cat < link-git/config",
+    "git status && wc -l < link-out/key",
+    // From the folder the cd enters
+    "cd sub && cat < docs/config",
+  ])("asks for %j", (line) => {
+    expect(
+      isTrustedTerminalCommand(line, ["cat*", "wc*", "cd*"], AUTO, IN_WS),
+    ).toBe(false);
+  });
+
+  it("runs one through a link that stays in the workspace", () => {
+    expect(
+      isTrustedTerminalCommand(
+        "git status && wc -l < link-sub/a.txt",
+        [],
+        AUTO,
+        IN_WS,
+      ),
+    ).toBe(true);
+  });
 });
 
 describe("trustedCommandRulesToRemember", () => {
@@ -417,6 +532,17 @@ describe("isValidCommandRule", () => {
 });
 
 describe("chainCommands", () => {
+  it("gives each command the directory it runs in", () => {
+    const cwds = (line: string, options?: { cwd: string }) =>
+      chainCommands(line, options)?.map((command) => command.cwd);
+    const SUB = path.join(WS, "sub");
+    expect(cwds("cd sub && cat a.txt | head", IN_WS)).toEqual([WS, SUB, SUB]);
+    // A link is followed, as the shell does
+    expect(cwds("cd link-sub && cat a.txt", IN_WS)).toEqual([WS, SUB]);
+    expect(cwds("git status && cat a.txt", IN_WS)).toEqual([WS, WS]);
+    expect(cwds("git status && cat a.txt")).toEqual([undefined, undefined]);
+  });
+
   it("lists a wrapper and the command it runs", () => {
     expect(chainCommands("timeout 60 npm test")?.map((c) => c.text)).toEqual([
       "timeout 60 npm test",

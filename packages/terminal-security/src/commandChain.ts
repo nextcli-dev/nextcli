@@ -100,6 +100,11 @@ export interface ChainCommand {
   words: string[];
   /** The command as a line the evaluator reads the same way */
   text: string;
+  /**
+   * The directory the command runs in, when the line's is known: the folder
+   * a leading `cd` enters, for the commands after it
+   */
+  cwd?: string;
 }
 
 /**
@@ -158,19 +163,23 @@ const DIRECTORY_COMMANDS = new Set([
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
 /**
- * Whether `cd dir` or `pushd dir` names an existing path inside `cwd` and
- * outside `.git` (a file makes `cd` fail, which leaves the shell in `cwd`),
- * read the way the shell will: symlinks followed, and a relative name taken
- * from `cwd` (the shell starts there without CDPATH, see
- * secureShellCommand). Only a name of letters, digits, `_`, `.`, `-`, spaces
+ * The folder `cd dir` or `pushd dir` enters, when it names an existing path
+ * inside `cwd` and outside `.git` (a file makes `cd` fail, which leaves the
+ * shell in `cwd`), read the way the shell will: symlinks followed, and a
+ * relative name taken from `cwd` (the shell starts there without CDPATH,
+ * see secureShellCommand). Only a name of letters, digits, `_`, `.`, `-`, spaces
  * and `/` that starts with none of `-`, a space or `//` qualifies: bash or
  * PowerShell reads anything else as more than a name (`~`, `$`, a glob, a
  * brace, the stack entries `-` and `+1`, PowerShell's `@HOME` splat and
  * typographic quotes), and `//host/share` is a network share on Windows,
  * which resolving it here would connect to. `..` doesn't either: `cd` reads
- * it before symlinks, and `cd -P` after.
+ * it before symlinks, and `cd -P` after. Nor does a folder in or under one
+ * that looks like a git directory (see looksLikeGitDirectory).
  */
-function entersSubdirectory(args: readonly string[], cwd: string): boolean {
+function subdirectoryEntered(
+  args: readonly string[],
+  cwd: string,
+): string | undefined {
   const operands = args.filter((word) => word === "-" || !word.startsWith("-"));
   const dir = operands[0];
   if (
@@ -178,20 +187,63 @@ function entersSubdirectory(args: readonly string[], cwd: string): boolean {
     !/^(?!\/\/)[\p{L}\p{N}_./][\p{L}\p{N}_. /-]*$/u.test(dir) ||
     dir.split(/[\\/]/).includes("..")
   ) {
-    return false;
+    return undefined;
   }
   try {
     const root = fs.realpathSync(cwd);
     const target = fs.realpathSync(path.resolve(root, dir));
     const relative = path.relative(root, target);
-    return (
-      !path.isAbsolute(relative) &&
-      relative.split(path.sep)[0] !== ".." &&
-      !isGitInternalPath(relative)
-    );
+    if (
+      path.isAbsolute(relative) ||
+      relative.split(path.sep)[0] === ".." ||
+      isGitInternalPath(relative)
+    ) {
+      return undefined;
+    }
+    // Git looks for a repository from the new folder up, so every folder
+    // between it and cwd counts. The walk can miss `root` on Windows, where
+    // path.relative ignores case and `!==` doesn't (a junction to
+    // `c:\WORK\sub` under `C:\work`): stop at the drive root instead of
+    // looping there.
+    for (let dir = target; dir !== root; dir = path.dirname(dir)) {
+      if (looksLikeGitDirectory(dir) || path.dirname(dir) === dir) {
+        return undefined;
+      }
+    }
+    return target;
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+/**
+ * Whether git would take a folder for a repository of its own: a bare one
+ * has `HEAD` and `objects` at its top, or `HEAD` and a `commondir` file
+ * naming the folder that has them. A commit can add such a folder (a
+ * `.git` folder it can't), and git run inside it reads its `config`, which
+ * can name a program to run (`core.fsmonitor`, `diff.external`,
+ * `gpg.program`). Git also wants `refs`; this asks without it.
+ */
+function looksLikeGitDirectory(dir: string): boolean {
+  // A `commondir` file takes objects, refs and config from another folder
+  // (gitrepository-layout(5)), so HEAD and commondir are enough
+  return (
+    fs.existsSync(path.join(dir, "HEAD")) &&
+    (fs.existsSync(path.join(dir, "objects")) ||
+      fs.existsSync(path.join(dir, "commondir")))
+  );
+}
+
+/**
+ * Whether the line starts with `words` as written, separated only by spaces
+ * or tabs: no `\`, quote or other escape in that command, which bash and
+ * PowerShell could read differently
+ */
+function startsWithWords(line: string, words: readonly string[]): boolean {
+  const escaped = words.map((word) =>
+    word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+  );
+  return new RegExp(`^\\s*${escaped.join("[ \\t]+")}(?=[\\s;&|]|$)`).test(line);
 }
 
 /**
@@ -215,7 +267,7 @@ function changesShellState(
     return true;
   }
   if (DIRECTORY_COMMANDS.has(name)) {
-    return index > 0 || !cwd || !entersSubdirectory(words.slice(1), cwd);
+    return index > 0 || !cwd || !subdirectoryEntered(words.slice(1), cwd);
   }
   return false;
 }
@@ -253,15 +305,31 @@ export function chainCommands(
     return undefined;
   }
   // splitCommand reads `\` as bash does, an escape, and PowerShell keeps it
-  // as a folder separator (`cd a\..\..\b`), so a `cd` can't be read then
-  const cwd = line.includes("\\") ? undefined : options?.cwd;
+  // as a folder separator (`cd a\..\..\b`), so a `cd` written with one can't
+  // be read. One elsewhere in the line (`grep '\.ts$'`) doesn't matter.
+  const cwd =
+    !line.includes("\\") || startsWithWords(line, split.commands[0])
+      ? options?.cwd
+      : undefined;
   if (
     !split.single &&
     split.commands.some((words, index) => changesShellState(words, index, cwd))
   ) {
     return undefined;
   }
-  return split.commands.map((words) => ({ words, text: commandText(words) }));
+  // The commands after a leading cd run in the folder it enters
+  const [first] = split.commands;
+  const entered =
+    cwd &&
+    split.commands.length > 1 &&
+    DIRECTORY_COMMANDS.has(normalizeCommandName(first[0]).toLowerCase())
+      ? subdirectoryEntered(first.slice(1), cwd)
+      : undefined;
+  return split.commands.map((words, index) => ({
+    words,
+    text: commandText(words),
+    cwd: index > 0 && entered ? entered : options?.cwd,
+  }));
 }
 
 export interface ChainOptions {
@@ -287,9 +355,15 @@ export function allowsCommandChain(
   options?: ChainOptions,
 ): boolean {
   const commands = chainCommands(line, options);
+  // A file read with `<` is relative to the folder its command runs in
+  const cwds = [
+    ...new Set(
+      commands?.flatMap((command) => (command.cwd ? [command.cwd] : [])),
+    ),
+  ];
   return (
     !!commands &&
-    evaluateLineStructure(line) === "allowedWithoutPermission" &&
+    evaluateLineStructure(line, cwds) === "allowedWithoutPermission" &&
     commands.every(isAllowed)
   );
 }
