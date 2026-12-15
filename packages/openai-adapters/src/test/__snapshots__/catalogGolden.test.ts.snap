@@ -304,11 +304,13 @@ exports[`model controls of popular models > match the reviewed snapshot 1`] = `
   },
   "openai gpt-5-pro": {
     "efforts": [
+      "low",
+      "medium",
       "high",
     ],
-    "experimental": false,
+    "experimental": true,
     "fast": false,
-    "maxContextLength": 272000,
+    "maxContextLength": null,
     "thinkingModes": [
       "hidden",
       "shown",
@@ -392,9 +394,9 @@ exports[`model controls of popular models > match the reviewed snapshot 1`] = `
       "medium",
       "high",
     ],
-    "experimental": false,
-    "fast": true,
-    "maxContextLength": 200000,
+    "experimental": true,
+    "fast": false,
+    "maxContextLength": null,
     "thinkingModes": [
       "hidden",
       "shown",
