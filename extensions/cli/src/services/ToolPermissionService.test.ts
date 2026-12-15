@@ -81,6 +81,7 @@ describe("ToolPermissionService", () => {
       expect(state.permissions.policies).toContainEqual({
         tool: "Write",
         permission: "exclude",
+        origin: "default",
       });
     });
   });
@@ -123,19 +124,44 @@ describe("ToolPermissionService", () => {
       const policies = state.permissions.policies;
 
       // Should exclude write tools
-      expect(policies).toContainEqual({ tool: "Write", permission: "exclude" });
-      expect(policies).toContainEqual({ tool: "Edit", permission: "exclude" });
+      expect(policies).toContainEqual({
+        tool: "Write",
+        permission: "exclude",
+        origin: "default",
+      });
+      expect(policies).toContainEqual({
+        tool: "Edit",
+        permission: "exclude",
+        origin: "default",
+      });
 
       // Should allow read tools, and ask before bash
-      expect(policies).toContainEqual({ tool: "Bash", permission: "ask" });
-      expect(policies).toContainEqual({ tool: "Read", permission: "allow" });
-      expect(policies).toContainEqual({ tool: "Search", permission: "allow" });
-      expect(policies).toContainEqual({ tool: "List", permission: "allow" });
+      expect(policies).toContainEqual({
+        tool: "Bash",
+        permission: "ask",
+        origin: "default",
+      });
+      expect(policies).toContainEqual({
+        tool: "Read",
+        permission: "allow",
+        origin: "default",
+      });
+      expect(policies).toContainEqual({
+        tool: "Search",
+        permission: "allow",
+        origin: "default",
+      });
+      expect(policies).toContainEqual({
+        tool: "List",
+        permission: "allow",
+        origin: "default",
+      });
 
       // Plan mode asks before MCP and other tools
       expect(policies[policies.length - 1]).toEqual({
         tool: "*",
         permission: "ask",
+        origin: "default",
       });
     });
 
@@ -185,6 +211,7 @@ describe("ToolPermissionService", () => {
       expect(state.permissions.policies).toContainEqual({
         tool: "Write",
         permission: "exclude",
+        origin: "default",
       });
       // Should not have user policies
       expect(state.permissions.policies).not.toContainEqual({
@@ -296,10 +323,12 @@ describe("ToolPermissionService", () => {
       expect(state.permissions.policies).toContainEqual({
         tool: "Write",
         permission: "exclude",
+        origin: "default",
       });
       expect(state.permissions.policies).toContainEqual({
         tool: "Edit",
         permission: "exclude",
+        origin: "default",
       });
     });
 
@@ -361,6 +390,7 @@ describe("ToolPermissionService", () => {
         expect(state.permissions.policies).toContainEqual({
           tool,
           permission: "exclude",
+          origin: "default",
         });
       }
       expect(state.isHeadless).toBe(true);

@@ -58,8 +58,10 @@ const network: Defaults = {
  *
  * Headless Bash is "allow", but a default allow is evaluated strictly
  * (checkToolPermission), so only commands terminal-security approves on its
- * own run. `*` covers MCP and unknown tools; nobody can approve them in a
- * headless run, so they are excluded there. --allow opts a run back in.
+ * own run. Where Bash asks by default, read-only commands run without asking
+ * (checkToolPermission). `*` covers MCP and unknown tools; nobody can approve
+ * them in a headless run, so they are excluded there. --allow opts a run
+ * back in.
  */
 const TOOL_DEFAULTS: Record<string, Defaults> = {
   Edit: write,
@@ -118,6 +120,7 @@ function policiesFor(column: keyof Defaults): ToolPermissionPolicy[] {
     permission: (defaults === recall && isCheckpointMode()
       ? recallUnattended
       : defaults)[column],
+    origin: "default" as const,
   }));
 }
 

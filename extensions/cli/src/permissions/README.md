@@ -18,10 +18,12 @@ The defaults live in one table in `defaultPolicies.ts`, with a column for each k
 
 | Tool                           | TUI       | Headless                                          |
 | ------------------------------ | --------- | ------------------------------------------------- |
-| `Bash`                         | **ask**   | **allow**, but only for read-only commands        |
+| `Bash`                         | **ask**¹  | **allow**, but only for read-only commands        |
 | `Fetch`, `UploadArtifact`      | **allow** | **exclude**                                       |
 | `SearchHistory`, `ReadHistory` | **allow** | **exclude**, **allow** with checkpoint compaction |
 | `Subagent`, MCP, others        | **ask**   | **exclude**                                       |
+
+¹ The default ask allows read-only commands (`isReadOnlyChainCommand`), except one that names a file the Read tool refuses (`cat .env`). An ask from a flag, `permissions.yaml` or an agent file still asks.
 
 `--readonly` (plan mode) never allows the write tools and keeps `Bash` to read-only commands, whatever the flags say.
 

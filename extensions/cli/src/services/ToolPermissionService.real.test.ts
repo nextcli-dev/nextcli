@@ -40,16 +40,17 @@ describe("ToolPermissionService - Real Tool Permission Test", () => {
       expect(result.permission).toBe("exclude");
     });
 
-    it("should ask before Bash in plan mode", () => {
+    it("should ask before Bash in plan mode, except for read-only commands", () => {
       const permissions = service.getPermissions();
-      const toolCall = {
-        name: "Bash",
-        arguments: { command: "ls" },
-      };
-      const result = checkToolPermission(toolCall, permissions);
+      const bash = (command: string) =>
+        checkToolPermission(
+          { name: "Bash", arguments: { command } },
+          permissions,
+        ).permission;
 
-      // Bash can change files, so a person approves each command
-      expect(result.permission).toBe("ask");
+      // Bash can change files, so a person approves each command that might
+      expect(bash("cp a.txt b.txt")).toBe("ask");
+      expect(bash("ls")).toBe("allow");
     });
 
     it("should allow Read tool in plan mode", () => {

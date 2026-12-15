@@ -10,6 +10,8 @@ In some runs, `Bash` runs only the commands that `cn`'s built-in checks approve 
 - any run with `--readonly`
 - `cn -p` with an agent file that lists `Bash`
 
+In the TUI and `cn serve`, where `Bash` asks by default, these commands run without asking, unless one names a file the `Read` tool refuses, such as `.env`. The VS Code extension does the same with `run_terminal_command` on **Ask First**.
+
 The checks look only at the command text. The lists below show what they allow and what they refuse.
 
 ## Run without asking

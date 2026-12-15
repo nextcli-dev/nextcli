@@ -81,7 +81,10 @@ describe("defaultPolicies", () => {
 
 describe("plan mode policies", () => {
   it("asks before Bash and MCP tools in the TUI and allows Fetch", () => {
-    const policies = getPlanModePolicies(false);
+    const policies = getPlanModePolicies(false).map(({ tool, permission }) => ({
+      tool,
+      permission,
+    }));
 
     expect(policies).toContainEqual({ tool: "Edit", permission: "exclude" });
     expect(policies).toContainEqual({
@@ -96,7 +99,10 @@ describe("plan mode policies", () => {
   });
 
   it("excludes Bash, Fetch and MCP tools when nobody is watching", () => {
-    const policies = getPlanModePolicies(true);
+    const policies = getPlanModePolicies(true).map(({ tool, permission }) => ({
+      tool,
+      permission,
+    }));
 
     expect(policies).toContainEqual({ tool: "Bash", permission: "exclude" });
     expect(policies).toContainEqual({ tool: "Fetch", permission: "exclude" });
@@ -105,6 +111,22 @@ describe("plan mode policies", () => {
     expect(policies).toContainEqual({ tool: "List", permission: "allow" });
     expect(policies).toContainEqual({ tool: "Search", permission: "allow" });
   });
+});
+
+describe("default origin", () => {
+  it.each([false, true])(
+    "marks every default as a default (headless: %s)",
+    (isHeadless) => {
+      for (const policies of [
+        getDefaultToolPolicies(isHeadless),
+        getPlanModePolicies(isHeadless),
+      ]) {
+        for (const policy of policies) {
+          expect(policy.origin, policy.tool).toBe("default");
+        }
+      }
+    },
+  );
 });
 
 describe("every built-in tool", () => {

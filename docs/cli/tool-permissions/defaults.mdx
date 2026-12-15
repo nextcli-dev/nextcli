@@ -12,12 +12,14 @@ description: "The permission each cn tool gets by default in the TUI, in headles
 | `AskQuestion` | `allow` | `exclude` | `allow` | `exclude` |
 | `SearchHistory`, `ReadHistory` | `allow` | `exclude` | `allow` | `exclude` |
 | `Edit`, `MultiEdit`, `Write` | `ask` | `ask`, so refused | `exclude` | `exclude` |
-| `Bash` | `ask` | `allow`, [read-only commands](/cli/tool-permissions/read-only-commands) only | `ask` | `exclude` |
+| `Bash` | `ask`, except [read-only commands](/cli/tool-permissions/read-only-commands) | `allow`, [read-only commands](/cli/tool-permissions/read-only-commands) only | `ask`, except read-only commands | `exclude` |
 | `Fetch`, `UploadArtifact` | `allow` | `exclude` | `allow` | `exclude` |
 | `Subagent` | `ask` | `exclude` | `ask` | `exclude` |
 | MCP tools and any other tool | `ask` | `exclude` | `ask` | `exclude` |
 
 The `--readonly` columns are [plan mode](/cli/modes/plan-mode).
+
+Where `Bash` asks by default, a line runs without asking when every command in it is read-only, such as `cd packages/app && git status --porcelain | head; git log --oneline -3`. A read-only command that names a file the `Read` tool refuses, such as `cat .env`, still asks. An `ask` you set yourself, with `--ask`, `permissions.yaml` or an agent file, asks for read-only commands too.
 
 `Fetch`, `UploadArtifact` and `Subagent` can send data off the machine or start work nobody reviews, so they are closed when nobody is watching.
 

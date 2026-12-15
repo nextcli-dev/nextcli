@@ -15,8 +15,12 @@ export interface ToolPermissionPolicy {
    * "flag" for a rule given on the command line. In a headless run, an allow
    * from anywhere else (the defaults, an agent file) is evaluated strictly:
    * Bash runs only commands terminal-security approves on its own.
+   *
+   * "default" for a built-in default (defaultPolicies.ts). Its Bash "ask"
+   * lets read-only commands run (checkToolPermission); an ask someone wrote
+   * still asks.
    */
-  origin?: "flag";
+  origin?: "flag" | "default";
 }
 
 export interface ToolPermissions {
