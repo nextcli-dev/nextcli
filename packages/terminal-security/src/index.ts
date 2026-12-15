@@ -1,6 +1,7 @@
 export { ToolPolicy } from "./types.js";
 export {
   evaluateTerminalCommandSecurity,
+  isGitInternalPath,
   type EvaluateOptions,
 } from "./evaluateTerminalCommandSecurity.js";
 export {

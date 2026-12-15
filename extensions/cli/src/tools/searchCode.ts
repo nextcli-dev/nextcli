@@ -1,7 +1,9 @@
 import * as child_process from "child_process";
 import * as fs from "fs";
+import * as path from "path";
 import * as util from "util";
 
+import { isGitInternalPath } from "@continuedev/terminal-security";
 import { ContinueError, ContinueErrorReason } from "core/util/errors.js";
 import { findUp } from "find-up";
 
@@ -9,7 +11,9 @@ import { parseEnvNumber } from "../util/truncateOutput.js";
 
 import { Tool } from "./types.js";
 
-const execPromise = util.promisify(child_process.exec);
+// No shell: the pattern and path the model chooses and the .gitignore
+// lines of the repository under review are arguments, never shell syntax
+const execFilePromise = util.promisify(child_process.execFile);
 
 async function getGitignorePatterns() {
   const gitIgnorePath = await findUp(".gitignore");
@@ -28,7 +32,7 @@ async function getGitignorePatterns() {
 // procedure 1: search with ripgrep
 export async function checkIfRipgrepIsInstalled(): Promise<boolean> {
   try {
-    await execPromise("rg --version");
+    await execFilePromise("rg", ["--version"]);
     return true;
   } catch {
     return false;
@@ -40,19 +44,18 @@ async function searchWithRipgrep(
   searchPath: string,
   filePattern?: string,
 ) {
-  let command = `rg --line-number --with-filename --color never "${pattern}"`;
-
+  const args = ["--line-number", "--with-filename", "--color", "never"];
   if (filePattern) {
-    command += ` -g "${filePattern}"`;
+    args.push("-g", filePattern);
   }
-
-  const ignorePatterns = await getGitignorePatterns();
-  for (const ignorePattern of ignorePatterns) {
-    command += ` -g "!${ignorePattern}"`;
+  for (const ignorePattern of await getGitignorePatterns()) {
+    args.push("-g", `!${ignorePattern}`);
   }
-
-  command += ` "${searchPath}"`;
-  const { stdout, stderr } = await execPromise(command);
+  // Last, so it wins over the globs above and over an ignore file in the
+  // tree (.ignore, .rgignore) that lists `!.git`, where a CI checkout can
+  // keep its token
+  args.push("-g", "!.git", "-e", pattern, "--", searchPath);
+  const { stdout, stderr } = await execFilePromise("rg", args);
   return { stdout, stderr };
 }
 
@@ -62,24 +65,36 @@ async function searchWithGrepOrFindstr(
   searchPath: string,
   filePattern?: string,
 ) {
-  const isWindows = process.platform === "win32";
-  const ignorePatterns = await getGitignorePatterns();
-  let command: string;
-  if (isWindows) {
-    const fileSpec = filePattern ? filePattern : "*";
-    command = `findstr /S /N /P /R "${pattern}" "${fileSpec}"`; // findstr does not support ignoring patterns
-  } else {
-    let excludeArgs = "";
-    for (const ignorePattern of ignorePatterns) {
-      excludeArgs += ` --exclude="${ignorePattern}" --exclude-dir="${ignorePattern}"`; // use both exclude and exclude-dir because ignorePattern can be a file or directory
-    }
-    if (filePattern) {
-      command = `find . -type f -path "${filePattern}" -print0 | xargs -0 grep -nH -I${excludeArgs} "${pattern}"`;
-    } else {
-      command = `grep -R -n -H -I${excludeArgs} "${pattern}" .`;
-    }
+  if (process.platform === "win32") {
+    // findstr takes no ignore patterns and can't skip a folder, so lines
+    // from .git are dropped from its output. /C: keeps a pattern that
+    // starts with `/` from being read as an option.
+    const { stdout, stderr } = await execFilePromise(
+      "findstr",
+      ["/S", "/N", "/P", "/R", `/C:${pattern}`, filePattern || "*"],
+      { cwd: searchPath },
+    );
+    return { stdout: withoutGitFolderLines(stdout), stderr };
   }
-  return await execPromise(command, { cwd: searchPath });
+  // -r doesn't follow symlinks, as -R does (a committed `docs` -> .git)
+  const args = ["-r", "-n", "-H", "-I"];
+  for (const ignorePattern of await getGitignorePatterns()) {
+    // ignorePattern can be a file or a directory
+    args.push(`--exclude=${ignorePattern}`, `--exclude-dir=${ignorePattern}`);
+  }
+  if (filePattern) {
+    args.push(`--include=${filePattern}`);
+  }
+  args.push("--exclude-dir=.git", "-e", pattern, ".");
+  return await execFilePromise("grep", args, { cwd: searchPath });
+}
+
+/** Drops `file:line:text` lines whose file is inside a .git folder */
+function withoutGitFolderLines(output: string): string {
+  return output
+    .split("\n")
+    .filter((line) => !isGitInternalPath(line.slice(0, line.indexOf(":"))))
+    .join("\n");
 }
 
 // Output truncation defaults
@@ -149,6 +164,19 @@ export const searchCodeTool: Tool = {
       throw new ContinueError(
         ContinueErrorReason.Unspecified,
         `Path does not exist: ${searchPath}. This path is missing. Other files can still be read.`,
+      );
+    }
+    if (
+      isGitInternalPath(
+        path.relative(
+          fs.realpathSync(process.cwd()),
+          fs.realpathSync(searchPath),
+        ),
+      )
+    ) {
+      throw new ContinueError(
+        ContinueErrorReason.Unspecified,
+        `Search doesn't look inside .git: ${searchPath}`,
       );
     }
 
