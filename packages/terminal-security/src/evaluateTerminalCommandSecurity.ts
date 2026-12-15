@@ -1768,6 +1768,144 @@ function readArguments(baseCommand: string, args: string[]): string[] {
   );
 }
 
+/** grep's short options that take a value, attached (`-A3`) or as the next word */
+const GREP_SHORT_VALUE_OPTIONS = "ABCDdefmX";
+
+/** grep's long options that take a value, after `=` or as the next word */
+const GREP_LONG_VALUE_OPTIONS = [
+  "--after-context",
+  "--before-context",
+  "--binary-files",
+  "--context",
+  "--devices",
+  "--directories",
+  "--exclude",
+  "--exclude-dir",
+  "--exclude-from",
+  "--file",
+  "--group-separator",
+  "--include",
+  "--label",
+  "--max-count",
+  "--regexp",
+];
+
+/**
+ * Whether a recursive grep can read `.git`, where a CI checkout can keep
+ * its token. It can when it follows symlinks (GNU -R, BSD -S: a link
+ * `docs` → `.git` or out of the workspace isn't skipped by
+ * --exclude-dir=.git), and when it walks a folder that holds `.git`
+ * (`grep -rn x .`, or `grep -rn x` with no folder) without
+ * `--exclude-dir=.git`. Without the directory it runs in, `.` counts as
+ * such a folder. A repository nested deeper in the folder searched isn't
+ * found; a commit can't create one, since git refuses a `.git` path.
+ */
+function grepReadsGitFolder(args: string[], cwds: readonly string[]): boolean {
+  let recursive = false;
+  let followsLinks = false;
+  let excludesGit = false;
+  let patternGiven = false;
+  const words: string[] = [];
+  // A word that BSD grep reads as a file and GNU grep as the value of -C,
+  // --context or --label
+  const maybeFolders: string[] = [];
+  const takeValue = (name: string, value: string | undefined) => {
+    if (name === "d" || isLongOption(name, "--directories", 4)) {
+      // grep takes `rec`, an abbreviation of the action, too
+      recursive ||=
+        value !== undefined && value.length >= 3 && "recurse".startsWith(value);
+    } else if (
+      name === "e" ||
+      name === "f" ||
+      isLongOption(name, "--regexp", 4) ||
+      isLongOption(name, "--file", 4)
+    ) {
+      patternGiven = true;
+    } else if (isLongOption(name, "--exclude-dir", 10)) {
+      excludesGit ||= value === ".git";
+    } else if (
+      (name === "C" ||
+        isLongOption(name, "--context", 4) ||
+        isLongOption(name, "--label", 4)) &&
+      value !== undefined
+    ) {
+      maybeFolders.push(value);
+    }
+  };
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--") {
+      words.push(...args.slice(i + 1));
+      break;
+    }
+    if (arg.startsWith("--")) {
+      const eq = arg.indexOf("=");
+      const name = eq === -1 ? arg : arg.slice(0, eq);
+      if (isLongOption(name, "--recursive", 5)) {
+        recursive = true;
+      } else if (isLongOption(name, "--dereference-recursive", 5)) {
+        recursive = followsLinks = true;
+      } else if (name.startsWith("--include-dir")) {
+        // BSD grep: the last of --exclude-dir and --include-dir that matches
+        // a folder wins, so an --include-dir can let `.git` back in
+        excludesGit = false;
+      } else if (eq !== -1) {
+        takeValue(name, arg.slice(eq + 1));
+      } else if (
+        GREP_LONG_VALUE_OPTIONS.some((option) => isLongOption(name, option, 4))
+      ) {
+        takeValue(name, args[++i]);
+      }
+    } else if (arg.startsWith("-") && arg !== "-") {
+      for (let j = 1; j < arg.length; j++) {
+        const letter = arg[j];
+        if (letter === "r") {
+          recursive = true;
+        } else if (letter === "R") {
+          recursive = followsLinks = true;
+        } else if (letter === "S") {
+          followsLinks = true;
+        } else if (GREP_SHORT_VALUE_OPTIONS.includes(letter)) {
+          takeValue(letter, j + 1 < arg.length ? arg.slice(j + 1) : args[++i]);
+          break;
+        }
+      }
+    } else {
+      words.push(arg);
+    }
+  }
+  if (!recursive) {
+    return false;
+  }
+  if (followsLinks) {
+    return true;
+  }
+  if (excludesGit) {
+    return false;
+  }
+  const files = patternGiven ? words : words.slice(1);
+  const folders = [
+    ...words,
+    ...maybeFolders,
+    ...(files.length === 0 ? ["."] : []),
+  ];
+  return folders.some((folder) =>
+    cwds.length === 0
+      ? path.posix.normalize(`${folder}/`) === "./"
+      : cwds.some((cwd) => holdsGitFolder(folder, cwd)),
+  );
+}
+
+/** Whether `folder`, resolved through symlinks from `cwd`, holds a `.git` folder */
+function holdsGitFolder(folder: string, cwd: string): boolean {
+  try {
+    const dir = fs.realpathSync(path.resolve(fs.realpathSync(cwd), folder));
+    return fs.statSync(path.join(dir, ".git")).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 function argumentPointsOutsideWorkspace(arg: string): boolean {
   const path = argumentPath(arg);
   return path !== undefined && isOutsideWorkspacePath(path);
@@ -1903,6 +2041,9 @@ function strictSafeCommandNeedsPermission(
   // it, and so does plain `rg x` when an ignore file in the tree (`.ignore`,
   // `.rgignore`, a pull request's own) lists `!.git`
   if (baseCommand === "rg") {
+    return true;
+  }
+  if (baseCommand === "grep" && grepReadsGitFolder(args, cwds)) {
     return true;
   }
   // A recursive diff reads every file of two folders, `.git` included, and

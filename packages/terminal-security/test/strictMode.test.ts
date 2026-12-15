@@ -342,12 +342,41 @@ describe("evaluateTerminalCommandSecurity strict mode", () => {
   it.each([
     "grep -rn --exclude-dir=.git TODO .",
     "grep -rn --exclude-dir .git TODO .",
-    "grep -rn TODO . --exclude=.git/*",
     "grep -rn --exclude-dir=.git --include=*.ts TODO src",
+    "grep -rn TODO src",
+    "grep -rn -A 3 TODO src",
+    "grep -rn -e TODO src lib",
+    "grep -n TODO src/a.ts",
   ])("still allows %s, which keeps grep out of .git", (command) => {
     expect(
       evaluateTerminalCommandSecurity(allow, command, { strict: true }),
     ).toBe(allow);
+  });
+
+  it.each([
+    // The folder a recursive search starts in holds .git
+    "grep -rn extraheader .",
+    "grep -rn extraheader ./",
+    "grep -rn extraheader",
+    "grep -rn -C 3 extraheader",
+    "grep -d recurse extraheader .",
+    "grep --directories=recurse extraheader .",
+    "grep --recursive extraheader .",
+    // --exclude matches file names, and BSD grep keeps a trailing slash
+    "grep -rn TODO . --exclude=.git/*",
+    "grep -rn --exclude-dir=.git/ TODO .",
+    // BSD grep: the last of --exclude-dir and --include-dir wins
+    "grep -rn --exclude-dir=.git --include-dir=.git TODO .",
+    // Following links reaches .git and outside folders through a link
+    // whatever --exclude-dir says
+    "grep -R TODO src",
+    "grep -rS TODO src",
+    "grep --dereference-recursive TODO src",
+    "grep -Rn --exclude-dir=.git TODO .",
+  ])("asks for %s, a recursive search that can read .git", (command) => {
+    expect(
+      evaluateTerminalCommandSecurity(allow, command, { strict: true }),
+    ).toBe(ask);
   });
 
   it.each([
@@ -440,6 +469,11 @@ describe("strict mode with the directory the command runs in", () => {
   fs.symlinkSync(path.join(WS, ".git"), path.join(WS, "docs-git"), DIR_LINK);
   fs.symlinkSync(OUTSIDE, path.join(WS, "docs-out"), DIR_LINK);
   fs.symlinkSync(path.join(WS, "src"), path.join(WS, "docs-src"), DIR_LINK);
+  fs.symlinkSync(WS, path.join(WS, "src", "top"), DIR_LINK);
+  // A git worktree: .git is a file naming the real one elsewhere
+  const WORKTREE = path.join(TMP, "worktree");
+  fs.mkdirSync(path.join(WORKTREE, "src"), { recursive: true });
+  fs.writeFileSync(path.join(WORKTREE, ".git"), `gitdir: ${WS}/.git\n`);
   let fileLinks = true;
   try {
     fs.symlinkSync(path.join(WS, ".git/config"), path.join(WS, "notes"));
@@ -482,10 +516,30 @@ describe("strict mode with the directory the command runs in", () => {
     "cat missing.txt",
     "git log -3 -- src",
     "grep -rn TODO src",
+    "grep -rn TODO docs-src",
+    "grep -rn --exclude-dir=.git TODO .",
   ])(
     "still allows %s, which stays in the workspace or reads only names",
     (command) => {
       expect(strict(command)).toBe(allow);
     },
   );
+
+  it.each([
+    "grep -rn extraheader .",
+    "grep -rn extraheader",
+    "grep -rn extraheader src/top",
+    "grep -rn extraheader src/..",
+  ])("asks for %s, a recursive search of a folder with .git", (command) => {
+    expect(strict(command)).toBe(ask);
+  });
+
+  it("allows a recursive search of a worktree, whose .git is a file", () => {
+    expect(
+      evaluateTerminalCommandSecurity(allow, "grep -rn TODO .", {
+        strict: true,
+        cwd: WORKTREE,
+      }),
+    ).toBe(allow);
+  });
 });

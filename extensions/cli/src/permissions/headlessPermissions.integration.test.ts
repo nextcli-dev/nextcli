@@ -379,6 +379,8 @@ describe("headless Bash reads through a symlink", () => {
     "head -1 sub/docs/config",
     "cd sub && cat docs/config",
     "cd sub && git status && cat < docs/config",
+    "grep -rn extraheader .",
+    "cd sub && grep -R extraheader .",
   ])("asks for %j", (command) => {
     expect(bash(command)).toBe("ask");
   });
@@ -388,5 +390,8 @@ describe("headless Bash reads through a symlink", () => {
     expect(bash("cd sub && cat a.txt | head -1")).toBe("allow");
     expect(bash("cd sub && wc -l < a.txt")).toBe("allow");
     expect(bash("ls sub/docs")).toBe("allow");
+    expect(bash("grep -rn x sub")).toBe("allow");
+    expect(bash("cd sub && grep -rn x .")).toBe("allow");
+    expect(bash("grep -rn --exclude-dir=.git x .")).toBe("allow");
   });
 });
