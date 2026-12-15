@@ -114,7 +114,7 @@ These make the line ask instead:
 - a pipe (`|` or `|&`) into a shell, an interpreter or a network tool;
 - `$(...)`, backticks, a subshell, `&`, a heredoc or `sh -c`;
 - `export` or `source` followed by another command;
-- `cd`, `pushd` or `chdir` followed by another command. One exception: the line starts with one of them, and it enters an existing folder inside the working directory, such as `cd packages/app && npm test`. The path must be plain folder names joined with `/` (no `..`, `~` or `$`), it must stay inside the working directory after following symlinks, and it can't be inside `.git`. PowerShell's `Set-Location`, `sl` and `Push-Location` follow the same rule.
+- `cd`, `pushd` or `chdir` followed by another command. One exception: the line starts with one of them, and it enters an existing folder inside the working directory, such as `cd packages/app && npm test`. The path must be plain folder names joined with `/` (no `..`, `~` or `$`), it must stay inside the working directory after following symlinks, and it can't be inside `.git` or inside a folder that git reads as a repository of its own (one with `HEAD` and `objects`, which a commit can add, and whose configuration can run a program). PowerShell's `Set-Location`, `sl` and `Push-Location` follow the same rule.
 
 When the line doesn't run, the next rule decides. In a headless run that usually means refused.
 

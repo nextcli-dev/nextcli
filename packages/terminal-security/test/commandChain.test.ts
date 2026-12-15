@@ -40,6 +40,17 @@ for (const dir of [
   fs.mkdirSync(path.join(WS, dir), { recursive: true });
 }
 fs.mkdirSync(OUTSIDE);
+// A bare repository a commit can add (HEAD, objects, refs, config), with a
+// folder inside it, and a folder that only has a file named HEAD
+for (const dir of ["vendor/bare/objects", "vendor/bare/refs", "docs"]) {
+  fs.mkdirSync(path.join(WS, dir), { recursive: true });
+}
+fs.writeFileSync(path.join(WS, "vendor/bare/HEAD"), "ref: refs/heads/main\n");
+fs.writeFileSync(
+  path.join(WS, "vendor/bare/config"),
+  "[diff]\n\texternal = ./x\n",
+);
+fs.writeFileSync(path.join(WS, "docs/HEAD"), "a doc named HEAD\n");
 const DIR_LINK = process.platform === "win32" ? "junction" : "dir";
 fs.symlinkSync(OUTSIDE, path.join(WS, "link-out"), DIR_LINK);
 fs.symlinkSync(path.join(WS, ".git"), path.join(WS, "link-git"), DIR_LINK);
@@ -306,6 +317,46 @@ describe("a cd before other commands", () => {
     for (const line of ["cd sub && git push", "Set-Location sub; git push"]) {
       expect(isTrustedTerminalCommand(line, CD_RULES, ASK)).toBe(false);
     }
+  });
+
+  // git run there reads the folder's config, which names a program to run
+  it.each([
+    "cd vendor/bare && git log",
+    "cd vendor/bare/objects && git diff HEAD~1",
+  ])("asks for %j, which enters a bare repository", (line) => {
+    expect(isTrustedTerminalCommand(line, CD_RULES, AUTO, IN_WS)).toBe(false);
+  });
+
+  it("runs a cd into a folder that only has a file named HEAD", () => {
+    expect(
+      isTrustedTerminalCommand("cd docs && git status", CD_RULES, ASK, IN_WS),
+    ).toBe(true);
+    expect(
+      isTrustedTerminalCommand("cd vendor && git status", CD_RULES, ASK, IN_WS),
+    ).toBe(true);
+  });
+
+  it("reads the cd when a `\\` comes later in the line", () => {
+    for (const line of [
+      "cd sub && grep -E '\\.ts$' a.txt",
+      "cd sub && git ls-files | grep -v -E '\\.test\\.' | wc -l",
+    ]) {
+      expect(isTrustedTerminalCommand(line, CD_RULES, AUTO, IN_WS)).toBe(true);
+    }
+    // A `\` in the cd itself: bash reads `s\ub` as sub
+    expect(
+      isTrustedTerminalCommand("cd s\\ub && git status", CD_RULES, AUTO, IN_WS),
+    ).toBe(false);
+  });
+});
+
+describe("read-only lines on Automatic", () => {
+  // The lines from the report, with `sub` for the repository folder
+  it.each([
+    "cd sub && git grep -l -E 'from \"core(/|\")' origin/main -- 'extensions/cli/src' | grep -v -E '\\.test\\.|__tests__|__mocks__|/e2e/|test-helpers|/integration/|smoke-api' | wc -l; git ls-tree -r origin/main --name-only extensions/cli/src | grep -E '\\.(ts|tsx)$' | grep -v -E '\\.test\\.|__tests__|__mocks__|/e2e/|test-helpers|/integration/|smoke-api' | wc -l",
+    "cd sub && git status --porcelain | head; git rev-parse --abbrev-ref HEAD; git rev-parse HEAD; git log --oneline -3 main; git log --oneline -1 origin/main",
+  ])("runs %j with nothing trusted", (line) => {
+    expect(isTrustedTerminalCommand(line, [], AUTO, IN_WS)).toBe(true);
   });
 });
 

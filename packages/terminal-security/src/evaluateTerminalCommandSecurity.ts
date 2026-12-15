@@ -1437,7 +1437,42 @@ function isOutsideWorkspacePath(path: string): boolean {
   );
 }
 
-/** Commands whose arguments are files they print. */
+/**
+ * Text tools that print what they read and write no file. `sort`, `uniq`,
+ * `printf`, `rg`, `tree` and `sed` are read-only only in some forms; see
+ * isReadOnlyTextCommand.
+ */
+const READ_ONLY_TEXT_COMMANDS = [
+  "b2sum",
+  "basename",
+  "cksum",
+  "cmp",
+  "column",
+  "comm",
+  "cut",
+  "diff",
+  "dirname",
+  "expand",
+  "false",
+  "fold",
+  "jq",
+  "md5",
+  "md5sum",
+  "paste",
+  "readlink",
+  "realpath",
+  "rev",
+  "sha1sum",
+  "sha256sum",
+  "shasum",
+  "tac",
+  "test",
+  "tr",
+  "true",
+  "unexpand",
+];
+
+/** Commands whose arguments are files they read. */
 const FILE_READ_COMMANDS = new Set([
   "cat",
   "dir",
@@ -1454,21 +1489,154 @@ const FILE_READ_COMMANDS = new Set([
   "strings",
   "tail",
   "wc",
+  "rg",
+  "sed",
+  "sort",
+  "tree",
+  "uniq",
+  // basename, dirname, true, false and tr read no file
+  ...READ_ONLY_TEXT_COMMANDS.filter(
+    (command) =>
+      !["basename", "dirname", "true", "false", "tr"].includes(command),
+  ),
 ]);
 
-function argumentPointsOutsideWorkspace(arg: string): boolean {
+/**
+ * File reading commands that print only names or metadata of the files they
+ * are given, never their content, so reading inside `.git` is harmless
+ */
+const NAME_ONLY_COMMANDS = new Set([
+  "b2sum",
+  "cksum",
+  "dir",
+  "file",
+  "find",
+  "ls",
+  "md5",
+  "md5sum",
+  "readlink",
+  "realpath",
+  "sha1sum",
+  "sha256sum",
+  "shasum",
+  "stat",
+  "test",
+  "tree",
+  "wc",
+]);
+
+/** The path an argument names: the word, or the value of `--opt=value` */
+function argumentPath(arg: string): string | undefined {
   if (arg.startsWith("-")) {
     const eq = arg.indexOf("=");
-    return eq !== -1 && isOutsideWorkspacePath(arg.slice(eq + 1));
+    return eq === -1 ? undefined : arg.slice(eq + 1);
   }
-  return isOutsideWorkspacePath(arg);
+  return arg;
+}
+
+function argumentPointsOutsideWorkspace(arg: string): boolean {
+  const path = argumentPath(arg);
+  return path !== undefined && isOutsideWorkspacePath(path);
+}
+
+/** `.git/config` can hold a token (a CI checkout's http.extraheader) */
+function argumentPointsIntoGit(arg: string): boolean {
+  const path = argumentPath(arg);
+  return path !== undefined && isGitInternalPath(path);
+}
+
+/**
+ * Whether `arg` is the long option `name` or an abbreviation of it at least
+ * `min` characters long, as getopt_long and git's option parser accept
+ * (`--out` for `--output`)
+ */
+function isLongOption(arg: string, name: string, min: number): boolean {
+  const given = arg.split("=")[0];
+  return given.length >= min && name.startsWith(given);
+}
+
+/** Git options before the subcommand that only turn the pager off */
+const GIT_PAGER_OPTIONS = ["--no-pager", "-P"];
+
+/**
+ * The git subcommand and its arguments. Only `--no-pager` and `-P` may come
+ * before it: any other option there (`-c`, `-C`, `--git-dir`, `--exec-path`)
+ * changes which repository, configuration or programs git uses, so there is
+ * no subcommand to approve.
+ */
+function gitSubcommand(args: string[]): {
+  subcommand?: string;
+  rest: string[];
+} {
+  let index = 0;
+  while (index < args.length && GIT_PAGER_OPTIONS.includes(args[index])) {
+    index++;
+  }
+  const subcommand = args[index];
+  if (subcommand === undefined || subcommand.startsWith("-")) {
+    return { rest: [] };
+  }
+  return { subcommand, rest: args.slice(index + 1) };
+}
+
+/** Git subcommands that only read the repository */
+const READ_ONLY_GIT_SUBCOMMANDS = new Set([
+  "blame",
+  "cat-file",
+  "check-ignore",
+  "count-objects",
+  "describe",
+  "diff",
+  "diff-tree",
+  "for-each-ref",
+  "grep",
+  "log",
+  "ls-files",
+  "ls-tree",
+  "merge-base",
+  "name-rev",
+  "rev-list",
+  "rev-parse",
+  "shortlog",
+  "show",
+  "show-ref",
+  "status",
+]);
+
+/** `git branch` options that only list branches */
+const GIT_BRANCH_LISTING_OPTIONS = new Set([
+  "--show-current",
+  "-a",
+  "--all",
+  "-r",
+  "--remotes",
+  "-v",
+  "-vv",
+  "--verbose",
+  "-l",
+  "--list",
+]);
+
+/** `git remote`, `git remote -v` and `git remote get-url <name>` */
+function isGitRemoteListing(rest: string[]): boolean {
+  if (rest.every((arg) => arg === "-v" || arg === "--verbose")) {
+    return true;
+  }
+  return (
+    rest[0] === "get-url" &&
+    rest
+      .slice(1)
+      .every(
+        (arg) => !arg.startsWith("-") || arg === "--push" || arg === "--all",
+      )
+  );
 }
 
 /**
  * `isSafeCommand` approves some commands that run repository code, write
- * files, or print a file outside the workspace. Strict mode (unattended
- * runs) asks for those. A workspace read such as `ls` or `cat package.json`
- * stays approved.
+ * files, or print a file outside the workspace or inside `.git`. Strict mode
+ * (unattended runs) asks for those. A workspace read such as `ls` or `cat
+ * package.json` stays approved.
  */
 function strictSafeCommandNeedsPermission(
   baseCommand: string,
@@ -1476,17 +1644,28 @@ function strictSafeCommandNeedsPermission(
 ): boolean {
   if (
     FILE_READ_COMMANDS.has(baseCommand) &&
-    args.some(argumentPointsOutsideWorkspace)
+    (args.some(argumentPointsOutsideWorkspace) ||
+      (!NAME_ONLY_COMMANDS.has(baseCommand) &&
+        args.some(argumentPointsIntoGit)))
   ) {
     return true;
   }
   if (baseCommand === "git") {
-    const subcommand = args.find((arg) => !arg.startsWith("-"));
-    if (subcommand === "branch" || subcommand === "remote") {
-      return true;
+    const { subcommand, rest } = gitSubcommand(args);
+    if (subcommand === "branch") {
+      return !rest.every((arg) => GIT_BRANCH_LISTING_OPTIONS.has(arg));
     }
-    return args.some(
-      (arg) => arg === "--output" || arg.startsWith("--output="),
+    if (subcommand === "remote") {
+      return !isGitRemoteListing(rest);
+    }
+    // A read-only subcommand writes no file (--output) and reads none
+    // outside the workspace or inside .git (diff --no-index, blame --contents)
+    return rest.some(
+      (arg) =>
+        arg === "--output" ||
+        arg.startsWith("--output=") ||
+        argumentPointsOutsideWorkspace(arg) ||
+        argumentPointsIntoGit(arg),
     );
   }
   return (
@@ -1500,6 +1679,58 @@ function strictSafeCommandNeedsPermission(
     baseCommand === "tar" ||
     baseCommand === "zip"
   );
+}
+
+/**
+ * Whether a text tool only prints: READ_ONLY_TEXT_COMMANDS, and the forms of
+ * `sort`, `uniq`, `printf`, `rg`, `tree` and `sed` that write no file and run
+ * no other program
+ */
+function isReadOnlyTextCommand(baseCommand: string, args: string[]): boolean {
+  if (READ_ONLY_TEXT_COMMANDS.includes(baseCommand)) {
+    return true;
+  }
+  switch (baseCommand) {
+    case "sort":
+      // -o writes a file, -T temporary files, --compress-program runs one
+      return !args.some(
+        (arg) =>
+          /^-[^-]*[oT]/.test(arg) ||
+          isLongOption(arg, "--output", 3) ||
+          isLongOption(arg, "--temporary-directory", 3) ||
+          isLongOption(arg, "--compress-program", 4),
+      );
+    case "uniq":
+      // A second file operand is the output file
+      return (
+        args.filter((arg) => arg === "-" || !arg.startsWith("-")).length <= 1
+      );
+    case "printf":
+      // bash's `printf -v name` sets a variable
+      return !args.some((arg) => arg.startsWith("-v"));
+    case "rg":
+      // --pre and --hostname-bin run a program
+      return !args.some(
+        (arg) => arg.startsWith("--pre") || arg.startsWith("--hostname-bin"),
+      );
+    case "tree":
+      // -o writes a file, and -R writes one in each folder
+      return !args.some((arg) => /^-[^-]*[oR]/.test(arg));
+    case "sed": {
+      // Only `sed -n '<N>p'` and `sed -n '<N>,<M>p'`, which print lines.
+      // Other scripts can write a file (w) or run a command (e).
+      const options = args.filter((arg) => arg.startsWith("-"));
+      const operands = args.filter((arg) => !arg.startsWith("-"));
+      return (
+        options.length === 1 &&
+        options[0] === "-n" &&
+        operands.length > 0 &&
+        /^\d+(,\d+)?p$/.test(operands[0])
+      );
+    }
+    default:
+      return false;
+  }
 }
 
 /**
@@ -1553,18 +1784,49 @@ function isSafeCommand(baseCommand: string, args: string[]): boolean {
     return true;
   }
 
-  // Safe find (without dangerous flags)
+  if (isReadOnlyTextCommand(baseCommand, args)) {
+    return true;
+  }
+
+  // Safe find (without dangerous flags). -fprint and the like write a file
+  // whose content the line chooses (`-fprintf .git/hooks/pre-commit ...`).
   if (baseCommand === "find") {
-    const dangerousFlags = ["-exec", "-execdir", "-ok", "-okdir", "-delete"];
+    const dangerousFlags = [
+      "-exec",
+      "-execdir",
+      "-ok",
+      "-okdir",
+      "-delete",
+      "-fprint",
+      "-fprint0",
+      "-fprintf",
+      "-fls",
+    ];
     if (!args.some((arg) => dangerousFlags.includes(arg))) {
       return true;
     }
   }
 
-  // Safe git operations
+  // Git subcommands that read the repository. `branch` and `remote` can
+  // also change it; strict mode allows only their listing forms.
   if (baseCommand === "git") {
-    const safeGitOps = ["status", "log", "diff", "show", "branch", "remote"];
-    if (args.length > 0 && safeGitOps.includes(args[0])) {
+    const { subcommand, rest } = gitSubcommand(args);
+    // `git grep -O` opens the matches with a command of its choosing
+    if (
+      subcommand === "grep" &&
+      rest.some(
+        (arg) =>
+          /^-[^-]*O/.test(arg) || isLongOption(arg, "--open-files-in-pager", 4),
+      )
+    ) {
+      return false;
+    }
+    if (
+      subcommand !== undefined &&
+      (READ_ONLY_GIT_SUBCOMMANDS.has(subcommand) ||
+        subcommand === "branch" ||
+        subcommand === "remote")
+    ) {
       return true;
     }
   }

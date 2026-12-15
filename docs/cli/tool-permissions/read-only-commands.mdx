@@ -15,14 +15,17 @@ The checks look only at the command text. The lists below show what they allow a
 ## Run without asking
 
 - Listing and reading inside the workspace: `ls -la`, `cat package.json`, `head`, `tail`, `wc -l src/a.ts`, `stat`, `grep -rn TODO src`, `find . -name "*.ts"`.
-- Git commands that read: `git status`, `git diff HEAD~1`, `git log --oneline`, `git show`.
+- Git commands that read: `git status`, `git diff HEAD~1`, `git log --oneline`, `git show`, `git rev-parse HEAD`, `git grep -n TODO`, `git ls-files`, `git ls-tree -r HEAD`, `git blame`, `git describe`, `git rev-list`, `git merge-base`, `git show-ref`, `git for-each-ref`, `git cat-file -p`, `git shortlog`, also after `--no-pager` or `-P`. `git branch` and `git remote` run only to list: `git branch --show-current`, `git branch -a`, `git remote -v`, `git remote get-url origin`.
+- Text tools that only print: `sort`, `uniq -c`, `cut`, `tr`, `diff a b`, `cmp`, `comm`, `paste`, `column`, `rev`, `tac`, `jq`, `rg`, `tree`, `basename`, `dirname`, `realpath`, `sha256sum`, `test -f`, and `sed -n '10,20p' file`.
 
 ## Ask, so refused when nobody can answer
 
 - File commands: `cp`, `mv`, `mkdir`, `touch`, `tee`, and any redirect to a file (`echo x > notes.txt`).
 - Build, test and lint commands: `npm`, `yarn`, `pnpm`, `make`, `cargo`, `gradle`, `mvn`, `tsc`, `jest`, `pytest`, `prettier --write`. They run code from the repository.
-- Reads outside the workspace: `cat ~/.ssh/id_rsa`, `head ~/.aws/credentials`, `ls /etc`.
-- Git commands that write or reach the network: `git push`, `git commit`, `git branch`, `git remote`, and `--output=` on any git command.
+- Reads outside the workspace: `cat ~/.ssh/id_rsa`, `head ~/.aws/credentials`, `ls /etc`, `git diff --no-index /etc/passwd /dev/null`, `git blame --contents ~/x`.
+- Reads inside `.git`, where a CI checkout can keep its token: `cat .git/config`, `grep x .git/config`. Listing names there is fine: `ls .git`, `find . -path ./.git -prune`.
+- Git commands that write or reach the network: `git push`, `git commit`, `git branch feature`, `git remote add`, and `--output=` on any git command. Also `git -c ...`, `git -C dir` and `--git-dir`, which choose another configuration or repository, and `git grep -O`, which runs a program.
+- Text tools in forms that write a file or run a program: `sort -o out`, `uniq in out`, `rg --pre`, `tree -o out`, `find -fprint`, `printf -v`, any `sed` other than `sed -n '<N>,<M>p'`, and `awk`.
 - Archives: `tar`, `zip`.
 - Network: `curl`, `wget`, `ssh`.
 - Scripts and interpreters: `bash deploy.sh`, `python x.py`, `node script.js`. Their contents aren't read.

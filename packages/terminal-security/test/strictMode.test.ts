@@ -104,4 +104,147 @@ describe("evaluateTerminalCommandSecurity strict mode", () => {
       ).toBe(allow);
     },
   );
+
+  it.each([
+    // Git subcommands that only read the repository
+    "git rev-parse --abbrev-ref HEAD",
+    "git rev-parse HEAD",
+    "git grep -l -E 'from \"core(/|\")' origin/main -- extensions/cli/src",
+    "git ls-tree -r origin/main --name-only extensions/cli/src",
+    "git ls-files --others --exclude-standard",
+    "git blame -L 10,20 src/a.ts",
+    "git describe --tags",
+    "git rev-list --count HEAD",
+    "git merge-base HEAD origin/main",
+    "git show-ref --heads",
+    "git for-each-ref --format='%(refname)' refs/heads",
+    "git cat-file -p HEAD",
+    "git shortlog -sn HEAD",
+    "git log --oneline origin/main..HEAD",
+    "git diff main...HEAD -- src/",
+    "git show HEAD:README.md",
+    // Paging off, and the listing forms of branch and remote
+    "git --no-pager log -3",
+    "git -P diff HEAD~1",
+    "git branch --show-current",
+    "git branch -a",
+    "git branch",
+    "git remote -v",
+    "git remote get-url origin",
+    // Text tools that only print
+    "sort -u names.txt",
+    "uniq -c",
+    "cut -d: -f1 a.txt",
+    "tr a-z A-Z",
+    "diff a.txt b.txt",
+    "jq .scripts package.json",
+    "rg -n foo src",
+    "tree -L 2",
+    "sed -n 10,20p src/a.ts",
+    "sed -n 5p src/a.ts",
+    "printf '%s' x",
+    "basename src/a.ts",
+    "sha256sum package-lock.json",
+    "test -f package.json",
+    "wc -l src/a.ts",
+  ])("allows the read-only command %s in both modes", (command) => {
+    expect(evaluateTerminalCommandSecurity(allow, command)).toBe(allow);
+    expect(
+      evaluateTerminalCommandSecurity(allow, command, { strict: true }),
+    ).toBe(allow);
+  });
+
+  it.each([
+    // Options before the subcommand change the repository or configuration
+    "git -c core.pager=./x log",
+    "git -C ../other status",
+    "git --git-dir=x log",
+    // git grep -O runs a command of its choosing, abbreviated too
+    "git grep -O foo",
+    "git grep -nOvim foo",
+    "git grep --open-files-in-pager=vim foo",
+    "git grep --open foo",
+    // Write a file, or run a program
+    "sort -o out.txt a.txt",
+    "sort -uo out.txt a.txt",
+    "sort --out=out.txt a.txt",
+    "sort --compress-prog=./x a.txt",
+    "sort -T dir a.txt",
+    "uniq in.txt out.txt",
+    "printf -v x y",
+    "rg --pre=./x foo",
+    "rg --hostname-bin=./x foo",
+    "tree -o out.txt",
+    "tree -aR -H x",
+    "sed -i s/a/b/ a.txt",
+    "sed 1,5p a.txt",
+    "sed -n 1w/tmp/x a.txt",
+    "sed -n -e 1p a.txt",
+    "find . -maxdepth 0 -fprintf .git/hooks/pre-commit x",
+    "find . -fprint out.txt",
+    "find . -fprint0 out.txt",
+    "find . -fls out.txt",
+  ])("asks for %s, which writes a file or runs a program", (command) => {
+    expect(evaluateTerminalCommandSecurity(allow, command)).toBe(ask);
+    expect(
+      evaluateTerminalCommandSecurity(allow, command, { strict: true }),
+    ).toBe(ask);
+  });
+
+  it.each([
+    "git branch feature",
+    "git branch -D feature",
+    "git branch -m old new",
+    "git remote add x https://example.com",
+    "git remote set-url origin https://example.com",
+  ])("asks for %s, which changes branches or remotes", (command) => {
+    expect(
+      evaluateTerminalCommandSecurity(allow, command, { strict: true }),
+    ).toBe(ask);
+  });
+
+  it.each([
+    "git diff --no-index /etc/passwd /dev/null",
+    "git diff --no-index ~/.ssh/id_rsa a.txt",
+    "git blame --contents /etc/hosts a.txt",
+    "git grep --no-index secret ../other",
+    "sort ../secrets.txt",
+    "jq . ~/.config/x.json",
+    "sed -n 1,5p /etc/passwd",
+  ])("asks before reading %s, which is outside the workspace", (command) => {
+    expect(
+      evaluateTerminalCommandSecurity(allow, command, { strict: true }),
+    ).toBe(ask);
+  });
+
+  it.each([
+    "cat .git/config",
+    "head .git/HEAD",
+    "grep extraheader .git/config",
+    "git diff --no-index .git/config a.txt",
+    "sed -n 1,20p .git/config",
+  ])(
+    "asks before reading %s, which is inside .git and can hold a token",
+    (command) => {
+      expect(
+        evaluateTerminalCommandSecurity(allow, command, { strict: true }),
+      ).toBe(ask);
+    },
+  );
+
+  it.each([
+    "cat .github/workflows/ci.yml",
+    "cat .gitignore",
+    "ls .git",
+    "wc -c .git/config",
+    "find . -path ./.git -prune -o -name '*.ts' -print",
+    "find . -not -path '*/.git/*' -name '*.ts'",
+  ])(
+    "still allows %s, which reads names in .git or files beside it",
+    (command) => {
+      expect(
+        evaluateTerminalCommandSecurity(allow, command, { strict: true }),
+      ).toBe(allow);
+    },
+  );
 });

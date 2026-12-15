@@ -168,7 +168,8 @@ const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
  * brace, the stack entries `-` and `+1`, PowerShell's `@HOME` splat and
  * typographic quotes), and `//host/share` is a network share on Windows,
  * which resolving it here would connect to. `..` doesn't either: `cd` reads
- * it before symlinks, and `cd -P` after.
+ * it before symlinks, and `cd -P` after. Nor does a folder in or under one
+ * that looks like a git directory (see looksLikeGitDirectory).
  */
 function entersSubdirectory(args: readonly string[], cwd: string): boolean {
   const operands = args.filter((word) => word === "-" || !word.startsWith("-"));
@@ -184,14 +185,50 @@ function entersSubdirectory(args: readonly string[], cwd: string): boolean {
     const root = fs.realpathSync(cwd);
     const target = fs.realpathSync(path.resolve(root, dir));
     const relative = path.relative(root, target);
-    return (
-      !path.isAbsolute(relative) &&
-      relative.split(path.sep)[0] !== ".." &&
-      !isGitInternalPath(relative)
-    );
+    if (
+      path.isAbsolute(relative) ||
+      relative.split(path.sep)[0] === ".." ||
+      isGitInternalPath(relative)
+    ) {
+      return false;
+    }
+    // Git looks for a repository from the new folder up, so every folder
+    // between it and cwd counts
+    for (let dir = target; dir !== root; dir = path.dirname(dir)) {
+      if (looksLikeGitDirectory(dir) || path.dirname(dir) === dir) {
+        return false;
+      }
+    }
+    return true;
   } catch {
     return false;
   }
+}
+
+/**
+ * Whether git would take a folder for a repository of its own: a bare one
+ * has `HEAD` and `objects` at its top. A commit can add such a folder (a
+ * `.git` folder it can't), and git run inside it reads its `config`, which
+ * can name a program to run (`core.fsmonitor`, `diff.external`,
+ * `gpg.program`). Git also wants `refs`; this asks without it.
+ */
+function looksLikeGitDirectory(dir: string): boolean {
+  return (
+    fs.existsSync(path.join(dir, "HEAD")) &&
+    fs.existsSync(path.join(dir, "objects"))
+  );
+}
+
+/**
+ * Whether the line starts with `words` as written, separated only by spaces
+ * or tabs: no `\`, quote or other escape in that command, which bash and
+ * PowerShell could read differently
+ */
+function startsWithWords(line: string, words: readonly string[]): boolean {
+  const escaped = words.map((word) =>
+    word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+  );
+  return new RegExp(`^\\s*${escaped.join("[ \\t]+")}(?=[\\s;&|]|$)`).test(line);
 }
 
 /**
@@ -253,8 +290,12 @@ export function chainCommands(
     return undefined;
   }
   // splitCommand reads `\` as bash does, an escape, and PowerShell keeps it
-  // as a folder separator (`cd a\..\..\b`), so a `cd` can't be read then
-  const cwd = line.includes("\\") ? undefined : options?.cwd;
+  // as a folder separator (`cd a\..\..\b`), so a `cd` written with one can't
+  // be read. One elsewhere in the line (`grep '\.ts$'`) doesn't matter.
+  const cwd =
+    !line.includes("\\") || startsWithWords(line, split.commands[0])
+      ? options?.cwd
+      : undefined;
   if (
     !split.single &&
     split.commands.some((words, index) => changesShellState(words, index, cwd))
