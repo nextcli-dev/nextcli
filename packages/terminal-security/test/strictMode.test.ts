@@ -129,8 +129,7 @@ describe("evaluateTerminalCommandSecurity strict mode", () => {
     "git branch --show-current",
     "git branch -a",
     "git branch",
-    "git remote -v",
-    "git remote get-url origin",
+    "git remote",
     // Text tools that only print
     "sort -u names.txt",
     "uniq -c",
@@ -196,11 +195,19 @@ describe("evaluateTerminalCommandSecurity strict mode", () => {
     "git branch -m old new",
     "git remote add x https://example.com",
     "git remote set-url origin https://example.com",
-  ])("asks for %s, which changes branches or remotes", (command) => {
-    expect(
-      evaluateTerminalCommandSecurity(allow, command, { strict: true }),
-    ).toBe(ask);
-  });
+    // URLs, which can hold a CI job's token
+    "git remote -v",
+    "git remote --verbose",
+    "git remote get-url origin",
+    "git remote show origin",
+  ])(
+    "asks for %s, which changes branches or remotes or prints a URL",
+    (command) => {
+      expect(
+        evaluateTerminalCommandSecurity(allow, command, { strict: true }),
+      ).toBe(ask);
+    },
+  );
 
   it.each([
     "git diff --no-index /etc/passwd /dev/null",

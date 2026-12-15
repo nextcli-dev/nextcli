@@ -1628,21 +1628,6 @@ const GIT_BRANCH_LISTING_OPTIONS = new Set([
   "--list",
 ]);
 
-/** `git remote`, `git remote -v` and `git remote get-url <name>` */
-function isGitRemoteListing(rest: string[]): boolean {
-  if (rest.every((arg) => arg === "-v" || arg === "--verbose")) {
-    return true;
-  }
-  return (
-    rest[0] === "get-url" &&
-    rest
-      .slice(1)
-      .every(
-        (arg) => !arg.startsWith("-") || arg === "--push" || arg === "--all",
-      )
-  );
-}
-
 /**
  * `isSafeCommand` approves some commands that run repository code, write
  * files, or print a file outside the workspace or inside `.git`. Strict mode
@@ -1686,7 +1671,9 @@ function strictSafeCommandNeedsPermission(
       return !rest.every((arg) => GIT_BRANCH_LISTING_OPTIONS.has(arg));
     }
     if (subcommand === "remote") {
-      return !isGitRemoteListing(rest);
+      // Only the names: -v and get-url print URLs, and a CI job's token can
+      // be in one (https://gitlab-ci-token:...@host, or through insteadOf)
+      return rest.length > 0;
     }
     // A read-only subcommand writes no file (--output) and reads none
     // outside the workspace or inside .git (blame --contents). diff
