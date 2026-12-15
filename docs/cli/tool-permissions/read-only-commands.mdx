@@ -15,16 +15,19 @@ The checks look only at the command text. The lists below show what they allow a
 ## Run without asking
 
 - Listing and reading inside the workspace: `ls -la`, `cat package.json`, `head`, `tail`, `wc -l src/a.ts`, `stat`, `grep -rn TODO src`, `find . -name "*.ts"`.
-- Git commands that read: `git status`, `git diff HEAD~1`, `git log --oneline`, `git show`, `git rev-parse HEAD`, `git grep -n TODO`, `git ls-files`, `git ls-tree -r HEAD`, `git blame`, `git describe`, `git rev-list`, `git merge-base`, `git show-ref`, `git for-each-ref`, `git cat-file -p`, `git shortlog`, also after `--no-pager` or `-P`. `git branch` and `git remote` run only to list: `git branch --show-current`, `git branch -a`, `git remote -v`, `git remote get-url origin`.
-- Text tools that only print: `sort`, `uniq -c`, `cut`, `tr`, `diff a b`, `cmp`, `comm`, `paste`, `column`, `rev`, `tac`, `jq`, `rg`, `tree`, `basename`, `dirname`, `realpath`, `sha256sum`, `test -f`, and `sed -n '10,20p' file`.
+- Git commands that read: `git status`, `git diff HEAD~1`, `git log --oneline`, `git show`, `git rev-parse HEAD`, `git grep -n TODO`, `git ls-files`, `git ls-tree -r HEAD`, `git blame`, `git describe`, `git rev-list`, `git merge-base`, `git show-ref`, `git for-each-ref`, `git cat-file -p`, `git shortlog`, also after `--no-pager` or `-P`. `git branch` runs only to list (`git branch --show-current`, `git branch -a`), and `git remote` only to list the remotes' names.
+- Text tools that only print: `sort`, `uniq -c`, `cut`, `tr`, `diff a b`, `cmp`, `comm`, `paste`, `column`, `rev`, `tac`, `jq`, `tree`, `basename`, `dirname`, `realpath`, `sha256sum`, `test -f`, and `sed -n '10,20p' file`.
 
 ## Ask, so refused when nobody can answer
 
 - File commands: `cp`, `mv`, `mkdir`, `touch`, `tee`, and any redirect to a file (`echo x > notes.txt`).
 - Build, test and lint commands: `npm`, `yarn`, `pnpm`, `make`, `cargo`, `gradle`, `mvn`, `tsc`, `jest`, `pytest`, `prettier --write`. They run code from the repository.
-- Reads outside the workspace: `cat ~/.ssh/id_rsa`, `head ~/.aws/credentials`, `ls /etc`, `git diff --no-index /etc/passwd /dev/null`, `git blame --contents ~/x`.
-- Reads inside `.git`, where a CI checkout can keep its token: `cat .git/config`, `grep x .git/config`. Listing names there is fine: `ls .git`, `find . -path ./.git -prune`.
-- Git commands that write or reach the network: `git push`, `git commit`, `git branch feature`, `git remote add`, and `--output=` on any git command. Also `git -c ...`, `git -C dir` and `--git-dir`, which choose another configuration or repository, and `git grep -O`, which runs a program.
+- Reads outside the workspace: `cat ~/.ssh/id_rsa`, `head ~/.aws/credentials`, `ls /etc`, `cat < /etc/passwd`, `git blame --contents ~/x`.
+- Reads inside `.git`, where a CI checkout can keep its token: `cat .git/config`, `grep x .git/config`, `cat < .git/config`, `wc -c .git/config`. Listing names there is fine: `ls .git`, `stat .git/HEAD`, `find . -path ./.git -prune`, and so is `grep -rn --exclude-dir=.git TODO .`.
+- A file reached through a symlink, where the link leads: `cat notes` asks when `notes` links into `.git` or out of the workspace.
+- Commands that read files the line doesn't name: `diff -r` and `git diff --no-index`, which compare two folders as a whole, `.git` included; `--files0-from` on `sort`, `wc`, `du` and `find`; `tree --fromfile`, `file -f` and `md5sum -c`, which print a file's lines.
+- `rg`, which an ignore file in the repository (`.ignore` listing `!.git`) can point at `.git`. `grep -rn` and `git grep` run.
+- Git commands that write or reach the network: `git push`, `git commit`, `git branch feature`, `git remote add`, and `--output=` on any git command. Also `git remote -v` and `git remote get-url`, which print URLs that can hold a CI job's token. Also `git -c ...`, `git -C dir` and `--git-dir`, which choose another configuration or repository, and `git grep -O`, which runs a program.
 - Text tools in forms that write a file or run a program: `sort -o out`, `uniq in out`, `rg --pre`, `tree -o out`, `find -fprint`, `printf -v`, any `sed` other than `sed -n '<N>,<M>p'`, and `awk`.
 - Archives: `tar`, `zip`.
 - Network: `curl`, `wget`, `ssh`.
@@ -54,4 +57,4 @@ A comment can't hide a command. The checks split a line into commands the way ba
 
 </Accordion>
 
-These checks are best-effort. They read one command line, so they can't follow a `cd`, a symlink created earlier, or what a script file does. For untrusted prompts or repositories, run `cn -p` in a container, and prefer `--readonly`.
+These checks are best-effort. They read one command line, so they can't follow a symlink created earlier in the line or what a script file does. They follow the links in the paths a command names, but not a file a glob matches (`cat *`), and a recursive search from the top of the workspace (`grep -rn x .`) reads `.git` too. On Windows, a path written with `\` (`cat .git\config`) is read as bash reads it, so the checks don't see the folder. Keep credentials out of the checkout (`persist-credentials: false` on `actions/checkout`, as nextcli-checks does). For untrusted prompts or repositories, run `cn -p` in a container, and prefer `--readonly`.
