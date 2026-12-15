@@ -255,7 +255,28 @@ describe("evaluateTerminalCommandSecurity strict mode", () => {
   });
 
   it.each([
+    "diff -r . other",
+    "diff -rN . other",
+    "diff -Nru a b",
+    "diff --recursive a b",
+    "diff --recur a b",
+    "git diff --no-index other .",
+    "git diff --no-index a.txt b.txt",
+  ])(
+    "asks for %s, which compares folders as a whole, .git included",
+    (command) => {
+      expect(
+        evaluateTerminalCommandSecurity(allow, command, { strict: true }),
+      ).toBe(ask);
+    },
+  );
+
+  it.each([
     "sort -u names.txt",
+    "diff -u a.txt b.txt",
+    "diff --report-identical-files a.txt b.txt",
+    "git diff --stat main...HEAD",
+    "git diff HEAD~1 -- src/",
     "wc -l src/a.ts",
     "du -sh src",
     "find . -name '*.ts'",

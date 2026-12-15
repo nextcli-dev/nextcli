@@ -1653,6 +1653,16 @@ function strictSafeCommandNeedsPermission(
   if (readsNamesFromFile(baseCommand, args)) {
     return true;
   }
+  // A recursive diff reads every file of two folders, `.git` included, and
+  // prints one that only one side has with -N (diff -rN . other)
+  if (
+    baseCommand === "diff" &&
+    args.some(
+      (arg) => /^-[^-]*r/.test(arg) || isLongOption(arg, "--recursive", 5),
+    )
+  ) {
+    return true;
+  }
   if (
     FILE_READ_COMMANDS.has(baseCommand) &&
     (args.some(argumentPointsOutsideWorkspace) ||
@@ -1670,9 +1680,11 @@ function strictSafeCommandNeedsPermission(
       return !isGitRemoteListing(rest);
     }
     // A read-only subcommand writes no file (--output) and reads none
-    // outside the workspace or inside .git (diff --no-index, blame --contents)
+    // outside the workspace or inside .git (blame --contents). diff
+    // --no-index compares two folders as a whole, `.git` included.
     return rest.some(
       (arg) =>
+        arg === "--no-index" ||
         arg === "--output" ||
         arg.startsWith("--output=") ||
         argumentPointsOutsideWorkspace(arg) ||
