@@ -2,6 +2,8 @@ import * as child_process from "child_process";
 import * as fs from "fs";
 import * as util from "util";
 
+import { subdirectoryEntered } from "@continuedev/terminal-security";
+
 import {
   parseEnvNumber,
   truncateOutputFromEnd,
@@ -31,7 +33,7 @@ export const viewDiffTool: Tool = {
       path: {
         type: "string",
         description:
-          "The path to the git repository (defaults to current directory)",
+          "A folder inside the working directory to run git diff in (defaults to the working directory)",
       },
     },
   },
@@ -50,9 +52,19 @@ export const viewDiffTool: Tool = {
   },
   run: async (args: { path?: string }): Promise<string> => {
     try {
-      const repoPath = args.path || process.cwd();
-      if (!fs.existsSync(repoPath)) {
-        return `Error: Path does not exist: ${repoPath}`;
+      if (args.path && !fs.existsSync(args.path)) {
+        return `Error: Path does not exist: ${args.path}`;
+      }
+      // git run in a folder reads the configuration of the repository it
+      // finds there, which can name a program to run (core.fsmonitor). A
+      // commit can add a folder git takes for a repository of its own, so
+      // only the working directory and plain folders inside it qualify, as
+      // for a `cd` that starts a terminal command.
+      const repoPath = args.path
+        ? subdirectoryEntered([args.path], process.cwd())
+        : process.cwd();
+      if (repoPath === undefined) {
+        return `Error: Diff runs only in the working directory or a folder inside it, outside .git and not in a folder git reads as a repository of its own: ${args.path}`;
       }
 
       try {

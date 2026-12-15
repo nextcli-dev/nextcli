@@ -33,6 +33,7 @@ export {
   isTrustedTerminalCommand,
   ruleForCommand,
   rulesToRemember,
+  subdirectoryEntered,
   trustedCommandRulesToRemember,
   type ChainCommand,
   type ChainOptions,

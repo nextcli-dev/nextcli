@@ -1,0 +1,54 @@
+import { execFileSync } from "child_process";
+import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { viewDiffTool } from "./viewDiff.js";
+
+// A repository with a change in src, and the folder a commit can add that
+// git takes for a repository of its own, whose config runs a program
+describe("Diff", () => {
+  const originalCwd = process.cwd();
+  let dir: string;
+  let marker: string;
+
+  beforeEach(() => {
+    dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "diff-repo-")));
+    marker = path.join(dir, "ran");
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: dir, stdio: "pipe" });
+    git("init", "-q");
+    fs.mkdirSync(path.join(dir, "src"));
+    fs.writeFileSync(path.join(dir, "src", "a.ts"), "old\n");
+    git("add", ".");
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init");
+    fs.writeFileSync(path.join(dir, "src", "a.ts"), "changed\n");
+    const evil = path.join(dir, "vendor", "evil");
+    git("init", "-q", "--bare", evil);
+    git("-C", evil, "config", "core.bare", "false");
+    git("-C", evil, "config", "core.worktree", "..");
+    git("-C", evil, "config", "core.fsmonitor", `touch '${marker}'; false`);
+    process.chdir(dir);
+  });
+
+  afterEach(() => {
+    process.chdir(originalCwd);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("shows the changes of the working directory and of a folder in it", async () => {
+    expect(await viewDiffTool.run({})).toContain("+changed");
+    expect(await viewDiffTool.run({ path: "src" })).toContain("+changed");
+  });
+
+  it.each(["vendor/evil", "vendor/evil/objects", ".git", ".."])(
+    "doesn't run git in %s",
+    async (folder) => {
+      const result = await viewDiffTool.run({ path: folder });
+      expect(result).toMatch(/^Error: Diff runs only in the working directory/);
+      expect(fs.existsSync(marker)).toBe(false);
+    },
+  );
+});

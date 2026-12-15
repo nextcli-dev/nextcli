@@ -185,7 +185,7 @@ const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
  * it before symlinks, and `cd -P` after. Nor does a folder in or under one
  * that looks like a git directory (see looksLikeGitDirectory).
  */
-function subdirectoryEntered(
+export function subdirectoryEntered(
   args: readonly string[],
   cwd: string,
 ): string | undefined {
