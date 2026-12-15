@@ -336,6 +336,26 @@ describe("evaluateTerminalCommandSecurity strict mode", () => {
   });
 
   it.each([
+    "grep -rn --exclude-dir=.git TODO .",
+    "grep -rn --exclude-dir .git TODO .",
+    "grep -rn TODO . --exclude=.git/*",
+    "grep -rn --exclude-dir=.git --include=*.ts TODO src",
+  ])("still allows %s, which keeps grep out of .git", (command) => {
+    expect(
+      evaluateTerminalCommandSecurity(allow, command, { strict: true }),
+    ).toBe(allow);
+  });
+
+  it.each([
+    "grep -rn --exclude-dir=node_modules TODO .git",
+    "grep --include=*.ts extraheader .git/config",
+  ])("asks for %s, which still names .git as a file to read", (command) => {
+    expect(
+      evaluateTerminalCommandSecurity(allow, command, { strict: true }),
+    ).toBe(ask);
+  });
+
+  it.each([
     "cat .github/workflows/ci.yml",
     "cat .gitignore",
     "ls .git",

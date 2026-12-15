@@ -1545,6 +1545,25 @@ function argumentPath(arg: string): string | undefined {
   return arg;
 }
 
+/**
+ * The arguments of a command that can name a file it reads: all of them,
+ * except the globs grep's --exclude, --exclude-dir and --include take
+ * (`--exclude-dir=.git` keeps grep out of `.git`)
+ */
+function readArguments(baseCommand: string, args: string[]): string[] {
+  if (baseCommand !== "grep") {
+    return args;
+  }
+  return args.filter((arg, index) => {
+    const isFilter = (word: string | undefined) =>
+      word !== undefined && /^--(exclude|include)/.test(word);
+    return (
+      !isFilter(arg) &&
+      !(isFilter(args[index - 1]) && !args[index - 1].includes("="))
+    );
+  });
+}
+
 function argumentPointsOutsideWorkspace(arg: string): boolean {
   const path = argumentPath(arg);
   return path !== undefined && isOutsideWorkspacePath(path);
@@ -1657,11 +1676,12 @@ function strictSafeCommandNeedsPermission(
   ) {
     return true;
   }
+  const reads = readArguments(baseCommand, args);
   if (
     FILE_READ_COMMANDS.has(baseCommand) &&
-    (args.some(argumentPointsOutsideWorkspace) ||
+    (reads.some(argumentPointsOutsideWorkspace) ||
       (!NAME_ONLY_COMMANDS.has(baseCommand) &&
-        args.some(argumentPointsIntoGit)))
+        reads.some(argumentPointsIntoGit)))
   ) {
     return true;
   }
