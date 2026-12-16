@@ -38,6 +38,13 @@ export interface SplitCommand {
    * redirects.
    */
   nested: boolean;
+  /**
+   * The files each command reads with `<`, in the order of `commands`
+   * (`cat < .env` and `< .env cat` read `.env`). A wrapper's command
+   * (`timeout 5 cat < x`) reads them too. A glob after `<` stays one of the
+   * command's words.
+   */
+  reads: string[][];
 }
 
 /** Words that start shell syntax rather than a simple command */
@@ -252,6 +259,7 @@ export function splitCommand(command: string): SplitCommand {
     single: true,
     opaque: false,
     nested: false,
+    reads: [],
     written: 0,
   };
   splitInto(command, state, 0);
@@ -260,6 +268,7 @@ export function splitCommand(command: string): SplitCommand {
     single: state.single && state.written === 1,
     opaque: state.opaque,
     nested: state.nested,
+    reads: state.reads,
   };
 }
 
@@ -341,15 +350,27 @@ function splitLine(line: string, result: State, depth: number) {
 
   // What each `(` interrupted, resumed at its `)`: the outer command for
   // `$(`, `<(` and `>(`, or null for a subshell
-  const suspended: Array<string[] | null> = [];
+  const suspended: Array<{ words: string[]; reads: string[] } | null> = [];
   let current: string[] = [];
+  let currentReads: string[] = [];
+  const suspend = () => {
+    suspended.push({ words: current, reads: currentReads });
+    current = [];
+    currentReads = [];
+  };
+  const resume = () => {
+    const outer = suspended.pop();
+    current = outer?.words ?? [];
+    currentReads = outer?.reads ?? [];
+  };
 
   const finish = () => {
     if (current.length > 0) {
       result.written++;
-      addSimpleCommand(current, result, depth);
+      addSimpleCommand(current, result, depth, currentReads);
     }
     current = [];
+    currentReads = [];
   };
 
   for (let i = 0; i < tokens.length; i++) {
@@ -363,8 +384,7 @@ function splitLine(line: string, result: State, depth: number) {
         result.single = false;
         result.nested = true;
         current.push("$()");
-        suspended.push(current);
-        current = [];
+        suspend();
         i++;
         continue;
       }
@@ -385,14 +405,13 @@ function splitLine(line: string, result: State, depth: number) {
     result.single = false;
     if (token.op === "<(" || (token.op === ">" && isOp(next, "("))) {
       result.nested = true;
-      suspended.push(current);
-      current = [];
+      suspend();
       if (token.op === ">") i++;
       continue;
     }
     if (token.op === ")") {
       finish();
-      current = suspended.pop() ?? [];
+      resume();
       continue;
     }
     if (isRedirectOp(token.op)) {
@@ -404,7 +423,15 @@ function splitLine(line: string, result: State, depth: number) {
       // `<<` is two `<` and `>|` is `>` then `|`; the next word is the
       // file, delimiter or string
       while (isRedirect(tokens[i + 1]) || isOp(tokens[i + 1], "|")) i++;
-      if (typeof tokens[i + 1] === "string") i++;
+      const target = tokens[i + 1];
+      if (typeof target === "string") {
+        i++;
+        // `< file` and `<> file` read the file; `<<<` gives a string and
+        // `<&` a descriptor
+        if (token.op === "<" && !isOp(next, "<")) {
+          currentReads.push(target);
+        }
+      }
       continue;
     }
     // `&>` and `&>>` redirect both streams; the redirect is read next
@@ -423,13 +450,19 @@ function splitLine(line: string, result: State, depth: number) {
   }
   finish();
   while (suspended.length > 0) {
-    current = suspended.pop() ?? [];
+    resume();
     finish();
   }
 }
 
-function addSimpleCommand(words: string[], result: State, depth: number) {
+function addSimpleCommand(
+  words: string[],
+  result: State,
+  depth: number,
+  reads: string[] = [],
+) {
   result.commands.push(words);
+  result.reads.push(reads);
   if (depth > 0 || SHELL_KEYWORDS.has(words[0])) {
     result.nested = true;
   }
@@ -465,6 +498,7 @@ function addSimpleCommand(words: string[], result: State, depth: number) {
     if (!grammar) {
       if (argv !== words) {
         result.commands.push(argv);
+        result.reads.push(reads);
       }
       runsMore(name, argv, result, depth);
       return;

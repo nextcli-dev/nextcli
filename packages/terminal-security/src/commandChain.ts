@@ -5,8 +5,10 @@ import { quote } from "shell-quote";
 
 import { normalizeCommandName } from "./destructiveCommands.js";
 import {
+  braceExpansions,
   evaluateLineStructure,
   evaluateTerminalCommandSecurity,
+  globRegExp,
   isGitInternalPath,
 } from "./evaluateTerminalCommandSecurity.js";
 import { isValidCommandRule } from "./commandRule.js";
@@ -100,11 +102,18 @@ export interface ChainCommand {
   words: string[];
   /** The command as a line the evaluator reads the same way */
   text: string;
+  /** The files the command reads with `<` (SplitCommand.reads) */
+  reads: string[];
   /**
    * The directory the command runs in, when the line's is known: the folder
    * a leading `cd` enters, for the commands after it
    */
   cwd?: string;
+  /**
+   * The line starts with this command, a `cd`, `pushd` or `Set-Location`
+   * into a subdirectory of ChainOptions.cwd (see subdirectoryEntered)
+   */
+  entersSubdirectory?: true;
 }
 
 /**
@@ -246,18 +255,27 @@ function startsWithWords(line: string, words: readonly string[]): boolean {
   return new RegExp(`^\\s*${escaped.join("[ \\t]+")}(?=[\\s;&|]|$)`).test(line);
 }
 
+/** The folder `words` enters when it is a `cd`, `pushd` or `Set-Location` into a subdirectory of `cwd` */
+function subdirectoryCdEnters(
+  words: readonly string[],
+  cwd: string | undefined,
+): string | undefined {
+  return cwd &&
+    DIRECTORY_COMMANDS.has(normalizeCommandName(words[0]).toLowerCase())
+    ? subdirectoryEntered(words.slice(1), cwd)
+    : undefined;
+}
+
 /**
  * Whether a command changes what the commands after it do: an assignment on
  * its own, `export`, `source`, `alias`, `Set-Alias`..., or a `cd`, `pushd` or
- * `Set-Location` other than into a subdirectory at the start of the line
+ * `Set-Location` other than the one into a subdirectory that starts the line
  * (`cd .. && git push` pushes another repository). Later in the line, an
- * earlier command could have made the directory a symlink. Without `cwd`,
- * every `cd` counts.
+ * earlier command could have made the directory a symlink.
  */
 function changesShellState(
   words: readonly string[],
-  index: number,
-  cwd: string | undefined,
+  leadingCdIntoSubdirectory: boolean,
 ): boolean {
   if (words.every((word) => ASSIGNMENT.test(word))) {
     return true;
@@ -267,7 +285,7 @@ function changesShellState(
     return true;
   }
   if (DIRECTORY_COMMANDS.has(name)) {
-    return index > 0 || !cwd || !subdirectoryEntered(words.slice(1), cwd);
+    return !leadingCdIntoSubdirectory;
   }
   return false;
 }
@@ -311,24 +329,23 @@ export function chainCommands(
     !line.includes("\\") || startsWithWords(line, split.commands[0])
       ? options?.cwd
       : undefined;
+  // Without cwd, every cd counts as changing the shell. The commands after a
+  // leading cd run in the folder it enters.
+  const entered = subdirectoryCdEnters(split.commands[0], cwd);
   if (
     !split.single &&
-    split.commands.some((words, index) => changesShellState(words, index, cwd))
+    split.commands.some((words, index) =>
+      changesShellState(words, index === 0 && entered !== undefined),
+    )
   ) {
     return undefined;
   }
-  // The commands after a leading cd run in the folder it enters
-  const [first] = split.commands;
-  const entered =
-    cwd &&
-    split.commands.length > 1 &&
-    DIRECTORY_COMMANDS.has(normalizeCommandName(first[0]).toLowerCase())
-      ? subdirectoryEntered(first.slice(1), cwd)
-      : undefined;
   return split.commands.map((words, index) => ({
     words,
     text: commandText(words),
+    reads: split.reads[index],
     cwd: index > 0 && entered ? entered : options?.cwd,
+    ...(index === 0 && entered ? { entersSubdirectory: true as const } : {}),
   }));
 }
 
@@ -339,6 +356,165 @@ export interface ChainOptions {
    * (`cd sub && npm test`).
    */
   cwd?: string;
+  /**
+   * Files that read-only commands may not name without asking, such as
+   * `.env` (see isReadOnlyChainCommand). Called with each path a command's
+   * words and `<` files can name (see namesProtectedPath), relative to the
+   * folder the command runs in or as written.
+   */
+  isProtectedPath?: (path: string) => boolean;
+}
+
+/**
+ * Whether one command of a plain chain only reads: the evaluator approves it
+ * in strict mode, the mode unattended runs use (`ls`, `cat src/a.ts`, `git
+ * status`, `grep`; nothing that writes a file, runs repository code or reads
+ * outside the workspace or inside `.git`, also through a symlink from the
+ * command's directory), or it is the `cd` into a subdirectory that starts
+ * the line. A command whose words or `<` files can name a protected file
+ * (`cat .env`, `cat < .env`, `cat .e*`) isn't, though a broader read (`grep
+ * -r x src`) can still reach one.
+ */
+export function isReadOnlyChainCommand(
+  command: ChainCommand,
+  options?: Pick<ChainOptions, "isProtectedPath">,
+): boolean {
+  const isProtectedPath = options?.isProtectedPath;
+  if (
+    isProtectedPath &&
+    (command.words
+      .slice(1)
+      .some((word) =>
+        namesProtectedPath(word, true, command.cwd, isProtectedPath),
+      ) ||
+      command.reads.some((file) =>
+        namesProtectedPath(file, false, command.cwd, isProtectedPath),
+      ))
+  ) {
+    return false;
+  }
+  return (
+    command.entersSubdirectory === true ||
+    evaluateTerminalCommandSecurity("allowedWithoutPermission", command.text, {
+      strict: true,
+      cwd: command.cwd,
+    }) === "allowedWithoutPermission"
+  );
+}
+
+/**
+ * Whether a word of a command, or a file it reads with `<` (`option` false),
+ * can name a path `isProtected` accepts once the shell and the command read
+ * it: each brace expansion (`.{env,txt}`), the path after a `:` (git's
+ * `HEAD:config.json`), for an option the value of `--opt=value` or one glued
+ * to a short option (`-f.env`), each file a glob matches in `cwd` (`.e*`),
+ * and the file a symlink leads to (`notes` → `.env`, `cd alias` →
+ * `secrets`). A word past 256 expansions counts, and so does a glob when
+ * `cwd` isn't known.
+ */
+function namesProtectedPath(
+  word: string,
+  option: boolean,
+  cwd: string | undefined,
+  isProtected: (path: string) => boolean,
+): boolean {
+  const words = braceExpansions(word, 256);
+  if (words === undefined) {
+    return true;
+  }
+  return words.some((expanded) => {
+    let paths = [expanded];
+    if (option && expanded.startsWith("--")) {
+      const eq = expanded.indexOf("=");
+      paths = eq === -1 ? [] : [expanded.slice(eq + 1)];
+    } else if (option && expanded.startsWith("-")) {
+      // The value can start after any option letter: `-nf.env`
+      paths = Array.from({ length: expanded.length - 2 }, (_, index) =>
+        expanded.slice(index + 2),
+      );
+    }
+    return paths
+      .flatMap((file) => {
+        const parts = file.split(":");
+        return parts.map((_, index) => parts.slice(index).join(":"));
+      })
+      .some(
+        (file) =>
+          file !== "" &&
+          (isProtected(file) || reachesProtectedFile(file, cwd, isProtected)),
+      );
+  });
+}
+
+/**
+ * Whether `file`, as the shell reads it in `cwd`, matches a file `isProtected`
+ * accepts or leads to one through symlinks. A glob is matched as bash does
+ * without dotglob: a `*`, `?` or `[...]` doesn't match a leading `.`. One
+ * with `**`, which zsh and bash's globstar read as any depth, or past 1000
+ * files counts.
+ */
+function reachesProtectedFile(
+  file: string,
+  cwd: string | undefined,
+  isProtected: (path: string) => boolean,
+): boolean {
+  const isGlob = /[*?[]/.test(file);
+  if (cwd === undefined) {
+    return isGlob;
+  }
+  const child = (folder: string, name: string) =>
+    folder === "" ? name : `${folder.replace(/\/$/, "")}/${name}`;
+  let matches = [file];
+  if (isGlob) {
+    matches = [file.startsWith("/") ? "/" : ""];
+    for (const part of file.split("/").filter((part) => part !== "")) {
+      if (!/[*?[]/.test(part)) {
+        matches = matches.map((folder) => child(folder, part));
+        continue;
+      }
+      const pattern = part.includes("**") ? undefined : globRegExp(part);
+      if (pattern === undefined) {
+        return true;
+      }
+      matches = matches.flatMap((folder) => {
+        try {
+          return fs
+            .readdirSync(path.resolve(cwd, folder || "."))
+            .filter(
+              (name) =>
+                (part.startsWith(".") || !name.startsWith(".")) &&
+                pattern.test(name),
+            )
+            .map((name) => child(folder, name));
+        } catch {
+          return [];
+        }
+      });
+      if (matches.length > 1000) {
+        return true;
+      }
+    }
+  }
+  return matches.some((match) => {
+    if (isGlob && isProtected(match)) {
+      return true;
+    }
+    try {
+      const root = fs.realpathSync(cwd);
+      const relative = path.relative(
+        root,
+        fs.realpathSync(path.resolve(root, match)),
+      );
+      return (
+        relative !== "" &&
+        !path.isAbsolute(relative) &&
+        relative.split(path.sep)[0] !== ".." &&
+        isProtected(relative.split(path.sep).join("/"))
+      );
+    } catch {
+      return false;
+    }
+  });
 }
 
 /**
@@ -411,10 +587,10 @@ export function rulesToRemember(
 }
 
 /**
- * The extension's check for a command the user trusts: under the tool's
- * policy, each command of the line matches a trusted rule or is approved by
- * the evaluator on its own, and the line passes allowsCommandChain. A tool
- * the user excluded stays excluded.
+ * The extension's check for a line that runs without asking: each command of
+ * the line matches a trusted rule, only reads (isReadOnlyChainCommand), or,
+ * under Automatic, is approved by the evaluator on its own, and the line
+ * passes allowsCommandChain. A tool the user excluded stays excluded.
  */
 export function isTrustedTerminalCommand(
   line: string,
@@ -426,7 +602,8 @@ export function isTrustedTerminalCommand(
     basePolicy !== "disabled" &&
     allowsCommandChain(
       line,
-      (command) => isCoveredWithoutAsking(command, trustedRules, basePolicy),
+      (command) =>
+        isCoveredWithoutAsking(command, trustedRules, basePolicy, options),
       options,
     )
   );
@@ -466,15 +643,22 @@ export function trustedCommandRulesToRemember(
   }
   return rulesToRemember(
     line,
-    (command) => isCoveredWithoutAsking(command, trustedRules, basePolicy),
+    (command) =>
+      isCoveredWithoutAsking(command, trustedRules, basePolicy, options),
     options,
   );
 }
 
+/**
+ * A trusted rule, or a read-only command under either policy. Automatic
+ * also covers what the evaluator approves for it: build, test and file
+ * commands such as `cp` and `pytest`, and reads of protected files.
+ */
 function isCoveredWithoutAsking(
   command: ChainCommand,
   trustedRules: readonly string[],
   basePolicy: ToolPolicy,
+  options: ChainOptions | undefined,
 ): boolean {
   return (
     trustedRules.some(
@@ -482,6 +666,7 @@ function isCoveredWithoutAsking(
         isValidCommandRule(rule) &&
         commandMatchesAllowRule(command.words, rule),
     ) ||
+    isReadOnlyChainCommand(command, options) ||
     evaluateTerminalCommandSecurity(basePolicy, command.text) ===
       "allowedWithoutPermission"
   );

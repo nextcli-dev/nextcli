@@ -254,6 +254,33 @@ export function isSecurityConcern(filePathOrUri: string) {
   return defaultFileAndFolderSecurityIgnores.ignores(filepath);
 }
 
+/**
+ * Whether a shell command's argument names a file or folder that the read
+ * tools refuse (isSecurityConcern): `.env`, `id_rsa`, `secrets`. A folder
+ * counts, so `ls secrets` and `cd secrets` do. `.`, `..` and paths that
+ * climb out don't: the terminal checks ask before reading outside the
+ * workspace anyway. An argument the matcher can't read counts.
+ */
+export function isSecurityConcernArgument(arg: string): boolean {
+  if (!arg) {
+    return false;
+  }
+  const normalized = path.posix.normalize(arg.replace(/\\/g, "/"));
+  if (
+    normalized === "." ||
+    normalized === ".." ||
+    normalized.startsWith("../")
+  ) {
+    return false;
+  }
+  const folder = `${normalized.replace(/\/+$/, "")}/`;
+  try {
+    return isSecurityConcern(normalized) || isSecurityConcern(folder);
+  } catch {
+    return true;
+  }
+}
+
 export function throwIfFileIsSecurityConcern(filepath: string) {
   if (isSecurityConcern(filepath)) {
     throw new ContinueError(
