@@ -1425,15 +1425,19 @@ function expandsToAny(word: string, test: (word: string) => boolean) {
 
 /**
  * The words bash's brace expansion makes of `word`, or undefined past
- * `limit`. A letter sequence (`{f..h}`) gives each letter; a number
- * sequence gives `0`, since digits can't spell `.git`, `..` or `~`.
+ * `limit`. A sequence gives each letter or number in it (`{f..h}`,
+ * `{8..10}`, `{08..10}` with its zeros), ignoring a step, which can only
+ * leave words out.
  */
-function braceExpansions(word: string, limit: number): string[] | undefined {
+export function braceExpansions(
+  word: string,
+  limit: number,
+): string[] | undefined {
   const done: string[] = [];
   const pending = [word];
   while (pending.length > 0) {
     const current = pending.pop() as string;
-    const group = firstBraceGroup(current);
+    const group = firstBraceGroup(current, limit);
     if (group === undefined) {
       done.push(current);
     } else {
@@ -1458,6 +1462,7 @@ function braceExpansions(word: string, limit: number): string[] | undefined {
  */
 function firstBraceGroup(
   word: string,
+  limit: number,
 ): { start: number; end: number; alternatives: string[] } | undefined {
   for (
     let start = word.indexOf("{");
@@ -1493,19 +1498,33 @@ function firstBraceGroup(
       };
     }
     const sequence =
-      /^(?:([a-z])\.\.([a-z])|-?\d+\.\.-?\d+)(?:\.\.-?\d+)?$/i.exec(
+      /^(?:([a-z])\.\.([a-z])|(-?\d+)\.\.(-?\d+))(?:\.\.-?\d+)?$/i.exec(
         word.slice(start + 1, end),
       );
     if (sequence) {
-      const [from, to] = [sequence[1], sequence[2]].map((letter) =>
-        letter?.charCodeAt(0),
+      const [, fromLetter, toLetter, fromNumber, toNumber] = sequence;
+      const [from, to] =
+        fromLetter === undefined
+          ? [Number(fromNumber), Number(toNumber)]
+          : [fromLetter.charCodeAt(0), toLetter.charCodeAt(0)];
+      // One past the limit is enough for braceExpansions to give up
+      const values = Array.from(
+        { length: Math.min(Math.abs(to - from) + 1, limit + 1) },
+        (_, index) => Math.min(from, to) + index,
       );
-      const alternatives =
-        from === undefined || to === undefined
-          ? ["0"]
-          : Array.from({ length: Math.abs(to - from) + 1 }, (_, index) =>
-              String.fromCharCode(Math.min(from, to) + index),
-            );
+      // bash pads every number to the longer bound when one starts with 0
+      const width = [fromNumber, toNumber].some((bound) =>
+        /^-?0\d/.test(bound ?? ""),
+      )
+        ? Math.max(fromNumber.length, toNumber.length)
+        : 0;
+      const alternatives = values.map((value) =>
+        fromLetter !== undefined
+          ? String.fromCharCode(value)
+          : value < 0
+            ? `-${String(-value).padStart(width - 1, "0")}`
+            : String(value).padStart(width, "0"),
+      );
       return { start, end, alternatives };
     }
   }
@@ -1522,6 +1541,16 @@ function globMatches(part: string, name: string): boolean {
   if (!part.startsWith(".") || !/[*?[]/.test(part)) {
     return false;
   }
+  const pattern = globRegExp(part);
+  return pattern === undefined || pattern.test(name);
+}
+
+/**
+ * The names `part`, one path component, matches as a glob, ignoring case;
+ * undefined when it can't be read, such as the range `[z-a]`. A leading dot
+ * is left to the caller.
+ */
+export function globRegExp(part: string): RegExp | undefined {
   let source = "";
   for (let i = 0; i < part.length; i++) {
     const char = part[i];
@@ -1551,10 +1580,9 @@ function globMatches(part: string, name: string): boolean {
     }
   }
   try {
-    return new RegExp(`^${source}$`, "i").test(name);
+    return new RegExp(`^${source}$`, "i");
   } catch {
-    // A range such as [z-a]
-    return true;
+    return undefined;
   }
 }
 

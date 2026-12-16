@@ -24,6 +24,23 @@ fs.symlinkSync(
   path.join(CWD, "core", "notes"),
   DIR_LINK,
 );
+// Protected files, a link to the secrets folder and, where the platform
+// makes file links without admin rights, one to .env
+for (const file of [
+  ".env",
+  "config.json",
+  "auth.json",
+  "id_rsa",
+  "secrets/a.ts",
+  "secrets/token.txt",
+]) {
+  fs.writeFileSync(path.join(CWD, file), "SECRET=x\n");
+}
+fs.symlinkSync(path.join(CWD, "secrets"), path.join(CWD, "alias"), DIR_LINK);
+const FILE_LINKS = process.platform !== "win32";
+if (FILE_LINKS) {
+  fs.symlinkSync(".env", path.join(CWD, "envnote"));
+}
 afterAll(() => fs.rmSync(CWD, { recursive: true, force: true }));
 
 describe("terminalCommandTrust", () => {
@@ -146,6 +163,46 @@ describe("terminalCommandTrust", () => {
       "cat src/secrets/a.ts",
     ])("asks for %j, which names a file the read tools refuse", (command) => {
       expect(trust(command).trusted).toBe(false);
+    });
+
+    it.each([
+      "cat < .env",
+      "cat<.env",
+      "< .env cat",
+      "head -5 < .env",
+      "grep '^' < .env",
+      "cat < id_rsa",
+      "cat < config.json",
+      "cat < src/.env",
+      "cat .{env,txt}",
+      "cat .e*",
+      "cat foo/{.env,a}",
+      "cd alias && cat a.ts",
+      "cd alias && grep -r . .",
+      "git show HEAD:config.json",
+      "git show :config.json",
+      "git show HEAD:id_rsa",
+      "git show HEAD:auth.json",
+      "git show HEAD:secrets/token.txt",
+      "git cat-file -p HEAD:secrets/a.ts",
+      "grep -f.env src",
+      "git grep -f.env -- src",
+    ])(
+      "asks for %j, a protected file in a form the shell or git rewrites",
+      (command) => {
+        expect(trust(command).trusted).toBe(false);
+      },
+    );
+
+    it.runIf(FILE_LINKS)("asks for a read a link takes to .env", () => {
+      for (const command of [
+        "cat envnote",
+        "head -5 < envnote",
+        "strings envnote",
+        "od envnote",
+      ]) {
+        expect(trust(command).trusted).toBe(false);
+      }
     });
 
     it("asks for a read a link takes into .git", () => {

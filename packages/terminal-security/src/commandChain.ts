@@ -5,8 +5,10 @@ import { quote } from "shell-quote";
 
 import { normalizeCommandName } from "./destructiveCommands.js";
 import {
+  braceExpansions,
   evaluateLineStructure,
   evaluateTerminalCommandSecurity,
+  globRegExp,
   isGitInternalPath,
 } from "./evaluateTerminalCommandSecurity.js";
 import { isValidCommandRule } from "./commandRule.js";
@@ -100,6 +102,8 @@ export interface ChainCommand {
   words: string[];
   /** The command as a line the evaluator reads the same way */
   text: string;
+  /** The files the command reads with `<` (SplitCommand.reads) */
+  reads: string[];
   /**
    * The directory the command runs in, when the line's is known: the folder
    * a leading `cd` enters, for the commands after it
@@ -339,6 +343,7 @@ export function chainCommands(
   return split.commands.map((words, index) => ({
     words,
     text: commandText(words),
+    reads: split.reads[index],
     cwd: index > 0 && entered ? entered : options?.cwd,
     ...(index === 0 && entered ? { entersSubdirectory: true as const } : {}),
   }));
@@ -353,9 +358,9 @@ export interface ChainOptions {
   cwd?: string;
   /**
    * Files that read-only commands may not name without asking, such as
-   * `.env` (see isReadOnlyChainCommand). Called with each argument that
-   * could be a path: a word that isn't an option, and the value of
-   * `--opt=value`.
+   * `.env` (see isReadOnlyChainCommand). Called with each path a command's
+   * words and `<` files can name (see namesProtectedPath), relative to the
+   * folder the command runs in or as written.
    */
   isProtectedPath?: (path: string) => boolean;
 }
@@ -366,9 +371,9 @@ export interface ChainOptions {
  * status`, `grep`; nothing that writes a file, runs repository code or reads
  * outside the workspace or inside `.git`, also through a symlink from the
  * command's directory), or it is the `cd` into a subdirectory that starts
- * the line. A command that names a protected file
- * (`cat .env`) isn't, though a broader read (`grep -r x src`) can still reach
- * one.
+ * the line. A command whose words or `<` files can name a protected file
+ * (`cat .env`, `cat < .env`, `cat .e*`) isn't, though a broader read (`grep
+ * -r x src`) can still reach one.
  */
 export function isReadOnlyChainCommand(
   command: ChainCommand,
@@ -377,15 +382,14 @@ export function isReadOnlyChainCommand(
   const isProtectedPath = options?.isProtectedPath;
   if (
     isProtectedPath &&
-    command.words.slice(1).some((word) => {
-      const eq = word.indexOf("=");
-      const value = !word.startsWith("-")
-        ? word
-        : eq === -1
-          ? undefined
-          : word.slice(eq + 1);
-      return value !== undefined && value !== "" && isProtectedPath(value);
-    })
+    (command.words
+      .slice(1)
+      .some((word) =>
+        namesProtectedPath(word, true, command.cwd, isProtectedPath),
+      ) ||
+      command.reads.some((file) =>
+        namesProtectedPath(file, false, command.cwd, isProtectedPath),
+      ))
   ) {
     return false;
   }
@@ -396,6 +400,121 @@ export function isReadOnlyChainCommand(
       cwd: command.cwd,
     }) === "allowedWithoutPermission"
   );
+}
+
+/**
+ * Whether a word of a command, or a file it reads with `<` (`option` false),
+ * can name a path `isProtected` accepts once the shell and the command read
+ * it: each brace expansion (`.{env,txt}`), the path after a `:` (git's
+ * `HEAD:config.json`), for an option the value of `--opt=value` or one glued
+ * to a short option (`-f.env`), each file a glob matches in `cwd` (`.e*`),
+ * and the file a symlink leads to (`notes` → `.env`, `cd alias` →
+ * `secrets`). A word past 256 expansions counts, and so does a glob when
+ * `cwd` isn't known.
+ */
+function namesProtectedPath(
+  word: string,
+  option: boolean,
+  cwd: string | undefined,
+  isProtected: (path: string) => boolean,
+): boolean {
+  const words = braceExpansions(word, 256);
+  if (words === undefined) {
+    return true;
+  }
+  return words.some((expanded) => {
+    let paths = [expanded];
+    if (option && expanded.startsWith("--")) {
+      const eq = expanded.indexOf("=");
+      paths = eq === -1 ? [] : [expanded.slice(eq + 1)];
+    } else if (option && expanded.startsWith("-")) {
+      // The value can start after any option letter: `-nf.env`
+      paths = Array.from({ length: expanded.length - 2 }, (_, index) =>
+        expanded.slice(index + 2),
+      );
+    }
+    return paths
+      .flatMap((file) => {
+        const parts = file.split(":");
+        return parts.map((_, index) => parts.slice(index).join(":"));
+      })
+      .some(
+        (file) =>
+          file !== "" &&
+          (isProtected(file) || reachesProtectedFile(file, cwd, isProtected)),
+      );
+  });
+}
+
+/**
+ * Whether `file`, as the shell reads it in `cwd`, matches a file `isProtected`
+ * accepts or leads to one through symlinks. A glob is matched as bash does
+ * without dotglob: a `*`, `?` or `[...]` doesn't match a leading `.`. One
+ * with `**`, which zsh and bash's globstar read as any depth, or past 1000
+ * files counts.
+ */
+function reachesProtectedFile(
+  file: string,
+  cwd: string | undefined,
+  isProtected: (path: string) => boolean,
+): boolean {
+  const isGlob = /[*?[]/.test(file);
+  if (cwd === undefined) {
+    return isGlob;
+  }
+  const child = (folder: string, name: string) =>
+    folder === "" ? name : `${folder.replace(/\/$/, "")}/${name}`;
+  let matches = [file];
+  if (isGlob) {
+    matches = [file.startsWith("/") ? "/" : ""];
+    for (const part of file.split("/").filter((part) => part !== "")) {
+      if (!/[*?[]/.test(part)) {
+        matches = matches.map((folder) => child(folder, part));
+        continue;
+      }
+      const pattern = part.includes("**") ? undefined : globRegExp(part);
+      if (pattern === undefined) {
+        return true;
+      }
+      matches = matches.flatMap((folder) => {
+        try {
+          return fs
+            .readdirSync(path.resolve(cwd, folder || "."))
+            .filter(
+              (name) =>
+                (part.startsWith(".") || !name.startsWith(".")) &&
+                pattern.test(name),
+            )
+            .map((name) => child(folder, name));
+        } catch {
+          return [];
+        }
+      });
+      if (matches.length > 1000) {
+        return true;
+      }
+    }
+  }
+  return matches.some((match) => {
+    if (isGlob && isProtected(match)) {
+      return true;
+    }
+    try {
+      const root = fs.realpathSync(cwd);
+      const relative = path.relative(
+        root,
+        fs.realpathSync(path.resolve(root, match)),
+      );
+      return (
+        relative !== "" &&
+        !path.isAbsolute(relative) &&
+        relative.split(path.sep)[0] !== ".." &&
+        isProtected(relative.split(path.sep).join("/"))
+      );
+    } catch {
+      return false;
+    }
+  });
 }
 
 /**

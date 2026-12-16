@@ -601,12 +601,24 @@ describe("chainCommands", () => {
   });
 });
 
+/**
+ * A stand-in for core's isSecurityConcernArgument with some of its patterns:
+ * these names in any folder (case ignored), and anything in a `secrets`
+ * folder
+ */
+function isProtectedFile(file: string): boolean {
+  const parts = path.posix.normalize(file).replace(/\/+$/, "").split("/");
+  return parts.some((part, index) =>
+    index < parts.length - 1
+      ? part === "secrets"
+      : /^(\.env.*|.*\.env|config\.json|auth\.json|id_rsa|id_ed25519|.*\.p12|secrets)$/i.test(
+          part,
+        ),
+  );
+}
+
 describe("read-only commands under Ask First", () => {
-  const PROTECTED = {
-    ...IN_WS,
-    isProtectedPath: (file: string) =>
-      /(^|\/)\.env/.test(file) || file === "secrets",
-  };
+  const PROTECTED = { ...IN_WS, isProtectedPath: isProtectedFile };
 
   it.each([
     "ls -la",
@@ -680,5 +692,130 @@ describe("read-only commands under Ask First", () => {
     expect(isReadOnlyChainCommand(cd)).toBe(true);
     const [out] = chainCommands("cd ..", IN_WS) ?? [];
     expect(isReadOnlyChainCommand(out)).toBe(false);
+  });
+});
+
+describe("protected files in forms the shell or git rewrites", () => {
+  // A folder with protected files, a link to `.env` from the top and from a
+  // subfolder, and a link to the `secrets` folder
+  const DIR = path.join(TMP, "protected");
+  for (const file of [
+    ".env",
+    ".txt",
+    "config.json",
+    "id_rsa",
+    "id_ed25519",
+    "package.json",
+    "src/a.ts",
+    "foo/a",
+    "secrets/a.ts",
+    "secrets/token.txt",
+  ]) {
+    fs.mkdirSync(path.dirname(path.join(DIR, file)), { recursive: true });
+    fs.writeFileSync(path.join(DIR, file), "SECRET=x\n");
+  }
+  fs.symlinkSync(path.join(DIR, "secrets"), path.join(DIR, "alias"), DIR_LINK);
+  // Windows makes a file symlink only with developer mode or as admin
+  const fileLinks = process.platform !== "win32";
+  if (fileLinks) {
+    fs.symlinkSync(".env", path.join(DIR, "notes"));
+    fs.symlinkSync("../.env", path.join(DIR, "src", "linkenv"));
+  }
+  const OPTIONS = { cwd: DIR, isProtectedPath: isProtectedFile };
+  const runs = (line: string) =>
+    isTrustedTerminalCommand(line, [], ASK, OPTIONS);
+
+  it.each([
+    // Read with <, which isn't one of the command's words
+    "cat < .env",
+    "cat<.env",
+    "< .env cat",
+    "head -5 < .env",
+    "grep '^' < .env",
+    "cat < id_rsa",
+    "cat < config.json",
+    "cat < src/.env",
+    "cat 0<.env",
+    "cat <> .env",
+    "git status && wc -l < .env",
+    // Brace expansion, also of a sequence
+    "cat .{env,txt}",
+    "cat foo/{.env,a}",
+    "cat id_ed{25519..25519}",
+    "cat id_ed{25518..25520}",
+    // Globs, matched against the folder's files
+    "cat .e*",
+    "cat .[e]nv",
+    "cat < .e*",
+    "cat secrets/*",
+    "cat al*/a.ts",
+    "cat **/a.ts",
+    // A link into the secrets folder
+    "cd alias && cat a.ts",
+    "cd alias && grep -r . .",
+    "cat alias/a.ts",
+    // A git path after the revision
+    "git show HEAD:config.json",
+    "git show :config.json",
+    "git show :0:.env",
+    "git show HEAD:id_rsa",
+    "git show HEAD:secrets/token.txt",
+    "git cat-file -p HEAD:secrets/a.ts",
+    // A file name glued to a short option
+    "grep -f.env src",
+    "grep -nf.env src",
+    "git grep -f.env -- src",
+  ])("asks for %j", (line) => {
+    expect(runs(line)).toBe(false);
+  });
+
+  it
+    .runIf(fileLinks)
+    .each([
+      "cat notes",
+      "head -5 < notes",
+      "strings notes",
+      "od notes",
+      "cat src/linkenv",
+      "cat ./notes",
+      "cd src && cat linkenv",
+    ])("asks for %j, through a link to .env", (line) => {
+    expect(runs(line)).toBe(false);
+  });
+
+  it.each([
+    "cat src/a.ts",
+    "cat < src/a.ts",
+    "cat src/*.ts",
+    "cat {src,foo}/a*",
+    "cat *.nomatch",
+    // bash pads to the longer bound: id_ed025519
+    "cat id_ed{025519..025519}",
+    "jq '.[]' package.json",
+    "git show HEAD:src/a.ts",
+    "grep -rn 'foo.*' src",
+    "cd src && cat a.ts",
+    "head -n5 src/a.ts",
+  ])("runs %j", (line) => {
+    expect(runs(line)).toBe(true);
+  });
+
+  it("asks for a glob when the folder isn't known", () => {
+    const options = { isProtectedPath: isProtectedFile };
+    expect(isTrustedTerminalCommand("cat src/*.ts", [], ASK, options)).toBe(
+      false,
+    );
+    expect(isTrustedTerminalCommand("cat src/a.ts", [], ASK, options)).toBe(
+      true,
+    );
+  });
+
+  it("runs a protected read with < the user trusts, and under Automatic", () => {
+    expect(isTrustedTerminalCommand("cat < .env", ["cat*"], ASK, OPTIONS)).toBe(
+      true,
+    );
+    expect(isTrustedTerminalCommand("cat < .env", [], AUTO, OPTIONS)).toBe(
+      true,
+    );
   });
 });

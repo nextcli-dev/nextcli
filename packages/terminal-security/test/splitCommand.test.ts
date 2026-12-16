@@ -33,7 +33,30 @@ describe("splitCommand", () => {
         single: false,
         opaque: false,
         nested: false,
+        reads: [],
       });
+    });
+  });
+
+  describe("files read with <", () => {
+    it("gives each command the files it reads, its wrapped command too", () => {
+      const split = splitCommand("< a cat | timeout 5 wc -l < b; ls <<< x");
+      expect(split.commands).toEqual([
+        ["cat"],
+        ["timeout", "5", "wc", "-l"],
+        ["wc", "-l"],
+        ["ls"],
+      ]);
+      expect(split.reads).toEqual([["a"], ["b"], ["b"], []]);
+    });
+
+    it("keeps them with the command a substitution interrupts", () => {
+      const split = splitCommand("cat < a $(echo x) < b");
+      expect(split.commands).toEqual([
+        ["echo", "x"],
+        ["cat", "$()"],
+      ]);
+      expect(split.reads).toEqual([[], ["a", "b"]]);
     });
   });
 

@@ -63,10 +63,10 @@ In the CLI, allow the same URLs with a `Fetch` pattern, for example `--allow "Fe
 
 ### Trust Terminal Commands
 
-On **Ask First**, `run_terminal_command` runs read-only commands without asking: listing and reading files in the workspace (`ls`, `cat`, `head`, `grep`, `rg`, `find`, `wc`, `sort`, `jq`, `sed -n '10,20p' file`) and git commands that read (`git status`, `git diff`, `git log`, `git show`, `git rev-parse`, `git grep`, `git ls-files`, `git branch --show-current`). [Read-only commands](/cli/tool-permissions/read-only-commands) lists them. It asks for everything else, such as `git commit`, `cp`, `npm test`, `npx` and `curl`, and for a read-only command that:
+On **Ask First**, `run_terminal_command` runs read-only commands without asking: listing and reading files in the workspace (`ls`, `cat`, `head`, `grep`, `find`, `wc`, `sort`, `jq`, `sed -n '10,20p' file`) and git commands that read (`git status`, `git diff`, `git log`, `git show`, `git rev-parse`, `git grep`, `git ls-files`, `git branch --show-current`). [Read-only commands](/cli/tool-permissions/read-only-commands) lists them. It asks for everything else, such as `git commit`, `cp`, `npm test`, `npx` and `curl`, and for a read-only command that:
 
 - reads outside the workspace (`cat ../x`, `cat ~/.ssh/id_rsa`) or inside `.git` (`cat .git/config`);
-- names a file that the `read_file` tool refuses, such as `.env`, `id_rsa`, `config.json` or a `secrets` folder. A broader read, such as `grep -r KEY src`, can still reach those files.
+- can name a file that the `read_file` tool refuses, such as `.env`, `id_rsa`, `config.json` or anything in a `secrets` folder: as an argument, with `<`, through braces or a glob (`cat .{env,txt}`, `cat .e*`), through a symlink, or after a git revision (`git show HEAD:config.json`). A command that reads many files, such as `grep -r KEY src`, `git grep KEY` or `git log -p`, can still reach those files.
 
 **Automatic** also runs build, test and file commands such as `npm test`, `pytest`, `cp` and `mkdir` without asking. Even on **Automatic**, it asks for:
 
