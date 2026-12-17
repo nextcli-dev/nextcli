@@ -94,4 +94,69 @@ describe("searchCodeTool", () => {
       expect(result).not.toContain("[Results truncated:");
     });
   });
+
+  // Without rg on Windows, Search runs findstr
+  describe("findstr", () => {
+    const platform = process.platform;
+    let findstrArgs: string[] | undefined;
+
+    beforeEach(async () => {
+      Object.defineProperty(process, "platform", { value: "win32" });
+      findstrArgs = undefined;
+      const childProc = await import("child_process");
+      vi.mocked(childProc.execFile as any).mockImplementation(
+        (file: string, args: string[], ...rest: any[]) => {
+          const cb = rest[rest.length - 1];
+          if (file === "rg") {
+            cb(new Error("not found"), "", "");
+          } else {
+            findstrArgs = args;
+            cb(
+              null,
+              [
+                "C:\\repo\\.git\\config:2:TOKEN",
+                ".\\.git\\config:2:TOKEN",
+                "src\\a.ts:1:TOKEN",
+              ].join("\n"),
+              "",
+            );
+          }
+          return {} as any;
+        },
+      );
+    });
+
+    afterEach(() => {
+      Object.defineProperty(process, "platform", { value: platform });
+      vi.clearAllMocks();
+      vi.resetModules();
+    });
+
+    it("drops lines from .git, also with a drive", async () => {
+      const { searchCodeTool } = await import("./searchCode.js");
+      const result = await searchCodeTool.run({
+        pattern: "TOKEN",
+        file_pattern: "*.ts",
+      });
+      expect(findstrArgs?.at(-1)).toBe("*.ts");
+      expect(result).toContain("src\\a.ts:1:TOKEN");
+      expect(result).not.toContain(".git");
+    });
+
+    it.each([
+      "..\\..\\.env",
+      "../.env",
+      "C:\\Users\\*.env",
+      "/D:C:\\Users",
+      "/F:list.txt",
+      "-M",
+      "..",
+    ])("refuses the file pattern %j", async (filePattern) => {
+      const { searchCodeTool } = await import("./searchCode.js");
+      await expect(
+        searchCodeTool.run({ pattern: "TOKEN", file_pattern: filePattern }),
+      ).rejects.toThrow("file_pattern that is a file name");
+      expect(findstrArgs).toBeUndefined();
+    });
+  });
 });

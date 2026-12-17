@@ -66,6 +66,15 @@ async function searchWithGrepOrFindstr(
   filePattern?: string,
 ) {
   if (process.platform === "win32") {
+    // findstr reads a file pattern as a path (`..\..\.env`) or, from `/`
+    // or `-`, as an option (`/D:C:\Users`, `/F:list`), so only a file name
+    // qualifies here
+    if (filePattern && /^-|[\\/:]|^\.*$/.test(filePattern)) {
+      throw new ContinueError(
+        ContinueErrorReason.Unspecified,
+        `Without ripgrep, Search on Windows takes a file_pattern that is a file name such as *.ts, with no folder: ${filePattern}`,
+      );
+    }
     // findstr takes no ignore patterns and can't skip a folder, so lines
     // from .git are dropped from its output. /C: keeps a pattern that
     // starts with `/` from being read as an option.
@@ -89,11 +98,17 @@ async function searchWithGrepOrFindstr(
   return await execFilePromise("grep", args, { cwd: searchPath });
 }
 
-/** Drops `file:line:text` lines whose file is inside a .git folder */
+/**
+ * Drops `file:line:text` lines whose file is inside a .git folder. The file
+ * can start with a drive (`C:\repo\.git\config:2:text`).
+ */
 function withoutGitFolderLines(output: string): string {
   return output
     .split("\n")
-    .filter((line) => !isGitInternalPath(line.slice(0, line.indexOf(":"))))
+    .filter((line) => {
+      const end = line.indexOf(":", /^[A-Za-z]:[\\/]/.test(line) ? 2 : 0);
+      return !isGitInternalPath(line.slice(0, end));
+    })
     .join("\n");
 }
 
