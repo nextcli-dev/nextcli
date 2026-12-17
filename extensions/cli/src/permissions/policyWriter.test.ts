@@ -1,3 +1,4 @@
+import { getDefaultToolPolicies } from "./defaultPolicies.js";
 import { generatePolicyRules } from "./policyWriter.js";
 import { ToolPermissions } from "./types.js";
 
@@ -76,6 +77,20 @@ describe("policyWriter", () => {
       };
       expect(rules("git add -A && git commit -m x", permissions)).toEqual([
         "Bash(git commit*)",
+      ]);
+    });
+
+    it("skips read-only commands under the default Bash ask", () => {
+      const permissions: ToolPermissions = {
+        policies: getDefaultToolPolicies(false),
+      };
+      expect(
+        rules("cd src && git status | head && npm test", permissions),
+      ).toEqual(["Bash(npm test*)"]);
+      // A read of a file the Read tool refuses isn't read-only here
+      expect(rules("cat .env && npm test", permissions)).toEqual([
+        "Bash(cat .env*)",
+        "Bash(npm test*)",
       ]);
     });
 

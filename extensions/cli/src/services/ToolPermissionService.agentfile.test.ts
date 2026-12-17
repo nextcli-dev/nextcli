@@ -494,14 +494,17 @@ describe("ToolPermissionService - Agent File Integration", () => {
       expect(state.permissions.policies).toContainEqual({
         tool: "Bash",
         permission: "exclude",
+        origin: "default",
       });
       expect(state.permissions.policies).toContainEqual({
         tool: "Fetch",
         permission: "exclude",
+        origin: "default",
       });
       expect(state.permissions.policies).toContainEqual({
         tool: "*",
         permission: "exclude",
+        origin: "default",
       });
       expect(state.permissions.policies).not.toContainEqual({
         tool: "*",

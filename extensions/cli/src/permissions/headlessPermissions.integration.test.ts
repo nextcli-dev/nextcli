@@ -385,6 +385,19 @@ describe("headless Bash reads through a symlink", () => {
     expect(bash(command)).toBe("ask");
   });
 
+  // The TUI runs read-only lines under its default Bash ask, and asks for
+  // the same reads
+  it("asks in the TUI too, where read-only lines run", () => {
+    const tui = (command: string) =>
+      checkToolPermission(
+        { name: "Bash", arguments: { command } },
+        { policies: getDefaultToolPolicies(false) },
+      ).permission;
+    expect(tui("cat out/key")).toBe("ask");
+    expect(tui("cd sub && cat docs/config")).toBe("ask");
+    expect(tui("cd sub && cat a.txt | head -1")).toBe("allow");
+  });
+
   it("runs reads that stay in the working directory", () => {
     expect(bash("cat sub/a.txt")).toBe("allow");
     expect(bash("cd sub && cat a.txt | head -1")).toBe("allow");

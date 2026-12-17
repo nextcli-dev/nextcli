@@ -6,10 +6,12 @@ import {
   commandMatchesAllowRule,
   commandMatchesDenyRule,
   globToRegExp,
+  isReadOnlyChainCommand,
   splitCommand,
   type ChainCommand,
   type ToolPolicy,
 } from "@continuedev/terminal-security";
+import { isSecurityConcernArgument } from "core/indexing/ignore.js";
 import { minimatch } from "minimatch";
 
 import { ALL_BUILT_IN_TOOLS } from "src/tools/allBuiltIns.js";
@@ -333,6 +335,10 @@ export function isToolOffered(
  *   (see allowsCommandChain). That is how `Bash(glob)` allow rules apply: a
  *   chain of `git add` and `git commit` runs under `Bash(git add*)` and
  *   `Bash(git commit*)`.
+ * - Where Bash asks by default (the terminal UI, `cn serve`, plan mode), a
+ *   chain command that only reads is allowed (isReadOnlyChainCommand), so
+ *   `cd sub && git status | head; git log -3` runs without asking. An ask
+ *   from a flag, permissions.yaml or an agent file still asks.
  */
 export function checkToolPermission(
   toolCall: ToolCallRequest,
@@ -407,6 +413,22 @@ function decide(
       matchedPolicy = policy;
       break;
     }
+  }
+
+  // The default Bash "ask" doesn't ask for a command that only reads, and
+  // doesn't name a file the Read tool refuses (`cat .env`). A chain command
+  // only (allowsCommandChain checks what joins them); the rest below still
+  // applies.
+  if (
+    basePermission === "ask" &&
+    matchedPolicy?.origin === "default" &&
+    toolCall.name === "Bash" &&
+    member &&
+    isReadOnlyChainCommand(member, {
+      isProtectedPath: isSecurityConcernArgument,
+    })
+  ) {
+    basePermission = "allow";
   }
 
   if (permissions.readonly && WRITE_TOOLS.has(toolCall.name)) {
