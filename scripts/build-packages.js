@@ -48,6 +48,23 @@ function runCommand(command, cwd, packageName) {
   });
 }
 
+// Every install writes into the one npm cache. On Windows, two installs that
+// write the same file there can fail with EBUSY (`npm ci` for ask-question
+// did, in CI run 49627154714), so installs run one at a time there. Builds
+// still run in parallel.
+let installQueue = Promise.resolve();
+
+function install(packagePath, packageName) {
+  const command = () =>
+    runCommand(npmInstallCmd, packagePath, `${packageName} (install)`);
+  if (process.platform !== "win32") {
+    return command();
+  }
+  const run = installQueue.then(command);
+  installQueue = run.catch(() => {});
+  return run;
+}
+
 // Helper function to build a package (install + build)
 async function buildPackage(packageName, cleanNodeModules = false) {
   const packagePath = path.join(__dirname, "..", "packages", packageName);
@@ -64,7 +81,7 @@ async function buildPackage(packageName, cleanNodeModules = false) {
     }
   }
 
-  await runCommand(npmInstallCmd, packagePath, `${packageName} (install)`);
+  await install(packagePath, packageName);
 
   return runCommand("npm run build", packagePath, `${packageName} (build)`);
 }
