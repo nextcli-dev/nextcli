@@ -19,7 +19,7 @@ description: "The permission each cn tool gets by default in the TUI, in headles
 
 The `--readonly` columns are [plan mode](/cli/modes/plan-mode).
 
-Where `Bash` asks by default, a line runs without asking when every command in it is read-only, such as `cd packages/app && git status --porcelain | head; git log --oneline -3`. A read-only command that names a file the `Read` tool refuses, such as `cat .env`, still asks. An `ask` you set yourself, with `--ask`, `permissions.yaml` or an agent file, asks for read-only commands too.
+Where `Bash` asks by default, a line runs without asking when every command in it is read-only, such as `cd packages/app && git status --porcelain | head; git log --oneline -3`. A read-only command that can read a file the `Read` tool refuses, such as `.env` or `config.json`, still asks: `cat .env`, `cat < .env`, `cat .e*`, `git show HEAD:config.json`, or a `cat` of a symlink to `.env`. A command that reads many files, such as `grep -r KEY src`, can still reach those files. An `ask` you set yourself, with `--ask`, `permissions.yaml` or an agent file, asks for read-only commands too.
 
 `Fetch`, `UploadArtifact` and `Subagent` can send data off the machine or start work nobody reviews, so they are closed when nobody is watching.
 

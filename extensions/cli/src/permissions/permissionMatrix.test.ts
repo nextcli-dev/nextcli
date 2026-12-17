@@ -1,5 +1,9 @@
+import fs from "fs";
+import os from "os";
+import path from "path";
+
 import { parseAgentFileTools } from "@nextcli/config-yaml";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { workerPermissionOverrides } from "../commands/review/reviewWorker.js";
 import {
@@ -100,6 +104,11 @@ const rows: Row[] = [
         "allow",
       ],
       [...bash("cat .env"), "ask"],
+      // The shell or git can turn other words into a protected file
+      [...bash("cat < .env"), "ask"],
+      [...bash("cat .{env,txt}"), "ask"],
+      [...bash("grep -f.env src"), "ask"],
+      [...bash("git show HEAD:config.json"), "ask"],
       [...bash("cat ../x"), "ask"],
       [...bash("git status > out.txt"), "ask"],
       [...bash("cp a.txt b.txt"), "ask"],
@@ -326,6 +335,7 @@ const rows: Row[] = [
       [...bash("git log -3 | head"), "allow"],
       [...bash("cp a.txt b.txt"), "ask"],
       [...bash("cat .env"), "ask"],
+      [...bash("cat < .env"), "ask"],
       [...fetchUrl, "allow"],
       [...mcp, "ask"],
     ],
@@ -1009,4 +1019,67 @@ describe.each(rows)("permission matrix: $name", (row) => {
       );
     });
   }
+});
+
+// Globs and symlinks name a protected file only through what is on disk
+describe.each([
+  ["TUI defaults", {}, "allow"],
+  // Plan mode's ceiling checks the cd itself strictly
+  ["TUI plan mode", { mode: "plan" }, "ask"],
+] as const)("protected files on disk: %s", (_, init, plainCd) => {
+  const fileLinks = process.platform !== "win32";
+  let dir: string;
+  let service: ToolPermissionService;
+
+  beforeEach(() => {
+    yaml = null;
+    dir = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "permission-protected-")),
+    );
+    fs.mkdirSync(path.join(dir, "src"));
+    fs.mkdirSync(path.join(dir, "secrets"));
+    fs.writeFileSync(path.join(dir, ".env"), "KEY=x");
+    fs.writeFileSync(path.join(dir, "src", "a.ts"), "");
+    fs.writeFileSync(path.join(dir, "secrets", "a.ts"), "");
+    fs.symlinkSync(
+      path.join(dir, "secrets"),
+      path.join(dir, "alias"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    if (fileLinks) {
+      fs.symlinkSync(path.join(dir, ".env"), path.join(dir, "notes"));
+    }
+    vi.spyOn(process, "cwd").mockReturnValue(dir);
+    service = new ToolPermissionService();
+    service.initializeSync(init);
+  });
+
+  afterEach(() => {
+    vi.mocked(process.cwd).mockRestore();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const bash = (command: string) => decide(service, "Bash", { command }, true);
+
+  it.each(["cat .e*", "cat < .e*", "cat al*/a.ts", "cd alias && cat a.ts"])(
+    "asks for %j",
+    (command) => {
+      expect(bash(command)).toBe("ask");
+    },
+  );
+
+  it.runIf(fileLinks).each(["cat notes", "head -5 < notes"])(
+    "asks for %j, a link to .env",
+    (command) => {
+      expect(bash(command)).toBe("ask");
+    },
+  );
+
+  it.each(["cat src/*.ts", "cat < src/a.ts"])("runs %j", (command) => {
+    expect(bash(command)).toBe("allow");
+  });
+
+  it(`gives ${plainCd} for a cd into a plain folder`, () => {
+    expect(bash("cd src && cat a.ts")).toBe(plainCd);
+  });
 });
