@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.6.34](https://github.com/nextcli-dev/nextcli/compare/vscode-v1.6.33...vscode-v1.6.34) (2026-12-17)
+
+
+### Features
+
+* **cli:** TUI runs read-only Bash commands without asking ([#294](https://github.com/nextcli-dev/nextcli/issues/294)) ([193262a](https://github.com/nextcli-dev/nextcli/commit/193262afa8ea6743ca19685e00a3ca34460d2d50))
+* **vscode:** Ask First runs read-only terminal commands ([#293](https://github.com/nextcli-dev/nextcli/issues/293)) ([bbccfb3](https://github.com/nextcli-dev/nextcli/commit/bbccfb3246fd95fdd83536ab3e0e66dd50934fe3))
+
+
+### Bug Fixes
+
+* **terminal-security:** wider read-only set, close strict-mode holes ([#292](https://github.com/nextcli-dev/nextcli/issues/292)) ([e5952fb](https://github.com/nextcli-dev/nextcli/commit/e5952fbceeb3d1978290bb25e7a2c7e89182bf62))
+
 ## [1.6.33](https://github.com/nextcli-dev/nextcli/compare/vscode-v1.6.32...vscode-v1.6.33) (2026-12-15)
 
 
