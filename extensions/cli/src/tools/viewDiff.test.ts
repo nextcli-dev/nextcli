@@ -45,6 +45,18 @@ describe("Diff", () => {
     expect(await viewDiffTool.run({ path: "src" })).toContain("+changed");
   });
 
+  // A folder name that would be more than a name in a shell
+  it.each([
+    path.join("packages", "@scope", "pkg"),
+    path.join("src", "C++"),
+    path.join("src", "sub dir"),
+    path.join("{cwd}", "src"),
+  ])("runs git in %s", async (folder) => {
+    const target = folder.replace("{cwd}", dir);
+    fs.mkdirSync(path.resolve(dir, target), { recursive: true });
+    expect(await viewDiffTool.run({ path: target })).toContain("+changed");
+  });
+
   it.each(["vendor/evil", "vendor/evil/objects", ".git", ".."])(
     "doesn't run git in %s",
     async (folder) => {

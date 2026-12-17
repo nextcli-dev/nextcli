@@ -181,11 +181,10 @@ const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
  * PowerShell reads anything else as more than a name (`~`, `$`, a glob, a
  * brace, the stack entries `-` and `+1`, PowerShell's `@HOME` splat and
  * typographic quotes), and `//host/share` is a network share on Windows,
- * which resolving it here would connect to. `..` doesn't either: `cd` reads
- * it before symlinks, and `cd -P` after. Nor does a folder in or under one
- * that looks like a git directory (see looksLikeGitDirectory).
+ * which resolving it here would connect to. The folder must also be a
+ * plain subdirectory (see plainSubdirectory).
  */
-export function subdirectoryEntered(
+function subdirectoryEntered(
   args: readonly string[],
   cwd: string,
 ): string | undefined {
@@ -193,9 +192,27 @@ export function subdirectoryEntered(
   const dir = operands[0];
   if (
     operands.length !== 1 ||
-    !/^(?!\/\/)[\p{L}\p{N}_./][\p{L}\p{N}_. /-]*$/u.test(dir) ||
-    dir.split(/[\\/]/).includes("..")
+    !/^(?!\/\/)[\p{L}\p{N}_./][\p{L}\p{N}_. /-]*$/u.test(dir)
   ) {
+    return undefined;
+  }
+  return plainSubdirectory(dir, cwd);
+}
+
+/**
+ * The folder the path `dir` leads to, symlinks followed and a relative path
+ * taken from `cwd`, when that is `cwd` or a folder inside it and outside
+ * `.git`. A path with a `..` segment doesn't qualify (`cd` reads it before
+ * symlinks, and `cd -P` after), nor one that starts with two slashes, a
+ * network share on Windows that resolving it would connect to. Nor does a
+ * folder in or under one that looks like a git directory (see
+ * looksLikeGitDirectory).
+ */
+export function plainSubdirectory(
+  dir: string,
+  cwd: string,
+): string | undefined {
+  if (/^[\\/]{2}/.test(dir) || dir.split(/[\\/]/).includes("..")) {
     return undefined;
   }
   try {

@@ -2,7 +2,7 @@ import * as child_process from "child_process";
 import * as fs from "fs";
 import * as util from "util";
 
-import { subdirectoryEntered } from "@continuedev/terminal-security";
+import { plainSubdirectory } from "@continuedev/terminal-security";
 
 import {
   parseEnvNumber,
@@ -59,9 +59,10 @@ export const viewDiffTool: Tool = {
       // finds there, which can name a program to run (core.fsmonitor). A
       // commit can add a folder git takes for a repository of its own, so
       // only the working directory and plain folders inside it qualify, as
-      // for a `cd` that starts a terminal command.
+      // for a `cd` that starts a terminal command. The path is no shell
+      // word, so names such as `@types`, `C++` or `src\sub` qualify.
       const repoPath = args.path
-        ? subdirectoryEntered([args.path], process.cwd())
+        ? plainSubdirectory(args.path, process.cwd())
         : process.cwd();
       if (repoPath === undefined) {
         return `Error: Diff runs only in the working directory or a folder inside it, outside .git and not in a folder git reads as a repository of its own: ${args.path}`;
