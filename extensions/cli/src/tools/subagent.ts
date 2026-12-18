@@ -1,6 +1,7 @@
 import { services } from "../services/index.js";
 import { serviceContainer } from "../services/ServiceContainer.js";
 import { ModelServiceState, SERVICE_NAMES } from "../services/types.js";
+import { getCurrentSession } from "../session.js";
 import { executeSubAgent } from "../subagent/executor.js";
 import {
   generateSubagentToolDescription,
@@ -72,10 +73,9 @@ export const subagentTool = async (): Promise<Tool> => {
       }
 
       const chatHistoryService = services.chatHistory;
-      const parentSessionId = chatHistoryService.getSessionId();
-      if (!parentSessionId) {
-        throw new Error("No active session found");
-      }
+      // The history service has a session id only in cn serve; the session
+      // itself always has one
+      const parentSessionId = getCurrentSession().sessionId;
 
       // Execute subagent with output streaming
       const result = await executeSubAgent({
