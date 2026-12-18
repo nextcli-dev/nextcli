@@ -44,6 +44,7 @@ vi.mock("./streamChatResponse.helpers.js", () => ({
 import {
   executeStreamedToolCalls,
   preprocessStreamedToolCalls,
+  type ToolResultWithStatus,
 } from "./streamChatResponse.helpers.js";
 
 const mockPreprocess = vi.mocked(preprocessStreamedToolCalls);
@@ -632,5 +633,150 @@ describe("handleToolCalls - loop guards", () => {
       .calls;
     expect(calls).toHaveLength(1);
     expect(calls[0]).toEqual(["", undefined, undefined, reasoning]);
+  });
+});
+
+// A subagent keeps its steps in its own history: the main session's history
+// service is not ready while it runs (subagent/executor.ts)
+describe("handleToolCalls - a subagent's own history", () => {
+  const call = (id: string, filepath: string) => ({
+    id,
+    name: "Read",
+    arguments: { filepath },
+    argumentsStr: JSON.stringify({ filepath }),
+    startNotified: false,
+  });
+  const result = (
+    id: string,
+    content: string,
+    status: ToolStatus,
+  ): ToolResultWithStatus => ({
+    role: "tool",
+    tool_call_id: id,
+    content,
+    status,
+  });
+  let chatHistory: ChatHistoryItem[];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(services.chatHistory.isReady).mockReturnValue(false);
+    vi.mocked(services.chatHistory.getHistory).mockReturnValue([]);
+    mockPreprocess.mockImplementation(async (_headless, toolCalls) => ({
+      preprocessedCalls: toolCalls as any,
+      errorChatEntries: [],
+    }));
+    chatHistory = [
+      { message: { role: "user", content: "the task" }, contextItems: [] },
+    ];
+  });
+
+  it("sends each tool result back to the subagent, not 'Tool cancelled'", async () => {
+    mockExecute.mockResolvedValue({
+      hasRejection: false,
+      chatHistoryEntries: [
+        result("call-a", "contents of a.ts", "done"),
+        result("call-b", "Error executing tool Read: no b.ts", "errored"),
+        result("call-c", "Canceled: the session was interrupted", "canceled"),
+      ],
+    });
+
+    await handleToolCalls({
+      toolCalls: [
+        call("call-a", "a.ts"),
+        call("call-b", "b.ts"),
+        call("call-c", "c.ts"),
+      ],
+      chatHistory,
+      content: "",
+      callbacks: undefined,
+      isHeadless: false,
+    });
+
+    const states = chatHistory[1].toolCallStates!;
+    expect(states.map((ts) => ts.status)).toEqual([
+      "done",
+      "errored",
+      "canceled",
+    ]);
+    const toolMessages = convertFromUnifiedHistory(chatHistory).filter(
+      (m) => m.role === "tool",
+    );
+    expect(toolMessages.map((m) => m.content)).toEqual([
+      "contents of a.ts",
+      "Error executing tool Read: no b.ts",
+      "Canceled: the session was interrupted",
+    ]);
+    expect(services.chatHistory.addToolResult).not.toHaveBeenCalled();
+  });
+
+  it("keeps the results when a headless refusal ends the step", async () => {
+    mockExecute.mockResolvedValue({
+      hasRejection: true,
+      chatHistoryEntries: [
+        result("call-a", "contents of a.ts", "done"),
+        result("call-b", "Permission denied", "canceled"),
+      ],
+    });
+
+    const endsEarly = await handleToolCalls({
+      toolCalls: [call("call-a", "a.ts"), call("call-b", "b.ts")],
+      chatHistory,
+      content: "",
+      callbacks: undefined,
+      isHeadless: true,
+    });
+
+    expect(endsEarly).toBe(true);
+    expect(
+      chatHistory[1].toolCallStates!.map((ts) => ts.output?.[0]?.content),
+    ).toEqual(["contents of a.ts", "Permission denied"]);
+  });
+
+  // The results still reach the main session's history service by id, so a
+  // subagent call must not take an id the main session already has (#12626)
+  it("gives a call that reuses a main session id a fresh id", async () => {
+    vi.mocked(services.chatHistory.getHistory).mockReturnValue([
+      {
+        message: {
+          role: "assistant",
+          content: "",
+          toolCalls: [
+            {
+              id: "call_1",
+              type: "function",
+              function: { name: "Read", arguments: '{"filepath":"a.ts"}' },
+            },
+          ],
+        },
+        contextItems: [],
+      },
+    ]);
+    const toolCalls = [call("call_1", "b.ts")];
+    mockExecute.mockImplementation(async (calls) => ({
+      hasRejection: false,
+      chatHistoryEntries: calls.map((c) =>
+        result(c.id, "contents of b.ts", "done"),
+      ),
+    }));
+
+    await handleToolCalls({
+      toolCalls,
+      chatHistory,
+      content: "",
+      callbacks: undefined,
+      isHeadless: false,
+    });
+
+    const newId = toolCalls[0].id;
+    expect(newId).not.toBe("call_1");
+    expect(chatHistory[1].message).toMatchObject({
+      toolCalls: [{ id: newId }],
+    });
+    expect(chatHistory[1].toolCallStates![0]).toMatchObject({
+      toolCallId: newId,
+      status: "done",
+    });
+    expect(services.chatHistory.addAssistantMessage).not.toHaveBeenCalled();
   });
 });
