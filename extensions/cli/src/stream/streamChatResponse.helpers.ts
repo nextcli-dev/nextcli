@@ -1001,6 +1001,8 @@ export async function executeStreamedToolCalls(
   chatHistoryEntries: ToolResultWithStatus[];
 }> {
   // Strategy: queue permissions (preserve order), then run approved tools in parallel.
+  // A runsAlone tool waits for the calls before it, and the loop moves on only
+  // once it is done.
   // If any permission is rejected, cancel the remaining tools in this batch.
   //
   // NOTE: parallelToolCallCount is passed to each tool so they can divide their
@@ -1075,7 +1077,12 @@ export async function executeStreamedToolCalls(
         continue;
       }
 
-      // The permission prompt may have waited while the turn was interrupted
+      if (call.tool.runsAlone) {
+        await Promise.all(execPromises);
+      }
+
+      // The permission prompt, or the calls before a runsAlone call, may have
+      // waited while the turn was interrupted
       if (signal?.aborted) {
         cancelCall(index, call, INTERRUPTED_MESSAGE);
         continue;
@@ -1087,69 +1094,72 @@ export async function executeStreamedToolCalls(
       } catch {}
 
       // Start execution immediately for approved calls
-      execPromises.push(
-        (async () => {
-          try {
-            logger.debug("Executing tool", {
-              name: call.name,
-              arguments: call.arguments,
-            });
+      const execution = (async () => {
+        try {
+          logger.debug("Executing tool", {
+            name: call.name,
+            arguments: call.arguments,
+          });
 
-            const toolResult = capToolResult(
-              await executeToolCall(call, {
-                parallelToolCallCount,
-                signal,
-              }),
+          const toolResult = capToolResult(
+            await executeToolCall(call, {
+              parallelToolCallCount,
+              signal,
+            }),
+          );
+          const entry: ToolResultWithStatus = {
+            role: "tool",
+            tool_call_id: call.id,
+            content: toolResult,
+            status: "done",
+          };
+          entriesByIndex.set(index, entry);
+          callbacks?.onToolResult?.(toolResult, call.name, "done");
+          // Immediate service update for UI feedback
+          try {
+            services.chatHistory.addToolResult(
+              call.id,
+              String(toolResult),
+              "done",
             );
-            const entry: ToolResultWithStatus = {
-              role: "tool",
-              tool_call_id: call.id,
-              content: toolResult,
-              status: "done",
-            };
-            entriesByIndex.set(index, entry);
-            callbacks?.onToolResult?.(toolResult, call.name, "done");
-            // Immediate service update for UI feedback
-            try {
-              services.chatHistory.addToolResult(
-                call.id,
-                String(toolResult),
-                "done",
-              );
-            } catch {}
-          } catch (error) {
-            // Interrupted between approval and the tool starting
-            if (error instanceof ToolInterruptedError) {
-              cancelCall(index, call, INTERRUPTED_MESSAGE);
-              return;
-            }
-            const errorMessage = capToolResult(
-              `Error executing tool ${call.name}: ${
-                error instanceof Error ? error.message : String(error)
-              }`,
-            );
-            logger.error("Tool execution failed", {
-              name: call.name,
-              error: errorMessage,
-            });
-            entriesByIndex.set(index, {
-              role: "tool",
-              tool_call_id: call.id,
-              content: errorMessage,
-              status: "errored",
-            });
-            callbacks?.onToolError?.(errorMessage, call.name);
-            // Immediate service update for UI feedback
-            try {
-              services.chatHistory.addToolResult(
-                call.id,
-                errorMessage as string,
-                "errored",
-              );
-            } catch {}
+          } catch {}
+        } catch (error) {
+          // Interrupted between approval and the tool starting
+          if (error instanceof ToolInterruptedError) {
+            cancelCall(index, call, INTERRUPTED_MESSAGE);
+            return;
           }
-        })(),
-      );
+          const errorMessage = capToolResult(
+            `Error executing tool ${call.name}: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+          logger.error("Tool execution failed", {
+            name: call.name,
+            error: errorMessage,
+          });
+          entriesByIndex.set(index, {
+            role: "tool",
+            tool_call_id: call.id,
+            content: errorMessage,
+            status: "errored",
+          });
+          callbacks?.onToolError?.(errorMessage, call.name);
+          // Immediate service update for UI feedback
+          try {
+            services.chatHistory.addToolResult(
+              call.id,
+              errorMessage as string,
+              "errored",
+            );
+          } catch {}
+        }
+      })();
+      if (call.tool.runsAlone) {
+        await execution;
+      } else {
+        execPromises.push(execution);
+      }
     } catch (error) {
       const errorMessage = capToolResult(
         `Error checking permissions for ${call.name}: ${

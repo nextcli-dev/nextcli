@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { SUBAGENT_TOOL_META } from "../subagent/index.js";
 import { ToolInterruptedError } from "../tools/toolInterruptedError.js";
-import type { PreprocessedToolCall } from "../tools/types.js";
+import type { PreprocessedToolCall, Tool } from "../tools/types.js";
 
 import {
   capToolResult,
@@ -324,6 +325,109 @@ describe("executeStreamedToolCalls after an interrupt", () => {
       expect.anything(),
       expect.objectContaining({ signal: controller.signal }),
     );
+  });
+});
+
+describe("executeStreamedToolCalls with a call that runs alone", () => {
+  const callOf = (id: string, tool: Tool): PreprocessedToolCall => ({
+    id,
+    name: tool.name,
+    arguments: {},
+    argumentsStr: "{}",
+    startNotified: false,
+    tool,
+  });
+  const bash = (id: string) => callOf(id, { name: "Bash" } as Tool);
+  const read = (id: string) => callOf(id, { name: "Read" } as Tool);
+  // The real Subagent tool definition, so the test follows its flag
+  const subagent = (id: string) => callOf(id, SUBAGENT_TOOL_META);
+
+  // Each tool logs its start, yields to the event loop, then logs its end
+  let events: string[];
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(checkToolPermission).mockReturnValue({ permission: "allow" });
+    events = [];
+    vi.mocked(executeToolCall).mockImplementation(async (call) => {
+      events.push(`start ${call.id}`);
+      await new Promise((resolve) => setImmediate(resolve));
+      events.push(`end ${call.id}`);
+      return `result ${call.id}`;
+    });
+  });
+
+  it("runs a Subagent call after the calls before it and before the calls after it", async () => {
+    const { chatHistoryEntries } = await executeStreamedToolCalls(
+      [bash("call_1"), subagent("call_2"), read("call_3")],
+      undefined,
+      true,
+    );
+
+    expect(events).toEqual([
+      "start call_1",
+      "end call_1",
+      "start call_2",
+      "end call_2",
+      "start call_3",
+      "end call_3",
+    ]);
+    expect(chatHistoryEntries.map((e) => [e.tool_call_id, e.status])).toEqual([
+      ["call_1", "done"],
+      ["call_2", "done"],
+      ["call_3", "done"],
+    ]);
+  });
+
+  it("runs two Subagent calls one after the other", async () => {
+    await executeStreamedToolCalls(
+      [subagent("call_1"), subagent("call_2")],
+      undefined,
+      true,
+    );
+
+    expect(events).toEqual([
+      "start call_1",
+      "end call_1",
+      "start call_2",
+      "end call_2",
+    ]);
+  });
+
+  it("still runs other calls side by side", async () => {
+    await executeStreamedToolCalls(
+      [read("call_1"), bash("call_2")],
+      undefined,
+      true,
+    );
+
+    expect(events.indexOf("start call_2")).toBeLessThan(
+      events.indexOf("end call_1"),
+    );
+  });
+
+  it("does not start a Subagent call when the turn is interrupted while it waits", async () => {
+    // The Bash call is interrupted once the Subagent call is approved and waiting
+    const controller = new AbortController();
+    vi.mocked(executeToolCall).mockImplementation(async (call) => {
+      events.push(`start ${call.id}`);
+      await new Promise((resolve) => setImmediate(resolve));
+      controller.abort();
+      return "ok";
+    });
+
+    const { chatHistoryEntries } = await executeStreamedToolCalls(
+      [bash("call_1"), subagent("call_2")],
+      undefined,
+      true,
+      controller.signal,
+    );
+
+    expect(events).toEqual(["start call_1"]);
+    expect(chatHistoryEntries[1]).toMatchObject({
+      tool_call_id: "call_2",
+      status: "canceled",
+      content: expect.stringContaining("interrupted"),
+    });
   });
 });
 

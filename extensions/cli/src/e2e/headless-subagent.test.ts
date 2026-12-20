@@ -15,8 +15,11 @@ import {
   type MockLLMServer,
 } from "../test-helpers/mock-llm-server.js";
 
-// The subagent's prompt, so the mock can tell its requests from the parent's
+// The subagents' prompts, so the mock can tell their requests from the parent's
 const CHILD_TASK = "CHILD-TASK: read b.txt";
+const CHILD_TASK_C = "CHILD-TASK: read c.txt";
+const PARENT_PROMPT = "Compare the files";
+const CHILD_SYSTEM_MESSAGE = "You read files for the main agent.";
 
 interface RequestMessage {
   role: string;
@@ -24,17 +27,29 @@ interface RequestMessage {
   tool_call_id?: string;
 }
 
+interface RequestBody {
+  messages: RequestMessage[];
+}
+
 const text = (content: unknown) =>
   typeof content === "string" ? content : JSON.stringify(content ?? "");
 
-const toolMessages = (body: { messages: RequestMessage[] }) =>
+const toolMessages = (body: RequestBody) =>
   body.messages.filter((m) => m.role === "tool");
 
-function toolCallChunk(id: string, name: string, args: object): string {
+const firstUserText = (body: RequestBody) =>
+  text(body.messages.find((m) => m.role === "user")?.content);
+
+function toolCallChunk(
+  id: string,
+  name: string,
+  args: object,
+  index = 0,
+): string {
   const delta = {
     tool_calls: [
       {
-        index: 0,
+        index,
         id,
         type: "function",
         function: { name, arguments: JSON.stringify(args) },
@@ -50,12 +65,80 @@ function contentChunk(content: string): string {
   })}\n\n`;
 }
 
+const subagentArgs = (prompt: string) => ({
+  description: "Read a file",
+  prompt,
+  subagent_name: "reader",
+});
+
+// Starts the mock model; respond() returns the stream chunks for a request
+async function startMockModel(
+  context: CLITestContext,
+  respond: (body: RequestBody) => string,
+): Promise<MockLLMServer> {
+  const server = await setupMockLLMTest(context, {
+    customHandler: (req: http.IncomingMessage, res: http.ServerResponse) => {
+      let body = "";
+      req.on("data", (chunk) => {
+        body += chunk;
+      });
+      req.on("end", () => {
+        if (req.method !== "POST" || req.url !== "/chat/completions") {
+          res.writeHead(404);
+          res.end("Not found");
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.write(respond(JSON.parse(body)));
+        res.write(
+          `data: {"usage":{"prompt_tokens":10,"completion_tokens":20}}\n\n`,
+        );
+        res.write(`data: [DONE]\n\n`);
+        res.end();
+      });
+    },
+  });
+
+  // A subagent model next to the chat model, on the same mock server
+  await fs.writeFile(
+    context.configPath!,
+    `${createMockLLMConfig(server)}  - name: reader
+    model: gpt-4
+    provider: openai
+    apiKey: test-key
+    apiBase: ${server.url}
+    roles:
+      - subagent
+    chatOptions:
+      baseSystemMessage: ${CHILD_SYSTEM_MESSAGE}
+`,
+  );
+  return server;
+}
+
+const runWithSubagents = (context: CLITestContext) =>
+  runCLI(context, {
+    args: [
+      "-p",
+      "--beta-subagent-tool",
+      "--allow",
+      "Subagent",
+      "--config",
+      context.configPath!,
+      PARENT_PROMPT,
+    ],
+    timeout: 30000,
+  });
+
 describe("E2E: headless subagent", () => {
   let context: CLITestContext;
   let mockServer: MockLLMServer;
 
   beforeEach(async () => {
     context = await createTestContext();
+    await fs.writeFile(path.join(context.testDir, "a.txt"), "CONTENT-OF-A");
+    await fs.writeFile(path.join(context.testDir, "b.txt"), "CONTENT-OF-B");
+    await fs.writeFile(path.join(context.testDir, "c.txt"), "CONTENT-OF-C");
   });
 
   afterEach(async () => {
@@ -68,89 +151,27 @@ describe("E2E: headless subagent", () => {
   // The child's Read reuses the id of the parent's earlier Read on purpose
   // (#12626: some providers number calls per response)
   it("gives the subagent its tool results and leaves the parent's alone", async () => {
-    await fs.writeFile(path.join(context.testDir, "a.txt"), "CONTENT-OF-A");
-    await fs.writeFile(path.join(context.testDir, "b.txt"), "CONTENT-OF-B");
+    const parentBodies: RequestBody[] = [];
+    const childBodies: RequestBody[] = [];
 
-    const parentBodies: { messages: RequestMessage[] }[] = [];
-    const childBodies: { messages: RequestMessage[] }[] = [];
-
-    mockServer = await setupMockLLMTest(context, {
-      customHandler: (req: http.IncomingMessage, res: http.ServerResponse) => {
-        let body = "";
-        req.on("data", (chunk) => {
-          body += chunk;
-        });
-        req.on("end", () => {
-          if (req.method !== "POST" || req.url !== "/chat/completions") {
-            res.writeHead(404);
-            res.end("Not found");
-            return;
-          }
-          const parsed = JSON.parse(body);
-          const firstUser = parsed.messages.find(
-            (m: RequestMessage) => m.role === "user",
-          );
-          const isChild = text(firstUser?.content).includes(CHILD_TASK);
-          const bodies = isChild ? childBodies : parentBodies;
-          bodies.push(parsed);
-
-          res.writeHead(200, { "Content-Type": "text/event-stream" });
-          if (isChild) {
-            res.write(
-              childBodies.length === 1
-                ? toolCallChunk("call_1", "Read", { filepath: "b.txt" })
-                : contentChunk("CHILD-ANSWER"),
-            );
-          } else if (parentBodies.length === 1) {
-            res.write(toolCallChunk("call_1", "Read", { filepath: "a.txt" }));
-          } else if (parentBodies.length === 2) {
-            res.write(
-              toolCallChunk("call_2", "Subagent", {
-                description: "Read b.txt",
-                prompt: CHILD_TASK,
-                subagent_name: "reader",
-              }),
-            );
-          } else {
-            res.write(contentChunk("PARENT-ANSWER"));
-          }
-          res.write(
-            `data: {"usage":{"prompt_tokens":10,"completion_tokens":20}}\n\n`,
-          );
-          res.write(`data: [DONE]\n\n`);
-          res.end();
-        });
-      },
+    mockServer = await startMockModel(context, (body) => {
+      if (firstUserText(body).includes(CHILD_TASK)) {
+        childBodies.push(body);
+        return childBodies.length === 1
+          ? toolCallChunk("call_1", "Read", { filepath: "b.txt" })
+          : contentChunk("CHILD-ANSWER");
+      }
+      parentBodies.push(body);
+      if (parentBodies.length === 1) {
+        return toolCallChunk("call_1", "Read", { filepath: "a.txt" });
+      }
+      if (parentBodies.length === 2) {
+        return toolCallChunk("call_2", "Subagent", subagentArgs(CHILD_TASK));
+      }
+      return contentChunk("PARENT-ANSWER");
     });
 
-    // A subagent model next to the chat model, on the same mock server
-    const configPath = context.configPath!;
-    await fs.writeFile(
-      configPath,
-      `${createMockLLMConfig(mockServer)}  - name: reader
-    model: gpt-4
-    provider: openai
-    apiKey: test-key
-    apiBase: ${mockServer.url}
-    roles:
-      - subagent
-    chatOptions:
-      baseSystemMessage: You read files for the main agent.
-`,
-    );
-
-    const result = await runCLI(context, {
-      args: [
-        "-p",
-        "--beta-subagent-tool",
-        "--allow",
-        "Subagent",
-        "--config",
-        configPath,
-        "Compare a.txt and b.txt",
-      ],
-      timeout: 30000,
-    });
+    const result = await runWithSubagents(context);
 
     // The child saw what it read, not "Tool cancelled"
     expect(childBodies).toHaveLength(2);
@@ -168,6 +189,70 @@ describe("E2E: headless subagent", () => {
     expect(text(parentResults[0].content)).toContain("CONTENT-OF-A");
     expect(text(parentResults[0].content)).not.toContain("CONTENT-OF-B");
     expect(text(parentResults[1].content)).toContain("CHILD-ANSWER");
+
+    expect(result.stdout).toContain("PARENT-ANSWER");
+    expect(result.exitCode).toBe(0);
+  }, 40000);
+
+  // Run side by side, the second child got the parent's conversation, and the
+  // parent's last request lost both answers
+  it("runs two subagents from one response one after the other", async () => {
+    const parentBodies: RequestBody[] = [];
+    const childBodies: Record<string, RequestBody[]> = { b: [], c: [] };
+
+    mockServer = await startMockModel(context, (body) => {
+      const task = firstUserText(body);
+      const child = task.includes(CHILD_TASK)
+        ? "b"
+        : task.includes(CHILD_TASK_C)
+          ? "c"
+          : undefined;
+      if (child) {
+        const bodies = childBodies[child];
+        bodies.push(body);
+        return bodies.length === 1
+          ? toolCallChunk(`call_${child}`, "Read", { filepath: `${child}.txt` })
+          : contentChunk(`ANSWER-${child.toUpperCase()}`);
+      }
+      parentBodies.push(body);
+      return parentBodies.length === 1
+        ? toolCallChunk("call_1", "Subagent", subagentArgs(CHILD_TASK), 0) +
+            toolCallChunk("call_2", "Subagent", subagentArgs(CHILD_TASK_C), 1)
+        : contentChunk("PARENT-ANSWER");
+    });
+
+    const result = await runWithSubagents(context);
+
+    // Each child worked on its own conversation with its own prompt
+    for (const [child, task] of [
+      ["b", CHILD_TASK],
+      ["c", CHILD_TASK_C],
+    ]) {
+      const bodies = childBodies[child];
+      expect(bodies).toHaveLength(2);
+      const users = bodies[1].messages.filter((m) => m.role === "user");
+      expect(users.map((m) => text(m.content))).toEqual([task]);
+      expect(text(bodies[1].messages[0].content)).toContain(
+        CHILD_SYSTEM_MESSAGE,
+      );
+      const results = toolMessages(bodies[1]);
+      expect(results).toHaveLength(1);
+      expect(text(results[0].content)).toContain(
+        `CONTENT-OF-${child.toUpperCase()}`,
+      );
+    }
+
+    // The parent got both answers, under its own system prompt
+    expect(parentBodies).toHaveLength(2);
+    const last = parentBodies[1];
+    expect(text(last.messages[0].content)).not.toContain(CHILD_SYSTEM_MESSAGE);
+    const parentResults = toolMessages(last);
+    expect(parentResults.map((m) => m.tool_call_id)).toEqual([
+      "call_1",
+      "call_2",
+    ]);
+    expect(text(parentResults[0].content)).toContain("ANSWER-B");
+    expect(text(parentResults[1].content)).toContain("ANSWER-C");
 
     expect(result.stdout).toContain("PARENT-ANSWER");
     expect(result.exitCode).toBe(0);
