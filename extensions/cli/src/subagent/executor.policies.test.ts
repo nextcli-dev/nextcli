@@ -126,6 +126,34 @@ describe("executeSubAgent permissions", () => {
     },
   );
 
+  // The terminal UI asks before Edit, Write and most Bash commands, but a
+  // child's stream has no way to ask: it was told "Permission denied by user".
+  // executeToolCalls.test.ts runs these permissions through the approval.
+  it("runs a subagent of the terminal UI as unattended: nobody can approve its calls", async () => {
+    parent = { policies: getDefaultToolPolicies(false) };
+    expect(isToolOffered("Edit", parent, false)).toBe(true);
+
+    await executeSubAgent({
+      agent: { model: { name: "child" }, llmApi: {} } as any,
+      prompt: "look around",
+      parentSessionId: "parent",
+      abortController: new AbortController(),
+    });
+
+    const child = childPermissions!;
+    expect(child.unattended).toBe(true);
+    // A tool that would need approval isn't offered
+    expect(isToolOffered("Edit", child, false)).toBe(false);
+    expect(isToolOffered("Write", child, false)).toBe(false);
+    expect(isToolOffered("Read", child, false)).toBe(true);
+    // Bash still runs the commands that only read
+    expect(isToolOffered("Bash", child, false)).toBe(true);
+    const check = (name: string, args: Record<string, unknown>) =>
+      checkToolPermission({ name, arguments: args }, child).permission;
+    expect(check("Bash", { command: "git status" })).toBe("allow");
+    expect(check("Bash", { command: "rm -rf build" })).toBe("ask");
+  });
+
   // Exit ends the whole process; the other two act for the main session's agent
   it.each([
     ["headless defaults", getDefaultToolPolicies(true)],

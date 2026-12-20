@@ -79,6 +79,9 @@ export async function executeSubAgent(
       const parent = await readSessionPermissions();
       return {
         ...parent,
+        // Nobody can approve a child's call: its stream has no way to ask, so
+        // a call that needs approval is refused as in an unattended run
+        unattended: true,
         policies: [
           { tool: "Subagent", permission: "exclude" },
           { tool: CLI_ASK_QUESTION_TOOL_NAME, permission: "exclude" },

@@ -172,8 +172,9 @@ export async function checkToolPermissionApproval(
   if (permissionCheck.permission === "allow") {
     return { approved: true };
   } else if (permissionCheck.permission === "ask") {
-    if (isHeadless) {
-      // "ask" tools are excluded in headless so can only get here by policy evaluation
+    // Nobody can approve a call in a headless run or a subagent's. "ask"
+    // tools aren't offered there, so it can only get here by policy evaluation
+    if (isHeadless || permissions.unattended) {
       return { approved: false, denialReason: "policy" };
     }
     const userApproved = await requestUserPermission(toolCall, callbacks);
@@ -1069,8 +1070,9 @@ export async function executeStreamedToolCalls(
       callbacks?.onToolStart?.(call.name, call.arguments);
 
       // Check tool permissions using helper
+      const permissions = await getPermissions();
       const permissionResult = await checkToolPermissionApproval(
-        await getPermissions(),
+        permissions,
         call,
         callbacks,
         isHeadless,
@@ -1081,7 +1083,10 @@ export async function executeStreamedToolCalls(
         cancelCall(
           index,
           call,
-          deniedMessage(permissionResult.denialReason ?? "user", isHeadless),
+          deniedMessage(
+            permissionResult.denialReason ?? "user",
+            isHeadless || permissions.unattended,
+          ),
         );
         continue;
       }

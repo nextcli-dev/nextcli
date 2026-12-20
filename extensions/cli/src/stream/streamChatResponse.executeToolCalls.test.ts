@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { getDefaultToolPolicies } from "../permissions/defaultPolicies.js";
+import type { ToolPermissions } from "../permissions/types.js";
 import { SUBAGENT_TOOL_META } from "../subagent/index.js";
 import { ToolInterruptedError } from "../tools/toolInterruptedError.js";
 import type { PreprocessedToolCall, Tool } from "../tools/types.js";
@@ -431,6 +433,75 @@ describe("executeStreamedToolCalls with a call that runs alone", () => {
       status: "canceled",
       content: expect.stringContaining("interrupted"),
     });
+  });
+});
+
+// A subagent of the terminal UI gets the main session's policies, marked
+// unattended (executor.ts): its stream has no way to ask anyone. It was told
+// "Permission denied by user" though nobody was asked.
+describe("executeStreamedToolCalls for a subagent of the terminal UI", () => {
+  const childPermissions: ToolPermissions = {
+    policies: getDefaultToolPolicies(false),
+    unattended: true,
+  };
+  const callOf = (
+    id: string,
+    name: string,
+    args: Record<string, unknown>,
+  ): PreprocessedToolCall => ({
+    id,
+    name,
+    arguments: args,
+    argumentsStr: JSON.stringify(args),
+    startNotified: false,
+    tool: { name } as Tool,
+  });
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    const actual = await vi.importActual<
+      typeof import("../permissions/permissionChecker.js")
+    >("../permissions/permissionChecker.js");
+    vi.mocked(checkToolPermission).mockImplementation(
+      actual.checkToolPermission,
+    );
+    vi.mocked(executeToolCall).mockResolvedValue("ok");
+  });
+
+  it("refuses a call that needs approval without asking, and runs the rest", async () => {
+    // Nobody would answer: fail at once rather than wait
+    const onToolPermissionRequest = vi.fn(() => {
+      throw new Error("nobody is there to answer");
+    });
+
+    const { chatHistoryEntries } = await executeStreamedToolCalls(
+      [
+        callOf("call_1", "Edit", {
+          file_path: "a.ts",
+          old_string: "a",
+          new_string: "b",
+        }),
+        callOf("call_2", "Bash", { command: "rm -rf build" }),
+        callOf("call_3", "Bash", { command: "git status" }),
+        callOf("call_4", "Read", { filepath: "a.ts" }),
+      ],
+      { onToolPermissionRequest },
+      false,
+      undefined,
+      async () => childPermissions,
+    );
+
+    expect(onToolPermissionRequest).not.toHaveBeenCalled();
+    for (const entry of chatHistoryEntries.slice(0, 2)) {
+      expect(entry).toMatchObject({
+        status: "canceled",
+        content: expect.stringContaining("isn't allowed in an unattended run"),
+      });
+    }
+    expect(chatHistoryEntries.slice(2).map((e) => e.status)).toEqual([
+      "done",
+      "done",
+    ]);
   });
 });
 

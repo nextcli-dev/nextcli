@@ -286,6 +286,8 @@ const WRITE_TOOLS = new Set(["Edit", "MultiEdit", "Write"]);
  * or someone is present to approve it. A tool allowed only for some
  * arguments, such as `Bash(git log*)` or `Write(src/*)`, is offered unless a
  * rule for the whole tool comes first; each real call is still checked.
+ * Nobody can approve a call in a headless run or a subagent's (unattended),
+ * but Bash under its default ask still runs the commands that only read.
  */
 export function isToolOffered(
   toolName: string,
@@ -295,6 +297,7 @@ export function isToolOffered(
   if (permissions.readonly && WRITE_TOOLS.has(toolName)) {
     return false;
   }
+  const canAsk = !isHeadless && !permissions.unattended;
   for (const policy of permissions.policies) {
     if (!matchesToolPattern(toolName, policy.tool)) {
       continue;
@@ -307,16 +310,19 @@ export function isToolOffered(
     }
     if (
       policy.permission === "allow" ||
-      (policy.permission === "ask" && !isHeadless)
+      (policy.permission === "ask" && canAsk)
     ) {
       return true;
     }
   }
-  const { permission } = checkToolPermission(
+  const { permission, matchedPolicy } = checkToolPermission(
     { name: toolName, arguments: {} },
     permissions,
   );
-  return permission === "allow" || (permission === "ask" && !isHeadless);
+  if (permission !== "ask") {
+    return permission === "allow";
+  }
+  return canAsk || (toolName === "Bash" && matchedPolicy?.origin === "default");
 }
 
 /**
