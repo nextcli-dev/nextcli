@@ -29,6 +29,23 @@ interface RequestMessage {
 
 interface RequestBody {
   messages: RequestMessage[];
+  tools?: { function: { name: string } }[];
+}
+
+const offeredTools = (body: RequestBody) =>
+  (body.tools ?? []).map((t) => t.function.name);
+
+// An edit of one line, with whichever edit tool the model is offered
+function editChunk(
+  id: string,
+  body: RequestBody,
+  edit: { file_path: string; old_string: string; new_string: string },
+  index = 0,
+): string {
+  const { file_path, ...replacement } = edit;
+  return offeredTools(body).includes("MultiEdit")
+    ? toolCallChunk(id, "MultiEdit", { file_path, edits: [replacement] }, index)
+    : toolCallChunk(id, "Edit", edit, index);
 }
 
 const text = (content: unknown) =>
@@ -116,13 +133,14 @@ async function startMockModel(
   return server;
 }
 
-const runWithSubagents = (context: CLITestContext) =>
+const runWithSubagents = (context: CLITestContext, ...extraArgs: string[]) =>
   runCLI(context, {
     args: [
       "-p",
       "--beta-subagent-tool",
       "--allow",
       "Subagent",
+      ...extraArgs,
       "--config",
       context.configPath!,
       PARENT_PROMPT,
@@ -254,6 +272,90 @@ describe("E2E: headless subagent", () => {
     expect(text(parentResults[0].content)).toContain("ANSWER-B");
     expect(text(parentResults[1].content)).toContain("ANSWER-C");
 
+    expect(result.stdout).toContain("PARENT-ANSWER");
+    expect(result.exitCode).toBe(0);
+  }, 40000);
+
+  // An edit computes the new file content when it is preprocessed. Done before
+  // the subagent ran, the parent's edit wrote the old content back over the
+  // subagent's.
+  it("keeps a subagent's edit when the parent edits the same file after it", async () => {
+    const notes = path.join(context.testDir, "notes.txt");
+    await fs.writeFile(notes, "LINE-1\nLINE-2\n");
+    let parentRequests = 0;
+    let childRequests = 0;
+
+    mockServer = await startMockModel(context, (body) => {
+      if (firstUserText(body).includes(CHILD_TASK)) {
+        childRequests++;
+        return childRequests === 1
+          ? editChunk("call_c", body, {
+              file_path: notes,
+              old_string: "LINE-1",
+              new_string: "CHILD-1",
+            })
+          : contentChunk("CHILD-ANSWER");
+      }
+      parentRequests++;
+      if (parentRequests === 1) {
+        // Edit needs a Read of the file first
+        return toolCallChunk("call_1", "Read", { filepath: "notes.txt" });
+      }
+      return parentRequests === 2
+        ? toolCallChunk("call_2", "Subagent", subagentArgs(CHILD_TASK), 0) +
+            editChunk(
+              "call_3",
+              body,
+              {
+                file_path: notes,
+                old_string: "LINE-2",
+                new_string: "PARENT-2",
+              },
+              1,
+            )
+        : contentChunk("PARENT-ANSWER");
+    });
+
+    const result = await runWithSubagents(
+      context,
+      "--allow",
+      "Edit",
+      "--allow",
+      "MultiEdit",
+    );
+
+    expect(await fs.readFile(notes, "utf-8")).toBe("CHILD-1\nPARENT-2\n");
+    expect(result.stdout).toContain("PARENT-ANSWER");
+    expect(result.exitCode).toBe(0);
+  }, 40000);
+
+  // Exit ends the whole process, so a subagent that gives up must not reach it
+  it("keeps a subagent's Exit from ending the run", async () => {
+    const parentBodies: RequestBody[] = [];
+    const childBodies: RequestBody[] = [];
+
+    mockServer = await startMockModel(context, (body) => {
+      if (firstUserText(body).includes(CHILD_TASK)) {
+        childBodies.push(body);
+        return childBodies.length === 1
+          ? toolCallChunk("call_c", "Exit", {})
+          : contentChunk("CHILD-GAVE-UP");
+      }
+      parentBodies.push(body);
+      return parentBodies.length === 1
+        ? toolCallChunk("call_1", "Subagent", subagentArgs(CHILD_TASK))
+        : contentChunk("PARENT-ANSWER");
+    });
+
+    const result = await runWithSubagents(context);
+
+    expect(offeredTools(parentBodies[0])).toContain("Exit");
+    expect(offeredTools(childBodies[0])).not.toContain("Exit");
+    // The parent went on with the subagent's result and answered
+    expect(parentBodies).toHaveLength(2);
+    expect(toolMessages(parentBodies[1]).map((m) => m.tool_call_id)).toEqual([
+      "call_1",
+    ]);
     expect(result.stdout).toContain("PARENT-ANSWER");
     expect(result.exitCode).toBe(0);
   }, 40000);

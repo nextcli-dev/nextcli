@@ -302,46 +302,50 @@ export async function handleToolCalls(
     }
   }
 
-  // First preprocess the tool calls
-  const { preprocessedCalls, errorChatEntries } =
-    await preprocessStreamedToolCalls(
-      isHeadless,
-      toolCalls.filter((tc) => !repeatedCallIds.has(tc.id)),
+  // Preprocess, then run, the tool calls. The calls after one that runs alone
+  // (a subagent, which may change files) come back deferred, and are
+  // preprocessed and run once it is done.
+  let pending = toolCalls.filter((tc) => !repeatedCallIds.has(tc.id));
+  let hasRejection = false;
+  while (pending.length > 0) {
+    const { preprocessedCalls, errorChatEntries, deferredCalls } =
+      await preprocessStreamedToolCalls(isHeadless, pending, callbacks);
+
+    // Add any preprocessing errors to the toolCallStates on the assistant message
+    // (NOT as separate history items, which would cause duplicate tool_result messages)
+    errorChatEntries.forEach((errorEntry) => {
+      const errorContent = capToolResult(stripImages(errorEntry.content) || "");
+      if (useService) {
+        chatHistorySvc.addToolResult(
+          errorEntry.tool_call_id,
+          errorContent,
+          "errored",
+        );
+      } else {
+        setLocalToolResult(
+          toolCallStates,
+          errorEntry.tool_call_id,
+          "errored",
+          errorContent,
+        );
+      }
+    });
+
+    // Execute the valid preprocessed tool calls. executeStreamedToolCalls
+    // writes each result to the history service itself; a step kept outside
+    // the service gets them here, before a refusal can end the turn.
+    const executed = await executeStreamedToolCalls(
+      preprocessedCalls,
       callbacks,
+      isHeadless,
+      signal,
+      getPermissions,
     );
-
-  // Add any preprocessing errors to the toolCallStates on the assistant message
-  // (NOT as separate history items, which would cause duplicate tool_result messages)
-  errorChatEntries.forEach((errorEntry) => {
-    const errorContent = capToolResult(stripImages(errorEntry.content) || "");
-    if (useService) {
-      chatHistorySvc.addToolResult(
-        errorEntry.tool_call_id,
-        errorContent,
-        "errored",
-      );
-    } else {
-      setLocalToolResult(
-        toolCallStates,
-        errorEntry.tool_call_id,
-        "errored",
-        errorContent,
-      );
+    if (!useService) {
+      setLocalToolResults(toolCallStates, executed.chatHistoryEntries);
     }
-  });
-
-  // Execute the valid preprocessed tool calls. executeStreamedToolCalls
-  // writes each result to the history service itself; a step kept outside
-  // the service gets them here, before a refusal can end the turn.
-  const { hasRejection, chatHistoryEntries } = await executeStreamedToolCalls(
-    preprocessedCalls,
-    callbacks,
-    isHeadless,
-    signal,
-    getPermissions,
-  );
-  if (!useService) {
-    setLocalToolResults(toolCallStates, chatHistoryEntries);
+    hasRejection ||= executed.hasRejection;
+    pending = deferredCalls;
   }
 
   // A headless run ends at a refused call, unless it must still answer

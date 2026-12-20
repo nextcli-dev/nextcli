@@ -71,8 +71,9 @@ export interface Tool {
   requiresHumanApproval?: (parsedArgs: Record<string, unknown>) => boolean;
   /**
    * True when no other call of the same response may run beside this one: it
-   * starts once the calls before it are done, and the calls after it start
-   * once it is done.
+   * starts once the calls before it are done, and the calls after it are
+   * preprocessed and started once it is done, since it may change what they
+   * act on.
    */
   runsAlone?: boolean;
 }

@@ -4,7 +4,10 @@ import {
   getAutoModePolicies,
   getDefaultToolPolicies,
 } from "../permissions/defaultPolicies.js";
-import { checkToolPermission } from "../permissions/permissionChecker.js";
+import {
+  checkToolPermission,
+  isToolOffered,
+} from "../permissions/permissionChecker.js";
 import type {
   ToolPermissions,
   ToolPermissionsSource,
@@ -120,6 +123,51 @@ describe("executeSubAgent permissions", () => {
           .permission;
       expect(check("SearchHistory", { query: "x" })).toBe("exclude");
       expect(check("ReadHistory", { from: 0, to: 1 })).toBe("exclude");
+    },
+  );
+
+  // Exit ends the whole process; the other two act for the main session's agent
+  it.each([
+    ["headless defaults", getDefaultToolPolicies(true)],
+    ["headless auto mode", getAutoModePolicies(true)],
+    [
+      "an explicit --allow",
+      [
+        { tool: "Exit", permission: "allow" as const },
+        { tool: "ReportFailure", permission: "allow" as const },
+        { tool: "UploadArtifact", permission: "allow" as const },
+        ...getDefaultToolPolicies(true),
+      ],
+    ],
+  ])(
+    "keeps a subagent from ending or reporting on the run, under %s",
+    async (_, policies) => {
+      parent = { policies, unattended: true };
+      expect(isToolOffered("Exit", parent, true)).toBe(true);
+      expect(
+        checkToolPermission({ name: "Exit", arguments: {} }, parent).permission,
+      ).toBe("allow");
+
+      await executeSubAgent({
+        agent: { model: { name: "child" }, llmApi: {} } as any,
+        prompt: "look around",
+        parentSessionId: "parent",
+        abortController: new AbortController(),
+      });
+
+      for (const name of ["Exit", "ReportFailure", "UploadArtifact"]) {
+        expect(isToolOffered(name, childPermissions!, true)).toBe(false);
+        expect(
+          checkToolPermission({ name, arguments: {} }, childPermissions!)
+            .permission,
+        ).toBe("exclude");
+      }
+      expect(
+        checkToolPermission(
+          { name: "Read", arguments: { filepath: "a.ts" } },
+          childPermissions!,
+        ).permission,
+      ).toBe("allow");
     },
   );
 });

@@ -897,7 +897,10 @@ export function recordFailedCall(options: {
  * Processes tool calls by validating and preprocessing them
  * @param toolCalls - The raw tool calls from the LLM
  * @param callbacks - Optional callbacks for notifying of events
- * @returns - Preprocessed tool calls that are ready for execution
+ * @returns - Preprocessed tool calls that are ready for execution, and the
+ * calls after the first one that runs alone, left unprocessed. That call may
+ * change files (a subagent), and an Edit computes the new file content when
+ * it is preprocessed, so they are preprocessed once it is done.
  */
 export async function preprocessStreamedToolCalls(
   isHeadless: boolean,
@@ -906,14 +909,13 @@ export async function preprocessStreamedToolCalls(
 ): Promise<{
   preprocessedCalls: PreprocessedToolCall[];
   errorChatEntries: ChatCompletionToolMessageParam[];
+  deferredCalls: ToolCall[];
 }> {
   const preprocessedCalls: PreprocessedToolCall[] = [];
   const errorChatEntries: ChatCompletionToolMessageParam[] = [];
 
-  // Get all available tools
-
   // Process each tool call
-  for (const toolCall of toolCalls) {
+  for (const [index, toolCall] of toolCalls.entries()) {
     const startTime = Date.now();
     try {
       const availableTools: Tool[] = await getAllAvailableTools(isHeadless);
@@ -939,6 +941,13 @@ export async function preprocessStreamedToolCalls(
       }
 
       preprocessedCalls.push(preprocessedCall);
+      if (tool.runsAlone) {
+        return {
+          preprocessedCalls,
+          errorChatEntries,
+          deferredCalls: toolCalls.slice(index + 1),
+        };
+      }
     } catch (error) {
       // Notify the UI about the tool start, even though it failed
       callbacks?.onToolStart?.(toolCall.name, toolCall.arguments);
@@ -977,7 +986,7 @@ export async function preprocessStreamedToolCalls(
     }
   }
 
-  return { preprocessedCalls, errorChatEntries };
+  return { preprocessedCalls, errorChatEntries, deferredCalls: [] };
 }
 
 const INTERRUPTED_MESSAGE =

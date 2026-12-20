@@ -85,6 +85,12 @@ export async function executeSubAgent(
           // A delegated task has no conversation of its own to recall
           { tool: "SearchHistory", permission: "exclude" },
           { tool: "ReadHistory", permission: "exclude" },
+          // Nor may it end the run or report on it: Exit ends the whole
+          // process, and ReportFailure and UploadArtifact act for the main
+          // session's agent. A child that fails reports to the main session.
+          { tool: "Exit", permission: "exclude" },
+          { tool: "ReportFailure", permission: "exclude" },
+          { tool: "UploadArtifact", permission: "exclude" },
           ...parent.policies,
         ],
       };
