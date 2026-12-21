@@ -383,9 +383,9 @@ exports[`model controls of popular models > match the reviewed snapshot 1`] = `
   },
   "openai llama-3.3-70b-versatile @ https://api.groq.com/openai/v1": {
     "efforts": [],
-    "experimental": false,
+    "experimental": true,
     "fast": false,
-    "maxContextLength": 131072,
+    "maxContextLength": null,
     "thinkingModes": [],
   },
   "openai o3": {
