@@ -66,17 +66,14 @@ function readFrontmatter(filePath: string): {
 }
 
 /**
- * Determine which reviews to run, using two sources in order:
- * 1. CLI --agent flags (highest priority)
- * 2. Local .continue/agents/*.md, .continue/checks/*.md and .claude/checks/*.md
- *    under `root` (fallback). cn review passes the base commit's copies, so a
- *    change can't edit or add the checks that review it.
+ * Run explicit --review-agents when given, otherwise discover checks under
+ * `root`. cn review passes the base commit's copies, so a change can't edit
+ * or add the checks that review it.
  */
 export async function resolveReviews(
   agentFlags?: string[],
   root: string = process.cwd(),
 ): Promise<ResolvedReview[]> {
-  // Source 1: CLI --agent flags
   if (agentFlags && agentFlags.length > 0) {
     return agentFlags.map((agent) => ({
       name: agentDisplayName(agent),
@@ -91,13 +88,7 @@ export async function resolveReviews(
     return hubReviews;
   }
 
-  // Source 2: Local .continue/agents/*.md, .continue/checks/*.md and .claude/checks/*.md
-  const localReviews = resolveFromLocal(root);
-  if (localReviews.length > 0) {
-    return localReviews;
-  }
-
-  return [];
+  return resolveFromLocal(root);
 }
 
 /**
@@ -108,15 +99,14 @@ async function resolveFromHub(): Promise<ResolvedReview[]> {
 }
 
 /**
- * Resolve reviews from local .continue/agents/*.md, .continue/checks/*.md and
- * .claude/checks/*.md files. When a filename is in more than one directory, the
- * first directory in that order wins. .claude/agents is not read: Claude Code
- * keeps subagents there, not reviews.
+ * When a Markdown filename occurs in multiple directories, the first directory
+ * below wins. .claude/agents holds Claude Code subagents, not reviews.
  */
 function resolveFromLocal(root: string): ResolvedReview[] {
   const dirs = [
     path.join(root, ".continue", "agents"),
     path.join(root, ".continue", "checks"),
+    path.join(root, ".checks"),
     path.join(root, ".claude", "checks"),
   ];
 

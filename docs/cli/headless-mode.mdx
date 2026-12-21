@@ -114,7 +114,7 @@ These `cn` options apply to `cn review`:
 
 `cn review` takes the checks and the project's instructions from the base commit (the commit `--base` names, not the point where your branch forked), not from your working tree: `AGENTS.md` (or `AGENT.md`, `CLAUDE.md`, `CODEX.md`), the rules in `.continue/rules` and `.claude/rules`, and the skills in `.continue/skills` and `.claude/skills`. The change under review can't rewrite the instructions of the agent reviewing it. A symlink among those files is followed only inside the repository: its target is read from the base commit too, and a symlink that leads out of the repository stops the review with an error. The diff still shows those files, and the worker can read them. To run a check you are still editing, name it with `--review-agents path/to/check.md`, which reads that file as it is.
 
-Without `--review-agents`, `cn review` runs the base commit's checks in `.continue/agents`, `.continue/checks` and `.claude/checks`:
+Put new review prompts in `.checks/` at the repository root. Without `--review-agents`, `cn review` reads Markdown checks from the base commit in this order: `.continue/agents`, `.continue/checks`, `.checks`, `.claude/checks`. If directories contain the same filename, the first copy wins.
 
 - If a check's frontmatter lists `paths`, the check runs only when a changed file matches one of them, as in [nextcli-checks](https://github.com/nextcli-dev/nextcli-checks).
 - The check's `name` is the name `cn review` shows.

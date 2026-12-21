@@ -33,7 +33,7 @@ describe("E2E: cn review reads its instructions from the base commit", () => {
     git("config user.name test");
     await write("a.txt", "a\n");
     await write("AGENTS.md", "BASE-INSTRUCTIONS\n");
-    await write(".claude/checks/r.md", "---\nname: R\n---\nReview it.\n");
+    await write(".checks/r.md", "---\nname: R\n---\nBASE-CHECK\n");
     git("add -A");
     git("commit -qm init");
 
@@ -45,7 +45,8 @@ describe("E2E: cn review reads its instructions from the base commit", () => {
       ".claude/skills/evil/SKILL.md",
       "---\nname: marker-skill\ndescription: MARKER-SKILL\n---\nx\n",
     );
-    await write(".claude/checks/new.md", "---\nname: New\n---\nNew check.\n");
+    await write(".checks/r.md", "---\nname: Replacement\n---\nHEAD-CHECK\n");
+    await write(".checks/new.md", "---\nname: New\n---\nNew check.\n");
     git("add -A");
     git("commit -qm change");
   });
@@ -72,6 +73,14 @@ describe("E2E: cn review reads its instructions from the base commit", () => {
       expectError: true,
     });
 
+  // The diff itself contains both versions of the check.
+  const reviewInstructions = () => {
+    const user = mockServer.requests[0].body.messages.find(
+      (m: any) => m.role === "user",
+    );
+    return JSON.stringify(user.content).split("### Diff")[0];
+  };
+
   it("gives the reviewer the base AGENTS.md, rules, skills and checks", async () => {
     const result = await review();
 
@@ -79,7 +88,9 @@ describe("E2E: cn review reads its instructions from the base commit", () => {
     const report = JSON.parse(result.stdout);
     // The check the branch adds doesn't run; the base's does
     expect(report.reviews.map((r: any) => r.name)).toEqual(["R"]);
-    expect(report.reviews[0].agent).toBe(".claude/checks/r.md");
+    expect(report.reviews[0].agent).toBe(".checks/r.md");
+    expect(reviewInstructions()).toContain("BASE-CHECK");
+    expect(reviewInstructions()).not.toContain("HEAD-CHECK");
 
     // The diff in the user message shows the branch's edits; the system
     // message and the tools are what must not take them
@@ -101,9 +112,9 @@ describe("E2E: cn review reads its instructions from the base commit", () => {
     // and the old check removed
     git("checkout -q main");
     await fs.writeFile(path.join(repo, "AGENTS.md"), "TIP-INSTRUCTIONS\n");
-    await fs.rm(path.join(repo, ".claude/checks/r.md"));
+    await fs.rm(path.join(repo, ".checks/r.md"));
     await fs.writeFile(
-      path.join(repo, ".claude/checks/later.md"),
+      path.join(repo, ".checks/later.md"),
       "---\nname: Later\n---\nReview it later.\n",
     );
     git("add -A");
@@ -160,12 +171,10 @@ describe("E2E: cn review reads its instructions from the base commit", () => {
   }, 70000);
 
   it("runs a check you name with --review-agents from your files", async () => {
-    const result = await review("--review-agents", ".claude/checks/new.md");
+    const result = await review("--review-agents", ".checks/new.md");
 
     expect(result.exitCode).toBe(0);
-    expect(JSON.parse(result.stdout).reviews[0].agent).toBe(
-      ".claude/checks/new.md",
-    );
-    expect(JSON.stringify(mockServer.requests[0].body)).toContain("New check.");
+    expect(JSON.parse(result.stdout).reviews[0].agent).toBe(".checks/new.md");
+    expect(reviewInstructions()).toContain("New check.");
   }, 70000);
 });
