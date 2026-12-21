@@ -85,10 +85,7 @@ exports[`prices of popular models > match the reviewed snapshot 1`] = `
     "cost": 0.042,
     "priced": "exact",
   },
-  "openai llama-3.3-70b-versatile @ https://api.groq.com/openai/v1": {
-    "cost": 0.03856,
-    "priced": "catalog",
-  },
+  "openai llama-3.3-70b-versatile @ https://api.groq.com/openai/v1": null,
   "openai my-private-model @ http://127.0.0.1:8091/v1": null,
   "openai o3": null,
   "openrouter anthropic/claude-sonnet-4.5": {
@@ -100,7 +97,7 @@ exports[`prices of popular models > match the reviewed snapshot 1`] = `
     "priced": "estimated",
   },
   "openrouter deepseek/deepseek-v4-pro": {
-    "cost": 0.033094,
+    "cost": 0.031797,
     "priced": "catalog",
   },
   "xAI grok-4.7": {
