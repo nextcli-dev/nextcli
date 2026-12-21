@@ -6,6 +6,9 @@ export const SUBAGENT_TOOL_META: Tool = {
   description: "Use a subagent to handle a specialized task.",
   readonly: false,
   isBuiltIn: true,
+  // A child swaps the main session's history and system prompt while it runs
+  // (executor.ts), so nothing may run beside it, another child included
+  runsAlone: true,
   parameters: {
     type: "object",
     required: ["description", "prompt", "subagent_name"],

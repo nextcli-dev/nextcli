@@ -172,8 +172,9 @@ export async function checkToolPermissionApproval(
   if (permissionCheck.permission === "allow") {
     return { approved: true };
   } else if (permissionCheck.permission === "ask") {
-    if (isHeadless) {
-      // "ask" tools are excluded in headless so can only get here by policy evaluation
+    // Nobody can approve a call in a headless run or a subagent's. "ask"
+    // tools aren't offered there, so it can only get here by policy evaluation
+    if (isHeadless || permissions.unattended) {
       return { approved: false, denialReason: "policy" };
     }
     const userApproved = await requestUserPermission(toolCall, callbacks);
@@ -897,7 +898,10 @@ export function recordFailedCall(options: {
  * Processes tool calls by validating and preprocessing them
  * @param toolCalls - The raw tool calls from the LLM
  * @param callbacks - Optional callbacks for notifying of events
- * @returns - Preprocessed tool calls that are ready for execution
+ * @returns - Preprocessed tool calls that are ready for execution, and the
+ * calls after the first one that runs alone, left unprocessed. That call may
+ * change files (a subagent), and an Edit computes the new file content when
+ * it is preprocessed, so they are preprocessed once it is done.
  */
 export async function preprocessStreamedToolCalls(
   isHeadless: boolean,
@@ -906,14 +910,13 @@ export async function preprocessStreamedToolCalls(
 ): Promise<{
   preprocessedCalls: PreprocessedToolCall[];
   errorChatEntries: ChatCompletionToolMessageParam[];
+  deferredCalls: ToolCall[];
 }> {
   const preprocessedCalls: PreprocessedToolCall[] = [];
   const errorChatEntries: ChatCompletionToolMessageParam[] = [];
 
-  // Get all available tools
-
   // Process each tool call
-  for (const toolCall of toolCalls) {
+  for (const [index, toolCall] of toolCalls.entries()) {
     const startTime = Date.now();
     try {
       const availableTools: Tool[] = await getAllAvailableTools(isHeadless);
@@ -939,6 +942,13 @@ export async function preprocessStreamedToolCalls(
       }
 
       preprocessedCalls.push(preprocessedCall);
+      if (tool.runsAlone) {
+        return {
+          preprocessedCalls,
+          errorChatEntries,
+          deferredCalls: toolCalls.slice(index + 1),
+        };
+      }
     } catch (error) {
       // Notify the UI about the tool start, even though it failed
       callbacks?.onToolStart?.(toolCall.name, toolCall.arguments);
@@ -977,7 +987,7 @@ export async function preprocessStreamedToolCalls(
     }
   }
 
-  return { preprocessedCalls, errorChatEntries };
+  return { preprocessedCalls, errorChatEntries, deferredCalls: [] };
 }
 
 const INTERRUPTED_MESSAGE =
@@ -1001,6 +1011,8 @@ export async function executeStreamedToolCalls(
   chatHistoryEntries: ToolResultWithStatus[];
 }> {
   // Strategy: queue permissions (preserve order), then run approved tools in parallel.
+  // A runsAlone tool waits for the calls before it, and the loop moves on only
+  // once it is done.
   // If any permission is rejected, cancel the remaining tools in this batch.
   //
   // NOTE: parallelToolCallCount is passed to each tool so they can divide their
@@ -1058,8 +1070,9 @@ export async function executeStreamedToolCalls(
       callbacks?.onToolStart?.(call.name, call.arguments);
 
       // Check tool permissions using helper
+      const permissions = await getPermissions();
       const permissionResult = await checkToolPermissionApproval(
-        await getPermissions(),
+        permissions,
         call,
         callbacks,
         isHeadless,
@@ -1070,12 +1083,20 @@ export async function executeStreamedToolCalls(
         cancelCall(
           index,
           call,
-          deniedMessage(permissionResult.denialReason ?? "user", isHeadless),
+          deniedMessage(
+            permissionResult.denialReason ?? "user",
+            isHeadless || permissions.unattended,
+          ),
         );
         continue;
       }
 
-      // The permission prompt may have waited while the turn was interrupted
+      if (call.tool.runsAlone) {
+        await Promise.all(execPromises);
+      }
+
+      // The permission prompt, or the calls before a runsAlone call, may have
+      // waited while the turn was interrupted
       if (signal?.aborted) {
         cancelCall(index, call, INTERRUPTED_MESSAGE);
         continue;
@@ -1087,69 +1108,72 @@ export async function executeStreamedToolCalls(
       } catch {}
 
       // Start execution immediately for approved calls
-      execPromises.push(
-        (async () => {
-          try {
-            logger.debug("Executing tool", {
-              name: call.name,
-              arguments: call.arguments,
-            });
+      const execution = (async () => {
+        try {
+          logger.debug("Executing tool", {
+            name: call.name,
+            arguments: call.arguments,
+          });
 
-            const toolResult = capToolResult(
-              await executeToolCall(call, {
-                parallelToolCallCount,
-                signal,
-              }),
+          const toolResult = capToolResult(
+            await executeToolCall(call, {
+              parallelToolCallCount,
+              signal,
+            }),
+          );
+          const entry: ToolResultWithStatus = {
+            role: "tool",
+            tool_call_id: call.id,
+            content: toolResult,
+            status: "done",
+          };
+          entriesByIndex.set(index, entry);
+          callbacks?.onToolResult?.(toolResult, call.name, "done");
+          // Immediate service update for UI feedback
+          try {
+            services.chatHistory.addToolResult(
+              call.id,
+              String(toolResult),
+              "done",
             );
-            const entry: ToolResultWithStatus = {
-              role: "tool",
-              tool_call_id: call.id,
-              content: toolResult,
-              status: "done",
-            };
-            entriesByIndex.set(index, entry);
-            callbacks?.onToolResult?.(toolResult, call.name, "done");
-            // Immediate service update for UI feedback
-            try {
-              services.chatHistory.addToolResult(
-                call.id,
-                String(toolResult),
-                "done",
-              );
-            } catch {}
-          } catch (error) {
-            // Interrupted between approval and the tool starting
-            if (error instanceof ToolInterruptedError) {
-              cancelCall(index, call, INTERRUPTED_MESSAGE);
-              return;
-            }
-            const errorMessage = capToolResult(
-              `Error executing tool ${call.name}: ${
-                error instanceof Error ? error.message : String(error)
-              }`,
-            );
-            logger.error("Tool execution failed", {
-              name: call.name,
-              error: errorMessage,
-            });
-            entriesByIndex.set(index, {
-              role: "tool",
-              tool_call_id: call.id,
-              content: errorMessage,
-              status: "errored",
-            });
-            callbacks?.onToolError?.(errorMessage, call.name);
-            // Immediate service update for UI feedback
-            try {
-              services.chatHistory.addToolResult(
-                call.id,
-                errorMessage as string,
-                "errored",
-              );
-            } catch {}
+          } catch {}
+        } catch (error) {
+          // Interrupted between approval and the tool starting
+          if (error instanceof ToolInterruptedError) {
+            cancelCall(index, call, INTERRUPTED_MESSAGE);
+            return;
           }
-        })(),
-      );
+          const errorMessage = capToolResult(
+            `Error executing tool ${call.name}: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+          logger.error("Tool execution failed", {
+            name: call.name,
+            error: errorMessage,
+          });
+          entriesByIndex.set(index, {
+            role: "tool",
+            tool_call_id: call.id,
+            content: errorMessage,
+            status: "errored",
+          });
+          callbacks?.onToolError?.(errorMessage, call.name);
+          // Immediate service update for UI feedback
+          try {
+            services.chatHistory.addToolResult(
+              call.id,
+              errorMessage as string,
+              "errored",
+            );
+          } catch {}
+        }
+      })();
+      if (call.tool.runsAlone) {
+        await execution;
+      } else {
+        execPromises.push(execution);
+      }
     } catch (error) {
       const errorMessage = capToolResult(
         `Error checking permissions for ${call.name}: ${

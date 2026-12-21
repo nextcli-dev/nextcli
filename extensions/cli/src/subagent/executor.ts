@@ -79,12 +79,21 @@ export async function executeSubAgent(
       const parent = await readSessionPermissions();
       return {
         ...parent,
+        // Nobody can approve a child's call: its stream has no way to ask, so
+        // a call that needs approval is refused as in an unattended run
+        unattended: true,
         policies: [
           { tool: "Subagent", permission: "exclude" },
           { tool: CLI_ASK_QUESTION_TOOL_NAME, permission: "exclude" },
           // A delegated task has no conversation of its own to recall
           { tool: "SearchHistory", permission: "exclude" },
           { tool: "ReadHistory", permission: "exclude" },
+          // Nor may it end the run or report on it: Exit ends the whole
+          // process, and ReportFailure and UploadArtifact act for the main
+          // session's agent. A child that fails reports to the main session.
+          { tool: "Exit", permission: "exclude" },
+          { tool: "ReportFailure", permission: "exclude" },
+          { tool: "UploadArtifact", permission: "exclude" },
           ...parent.policies,
         ],
       };

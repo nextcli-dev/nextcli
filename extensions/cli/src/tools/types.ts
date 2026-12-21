@@ -69,6 +69,13 @@ export interface Tool {
    * it: it prompts interactively and is refused in headless mode.
    */
   requiresHumanApproval?: (parsedArgs: Record<string, unknown>) => boolean;
+  /**
+   * True when no other call of the same response may run beside this one: it
+   * starts once the calls before it are done, and the calls after it are
+   * preprocessed and started once it is done, since it may change what they
+   * act on.
+   */
+  runsAlone?: boolean;
 }
 
 export interface ToolCall {

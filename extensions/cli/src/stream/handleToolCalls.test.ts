@@ -44,6 +44,7 @@ vi.mock("./streamChatResponse.helpers.js", () => ({
 import {
   executeStreamedToolCalls,
   preprocessStreamedToolCalls,
+  type ToolResultWithStatus,
 } from "./streamChatResponse.helpers.js";
 
 const mockPreprocess = vi.mocked(preprocessStreamedToolCalls);
@@ -87,6 +88,7 @@ describe("handleToolCalls - duplicate tool_result prevention", () => {
     // Simulate preprocessing error
     mockPreprocess.mockResolvedValue({
       preprocessedCalls: [],
+      deferredCalls: [],
       errorChatEntries: [
         {
           role: "tool",
@@ -125,6 +127,7 @@ describe("handleToolCalls - duplicate tool_result prevention", () => {
     vi.mocked(services.chatHistory.isReady).mockReturnValue(false);
     mockPreprocess.mockResolvedValue({
       preprocessedCalls: [],
+      deferredCalls: [],
       errorChatEntries: [],
     });
     mockExecute.mockResolvedValue({
@@ -174,6 +177,7 @@ describe("handleToolCalls - duplicate tool_result prevention", () => {
     ];
     mockPreprocess.mockResolvedValue({
       preprocessedCalls: [{ ...toolCalls[0], tool: { name: "Read" } } as any],
+      deferredCalls: [],
       errorChatEntries: [],
     });
     mockExecute.mockResolvedValue({
@@ -414,6 +418,7 @@ describe("handleToolCalls - duplicate tool_result prevention", () => {
     // Simulate preprocessing error
     mockPreprocess.mockResolvedValue({
       preprocessedCalls: [],
+      deferredCalls: [],
       errorChatEntries: [
         {
           role: "tool",
@@ -495,6 +500,7 @@ describe("handleToolCalls - loop guards", () => {
     vi.mocked(services.chatHistory.isReady).mockReturnValue(true);
     mockPreprocess.mockImplementation(async (_headless, toolCalls) => ({
       preprocessedCalls: toolCalls as any,
+      deferredCalls: [],
       errorChatEntries: [],
     }));
     mockExecute.mockResolvedValue({
@@ -523,7 +529,9 @@ describe("handleToolCalls - loop guards", () => {
       expect.stringContaining("already called with these exact arguments"),
       "canceled",
     );
-    expect(mockPreprocess).toHaveBeenCalledWith(true, [], undefined);
+    // Nothing is left to preprocess or run
+    expect(mockPreprocess).not.toHaveBeenCalled();
+    expect(mockExecute).not.toHaveBeenCalled();
   });
 
   it("runs a repeated call when the arguments differ (key order ignored)", async () => {
@@ -632,5 +640,239 @@ describe("handleToolCalls - loop guards", () => {
       .calls;
     expect(calls).toHaveLength(1);
     expect(calls[0]).toEqual(["", undefined, undefined, reasoning]);
+  });
+});
+
+// A subagent keeps its steps in its own history: the main session's history
+// service is not ready while it runs (subagent/executor.ts)
+describe("handleToolCalls - a subagent's own history", () => {
+  const call = (id: string, filepath: string) => ({
+    id,
+    name: "Read",
+    arguments: { filepath },
+    argumentsStr: JSON.stringify({ filepath }),
+    startNotified: false,
+  });
+  const result = (
+    id: string,
+    content: string,
+    status: ToolStatus,
+  ): ToolResultWithStatus => ({
+    role: "tool",
+    tool_call_id: id,
+    content,
+    status,
+  });
+  let chatHistory: ChatHistoryItem[];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(services.chatHistory.isReady).mockReturnValue(false);
+    vi.mocked(services.chatHistory.getHistory).mockReturnValue([]);
+    mockPreprocess.mockImplementation(async (_headless, toolCalls) => ({
+      preprocessedCalls: toolCalls as any,
+      deferredCalls: [],
+      errorChatEntries: [],
+    }));
+    chatHistory = [
+      { message: { role: "user", content: "the task" }, contextItems: [] },
+    ];
+  });
+
+  it("sends each tool result back to the subagent, not 'Tool cancelled'", async () => {
+    mockExecute.mockResolvedValue({
+      hasRejection: false,
+      chatHistoryEntries: [
+        result("call-a", "contents of a.ts", "done"),
+        result("call-b", "Error executing tool Read: no b.ts", "errored"),
+        result("call-c", "Canceled: the session was interrupted", "canceled"),
+      ],
+    });
+
+    await handleToolCalls({
+      toolCalls: [
+        call("call-a", "a.ts"),
+        call("call-b", "b.ts"),
+        call("call-c", "c.ts"),
+      ],
+      chatHistory,
+      content: "",
+      callbacks: undefined,
+      isHeadless: false,
+    });
+
+    const states = chatHistory[1].toolCallStates!;
+    expect(states.map((ts) => ts.status)).toEqual([
+      "done",
+      "errored",
+      "canceled",
+    ]);
+    const toolMessages = convertFromUnifiedHistory(chatHistory).filter(
+      (m) => m.role === "tool",
+    );
+    expect(toolMessages.map((m) => m.content)).toEqual([
+      "contents of a.ts",
+      "Error executing tool Read: no b.ts",
+      "Canceled: the session was interrupted",
+    ]);
+    expect(services.chatHistory.addToolResult).not.toHaveBeenCalled();
+  });
+
+  it("keeps the results when a headless refusal ends the step", async () => {
+    mockExecute.mockResolvedValue({
+      hasRejection: true,
+      chatHistoryEntries: [
+        result("call-a", "contents of a.ts", "done"),
+        result("call-b", "Permission denied", "canceled"),
+      ],
+    });
+
+    const endsEarly = await handleToolCalls({
+      toolCalls: [call("call-a", "a.ts"), call("call-b", "b.ts")],
+      chatHistory,
+      content: "",
+      callbacks: undefined,
+      isHeadless: true,
+    });
+
+    expect(endsEarly).toBe(true);
+    expect(
+      chatHistory[1].toolCallStates!.map((ts) => ts.output?.[0]?.content),
+    ).toEqual(["contents of a.ts", "Permission denied"]);
+  });
+
+  // The results still reach the main session's history service by id, so a
+  // subagent call must not take an id the main session already has (#12626)
+  it("gives a call that reuses a main session id a fresh id", async () => {
+    vi.mocked(services.chatHistory.getHistory).mockReturnValue([
+      {
+        message: {
+          role: "assistant",
+          content: "",
+          toolCalls: [
+            {
+              id: "call_1",
+              type: "function",
+              function: { name: "Read", arguments: '{"filepath":"a.ts"}' },
+            },
+          ],
+        },
+        contextItems: [],
+      },
+    ]);
+    const toolCalls = [call("call_1", "b.ts")];
+    mockExecute.mockImplementation(async (calls) => ({
+      hasRejection: false,
+      chatHistoryEntries: calls.map((c) =>
+        result(c.id, "contents of b.ts", "done"),
+      ),
+    }));
+
+    await handleToolCalls({
+      toolCalls,
+      chatHistory,
+      content: "",
+      callbacks: undefined,
+      isHeadless: false,
+    });
+
+    const newId = toolCalls[0].id;
+    expect(newId).not.toBe("call_1");
+    expect(chatHistory[1].message).toMatchObject({
+      toolCalls: [{ id: newId }],
+    });
+    expect(chatHistory[1].toolCallStates![0]).toMatchObject({
+      toolCallId: newId,
+      status: "done",
+    });
+    expect(services.chatHistory.addAssistantMessage).not.toHaveBeenCalled();
+  });
+});
+
+// A subagent may change files, and an Edit computes the new file content when
+// it is preprocessed, so the calls after a subagent wait for it to run
+describe("handleToolCalls - calls after one that runs alone", () => {
+  const call = (id: string, name: string) => ({
+    id,
+    name,
+    arguments: {},
+    argumentsStr: "{}",
+    startNotified: false,
+  });
+  let events: string[];
+  let rejectFirstGroup: boolean;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(services.chatHistory.isReady).mockReturnValue(true);
+    vi.mocked(services.chatHistory.getHistory).mockReturnValue([]);
+    events = [];
+    rejectFirstGroup = false;
+    // As the real one: it stops after a Subagent call and defers the rest
+    mockPreprocess.mockImplementation(async (_headless, toolCalls) => {
+      events.push(`preprocess ${toolCalls.map((tc) => tc.id).join(" ")}`);
+      const end = toolCalls.findIndex((tc) => tc.name === "Subagent") + 1;
+      const group = end > 0 ? toolCalls.slice(0, end) : toolCalls;
+      return {
+        preprocessedCalls: group as any,
+        errorChatEntries: [],
+        deferredCalls: toolCalls.slice(group.length),
+      };
+    });
+    mockExecute.mockImplementation(async (calls) => {
+      events.push(`execute ${calls.map((c) => c.id).join(" ")}`);
+      const first = events.filter((e) => e.startsWith("execute")).length === 1;
+      return {
+        hasRejection: first && rejectFirstGroup,
+        chatHistoryEntries: calls.map((c) => ({
+          role: "tool" as const,
+          tool_call_id: c.id,
+          content: "ok",
+          status: "done" as const,
+        })),
+      };
+    });
+  });
+
+  it("preprocesses the calls after a Subagent call only once it has run", async () => {
+    await handleToolCalls({
+      toolCalls: [
+        call("call_1", "Read"),
+        call("call_2", "Subagent"),
+        call("call_3", "Edit"),
+        call("call_4", "Read"),
+      ],
+      chatHistory: [],
+      content: "",
+      callbacks: undefined,
+      isHeadless: false,
+    });
+
+    expect(events).toEqual([
+      "preprocess call_1 call_2 call_3 call_4",
+      "execute call_1 call_2",
+      "preprocess call_3 call_4",
+      "execute call_3 call_4",
+    ]);
+  });
+
+  it("runs the later calls and still ends a headless step at an earlier refusal", async () => {
+    rejectFirstGroup = true;
+
+    const endsEarly = await handleToolCalls({
+      toolCalls: [call("call_1", "Subagent"), call("call_2", "Read")],
+      chatHistory: [],
+      content: "",
+      callbacks: undefined,
+      isHeadless: true,
+    });
+
+    expect(events).toEqual([
+      "preprocess call_1 call_2",
+      "execute call_1",
+      "preprocess call_2",
+      "execute call_2",
+    ]);
+    expect(endsEarly).toBe(true);
   });
 });

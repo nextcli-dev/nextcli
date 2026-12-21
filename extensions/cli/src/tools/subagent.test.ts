@@ -14,13 +14,17 @@ vi.mock("../services/ServiceContainer.js", () => ({
     get: vi.fn(),
   },
 }));
+// As in the terminal UI and cn -p: the history service has no session id
 vi.mock("../services/index.js", () => ({
   services: {
     chatHistory: {
-      getSessionId: vi.fn().mockReturnValue("parent-session-id"),
+      getSessionId: vi.fn().mockReturnValue(""),
       addToolResult: vi.fn(),
     },
   },
+}));
+vi.mock("../session.js", () => ({
+  getCurrentSession: vi.fn(() => ({ sessionId: "parent-session-id" })),
 }));
 
 describe("subagentTool", () => {

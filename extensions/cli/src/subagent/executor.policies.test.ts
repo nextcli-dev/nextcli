@@ -4,7 +4,10 @@ import {
   getAutoModePolicies,
   getDefaultToolPolicies,
 } from "../permissions/defaultPolicies.js";
-import { checkToolPermission } from "../permissions/permissionChecker.js";
+import {
+  checkToolPermission,
+  isToolOffered,
+} from "../permissions/permissionChecker.js";
 import type {
   ToolPermissions,
   ToolPermissionsSource,
@@ -120,6 +123,79 @@ describe("executeSubAgent permissions", () => {
           .permission;
       expect(check("SearchHistory", { query: "x" })).toBe("exclude");
       expect(check("ReadHistory", { from: 0, to: 1 })).toBe("exclude");
+    },
+  );
+
+  // The terminal UI asks before Edit, Write and most Bash commands, but a
+  // child's stream has no way to ask: it was told "Permission denied by user".
+  // executeToolCalls.test.ts runs these permissions through the approval.
+  it("runs a subagent of the terminal UI as unattended: nobody can approve its calls", async () => {
+    parent = { policies: getDefaultToolPolicies(false) };
+    expect(isToolOffered("Edit", parent, false)).toBe(true);
+
+    await executeSubAgent({
+      agent: { model: { name: "child" }, llmApi: {} } as any,
+      prompt: "look around",
+      parentSessionId: "parent",
+      abortController: new AbortController(),
+    });
+
+    const child = childPermissions!;
+    expect(child.unattended).toBe(true);
+    // A tool that would need approval isn't offered
+    expect(isToolOffered("Edit", child, false)).toBe(false);
+    expect(isToolOffered("Write", child, false)).toBe(false);
+    expect(isToolOffered("Read", child, false)).toBe(true);
+    // Bash still runs the commands that only read
+    expect(isToolOffered("Bash", child, false)).toBe(true);
+    const check = (name: string, args: Record<string, unknown>) =>
+      checkToolPermission({ name, arguments: args }, child).permission;
+    expect(check("Bash", { command: "git status" })).toBe("allow");
+    expect(check("Bash", { command: "rm -rf build" })).toBe("ask");
+  });
+
+  // Exit ends the whole process; the other two act for the main session's agent
+  it.each([
+    ["headless defaults", getDefaultToolPolicies(true)],
+    ["headless auto mode", getAutoModePolicies(true)],
+    [
+      "an explicit --allow",
+      [
+        { tool: "Exit", permission: "allow" as const },
+        { tool: "ReportFailure", permission: "allow" as const },
+        { tool: "UploadArtifact", permission: "allow" as const },
+        ...getDefaultToolPolicies(true),
+      ],
+    ],
+  ])(
+    "keeps a subagent from ending or reporting on the run, under %s",
+    async (_, policies) => {
+      parent = { policies, unattended: true };
+      expect(isToolOffered("Exit", parent, true)).toBe(true);
+      expect(
+        checkToolPermission({ name: "Exit", arguments: {} }, parent).permission,
+      ).toBe("allow");
+
+      await executeSubAgent({
+        agent: { model: { name: "child" }, llmApi: {} } as any,
+        prompt: "look around",
+        parentSessionId: "parent",
+        abortController: new AbortController(),
+      });
+
+      for (const name of ["Exit", "ReportFailure", "UploadArtifact"]) {
+        expect(isToolOffered(name, childPermissions!, true)).toBe(false);
+        expect(
+          checkToolPermission({ name, arguments: {} }, childPermissions!)
+            .permission,
+        ).toBe("exclude");
+      }
+      expect(
+        checkToolPermission(
+          { name: "Read", arguments: { filepath: "a.ts" } },
+          childPermissions!,
+        ).permission,
+      ).toBe("allow");
     },
   );
 });

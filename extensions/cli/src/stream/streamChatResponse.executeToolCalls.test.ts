@@ -1,11 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { getDefaultToolPolicies } from "../permissions/defaultPolicies.js";
+import type { ToolPermissions } from "../permissions/types.js";
+import { SUBAGENT_TOOL_META } from "../subagent/index.js";
 import { ToolInterruptedError } from "../tools/toolInterruptedError.js";
-import type { PreprocessedToolCall } from "../tools/types.js";
+import type { PreprocessedToolCall, Tool } from "../tools/types.js";
 
 import {
   capToolResult,
   executeStreamedToolCalls,
+  preprocessStreamedToolCalls,
 } from "./streamChatResponse.helpers.js";
 
 vi.mock("../services/index.js", () => ({
@@ -43,7 +47,9 @@ const { services } = await import("../services/index.js");
 const { checkToolPermission } = await import(
   "../permissions/permissionChecker.js"
 );
-const { executeToolCall } = await import("../tools/index.js");
+const { executeToolCall, getAllAvailableTools } = await import(
+  "../tools/index.js"
+);
 
 function readCall(id: string): PreprocessedToolCall {
   return {
@@ -324,6 +330,227 @@ describe("executeStreamedToolCalls after an interrupt", () => {
       expect.anything(),
       expect.objectContaining({ signal: controller.signal }),
     );
+  });
+});
+
+describe("executeStreamedToolCalls with a call that runs alone", () => {
+  const callOf = (id: string, tool: Tool): PreprocessedToolCall => ({
+    id,
+    name: tool.name,
+    arguments: {},
+    argumentsStr: "{}",
+    startNotified: false,
+    tool,
+  });
+  const bash = (id: string) => callOf(id, { name: "Bash" } as Tool);
+  const read = (id: string) => callOf(id, { name: "Read" } as Tool);
+  // The real Subagent tool definition, so the test follows its flag
+  const subagent = (id: string) => callOf(id, SUBAGENT_TOOL_META);
+
+  // Each tool logs its start, yields to the event loop, then logs its end
+  let events: string[];
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(checkToolPermission).mockReturnValue({ permission: "allow" });
+    events = [];
+    vi.mocked(executeToolCall).mockImplementation(async (call) => {
+      events.push(`start ${call.id}`);
+      await new Promise((resolve) => setImmediate(resolve));
+      events.push(`end ${call.id}`);
+      return `result ${call.id}`;
+    });
+  });
+
+  it("runs a Subagent call after the calls before it and before the calls after it", async () => {
+    const { chatHistoryEntries } = await executeStreamedToolCalls(
+      [bash("call_1"), subagent("call_2"), read("call_3")],
+      undefined,
+      true,
+    );
+
+    expect(events).toEqual([
+      "start call_1",
+      "end call_1",
+      "start call_2",
+      "end call_2",
+      "start call_3",
+      "end call_3",
+    ]);
+    expect(chatHistoryEntries.map((e) => [e.tool_call_id, e.status])).toEqual([
+      ["call_1", "done"],
+      ["call_2", "done"],
+      ["call_3", "done"],
+    ]);
+  });
+
+  it("runs two Subagent calls one after the other", async () => {
+    await executeStreamedToolCalls(
+      [subagent("call_1"), subagent("call_2")],
+      undefined,
+      true,
+    );
+
+    expect(events).toEqual([
+      "start call_1",
+      "end call_1",
+      "start call_2",
+      "end call_2",
+    ]);
+  });
+
+  it("still runs other calls side by side", async () => {
+    await executeStreamedToolCalls(
+      [read("call_1"), bash("call_2")],
+      undefined,
+      true,
+    );
+
+    expect(events.indexOf("start call_2")).toBeLessThan(
+      events.indexOf("end call_1"),
+    );
+  });
+
+  it("does not start a Subagent call when the turn is interrupted while it waits", async () => {
+    // The Bash call is interrupted once the Subagent call is approved and waiting
+    const controller = new AbortController();
+    vi.mocked(executeToolCall).mockImplementation(async (call) => {
+      events.push(`start ${call.id}`);
+      await new Promise((resolve) => setImmediate(resolve));
+      controller.abort();
+      return "ok";
+    });
+
+    const { chatHistoryEntries } = await executeStreamedToolCalls(
+      [bash("call_1"), subagent("call_2")],
+      undefined,
+      true,
+      controller.signal,
+    );
+
+    expect(events).toEqual(["start call_1"]);
+    expect(chatHistoryEntries[1]).toMatchObject({
+      tool_call_id: "call_2",
+      status: "canceled",
+      content: expect.stringContaining("interrupted"),
+    });
+  });
+});
+
+// A subagent of the terminal UI gets the main session's policies, marked
+// unattended (executor.ts): its stream has no way to ask anyone. It was told
+// "Permission denied by user" though nobody was asked.
+describe("executeStreamedToolCalls for a subagent of the terminal UI", () => {
+  const childPermissions: ToolPermissions = {
+    policies: getDefaultToolPolicies(false),
+    unattended: true,
+  };
+  const callOf = (
+    id: string,
+    name: string,
+    args: Record<string, unknown>,
+  ): PreprocessedToolCall => ({
+    id,
+    name,
+    arguments: args,
+    argumentsStr: JSON.stringify(args),
+    startNotified: false,
+    tool: { name } as Tool,
+  });
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    const actual = await vi.importActual<
+      typeof import("../permissions/permissionChecker.js")
+    >("../permissions/permissionChecker.js");
+    vi.mocked(checkToolPermission).mockImplementation(
+      actual.checkToolPermission,
+    );
+    vi.mocked(executeToolCall).mockResolvedValue("ok");
+  });
+
+  it("refuses a call that needs approval without asking, and runs the rest", async () => {
+    // Nobody would answer: fail at once rather than wait
+    const onToolPermissionRequest = vi.fn(() => {
+      throw new Error("nobody is there to answer");
+    });
+
+    const { chatHistoryEntries } = await executeStreamedToolCalls(
+      [
+        callOf("call_1", "Edit", {
+          file_path: "a.ts",
+          old_string: "a",
+          new_string: "b",
+        }),
+        callOf("call_2", "Bash", { command: "rm -rf build" }),
+        callOf("call_3", "Bash", { command: "git status" }),
+        callOf("call_4", "Read", { filepath: "a.ts" }),
+      ],
+      { onToolPermissionRequest },
+      false,
+      undefined,
+      async () => childPermissions,
+    );
+
+    expect(onToolPermissionRequest).not.toHaveBeenCalled();
+    for (const entry of chatHistoryEntries.slice(0, 2)) {
+      expect(entry).toMatchObject({
+        status: "canceled",
+        content: expect.stringContaining("isn't allowed in an unattended run"),
+      });
+    }
+    expect(chatHistoryEntries.slice(2).map((e) => e.status)).toEqual([
+      "done",
+      "done",
+    ]);
+  });
+});
+
+// A subagent may change files, and an Edit computes the new file content when
+// it is preprocessed, so the calls after a subagent are left for later
+describe("preprocessStreamedToolCalls with a call that runs alone", () => {
+  const toolCall = (id: string, name: string) => ({
+    id,
+    name,
+    arguments: {},
+    argumentsStr: "{}",
+    startNotified: false,
+  });
+  const editPreprocess = vi.fn(async () => ({ args: {} }));
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getAllAvailableTools).mockResolvedValue([
+      { name: "Read" } as Tool,
+      // The real Subagent tool definition, so the test follows its flag
+      SUBAGENT_TOOL_META,
+      { name: "Edit", preprocess: editPreprocess } as unknown as Tool,
+    ]);
+  });
+
+  it("leaves the calls after a Subagent call unprocessed", async () => {
+    const { preprocessedCalls, deferredCalls } =
+      await preprocessStreamedToolCalls(true, [
+        toolCall("call_1", "Read"),
+        toolCall("call_2", "Subagent"),
+        toolCall("call_3", "Edit"),
+        toolCall("call_4", "Read"),
+      ]);
+
+    expect(preprocessedCalls.map((c) => c.id)).toEqual(["call_1", "call_2"]);
+    expect(deferredCalls.map((c) => c.id)).toEqual(["call_3", "call_4"]);
+    expect(editPreprocess).not.toHaveBeenCalled();
+  });
+
+  it("preprocesses every call when none runs alone", async () => {
+    const { preprocessedCalls, deferredCalls } =
+      await preprocessStreamedToolCalls(true, [
+        toolCall("call_1", "Read"),
+        toolCall("call_2", "Edit"),
+      ]);
+
+    expect(preprocessedCalls.map((c) => c.id)).toEqual(["call_1", "call_2"]);
+    expect(deferredCalls).toEqual([]);
+    expect(editPreprocess).toHaveBeenCalledOnce();
   });
 });
 
