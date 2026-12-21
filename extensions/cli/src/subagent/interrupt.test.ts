@@ -112,6 +112,15 @@ describe("interrupting a turn while its subagent runs", () => {
     );
   });
 
+  it("reports a child that fails on its own as failed", async () => {
+    childStream.mockRejectedValueOnce(new Error("Model not found"));
+    const tool = await subagentTool();
+
+    const output = await tool.run(args, context);
+
+    expect(output).toBe("<task_metadata>\nstatus: failed\n</task_metadata>");
+  });
+
   it("leaves a child that has ended alone, and reports it completed", async () => {
     let child!: AbortController;
     childStream.mockImplementationOnce(
