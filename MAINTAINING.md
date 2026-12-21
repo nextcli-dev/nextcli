@@ -65,18 +65,26 @@ Pull request titles must follow [Conventional Commits](https://www.conventionalc
 
 Other workflows:
 
-| Workflow                     | Runs                               | Does                                                                   |
-| ---------------------------- | ---------------------------------- | ---------------------------------------------------------------------- |
-| `ai-checks.yml`              | `ai-review` label, or manually     | AI checks from `.claude/checks/` via nextcli-checks, one job per check |
-| `release-prs.yml`            | push to `main`                     | Keeps the Release PRs up to date and creates releases when they merge  |
-| `publish-vscode.yaml`        | VS Code release, or manually       | Builds 8 targets, publishes to Open VSX and the Marketplace            |
-| `release-cli.yml`            | CLI release, or manually (dry run) | Publishes `@nextcli/cli` to npm                                        |
-| `sync-models.yml`            | Mondays, or manually               | Refreshes the models.dev catalog and opens a PR when it changed        |
-| `cla.yaml`                   | PR opened or updated, PR comments  | CLA signatures, stored on the `cla-signatures` branch                  |
-| `stale-issue-helper.yaml`    | daily                              | Marks and closes inactive issues and PRs                               |
-| `delete-stale-branches.yaml` | weekdays                           | Deletes branches inactive for 60 days, except `backup/*`               |
+| Workflow                     | Runs                               | Does                                                                  |
+| ---------------------------- | ---------------------------------- | --------------------------------------------------------------------- |
+| `ai-checks.yml`              | `ai-review` label, or manually     | AI checks from `.checks/` via nextcli-checks, one job per check       |
+| `release-prs.yml`            | push to `main`                     | Keeps the Release PRs up to date and creates releases when they merge |
+| `publish-vscode.yaml`        | VS Code release, or manually       | Builds 8 targets, publishes to Open VSX and the Marketplace           |
+| `release-cli.yml`            | CLI release, or manually (dry run) | Publishes `@nextcli/cli` to npm                                       |
+| `sync-models.yml`            | Mondays, or manually               | Refreshes the models.dev catalog and opens a PR when it changed       |
+| `cla.yaml`                   | PR opened or updated, PR comments  | CLA signatures, stored on the `cla-signatures` branch                 |
+| `stale-issue-helper.yaml`    | daily                              | Marks and closes inactive issues and PRs                              |
+| `delete-stale-branches.yaml` | weekdays                           | Deletes branches inactive for 60 days, except `backup/*`              |
 
 Upstream workflows that NextCLI doesn't use yet are parked in `.github/workflows-archive/`, which GitHub does not run. Its README says what each needs to be revived.
+
+### AI reviews
+
+Use `code-review` for a read-only local review, `precheck` to fix a diff before pushing, and `review-fix` to address existing feedback. The Action reads `.checks/*.md` from the PR's **base commit**. Use the manual workflow on the base branch to review a PR that moves the checks. A new prompt can review other PRs only once it is on their base.
+
+`CHECKS_ENABLED` overrides the workflow fallback. Start with `anti-slop,review,security-review,setup-scripts,stale-comments`. After comparing the new prompts on known regressions and corrected diffs, append `architect,automation-review` to enable both specialists. Remove those two names to roll back. At `$2` per check the ceiling goes from `$10` to `$14` if every path filter matches. `documentation-freshness`, `dependency-audit` and `migration-safety` remain opt-in in CI. Local discovery does not use this allowlist.
+
+Change providers separately. Verify `CHECKS_PROVIDER`, `CHECKS_BASE_URL`, `CHECKS_MODEL`, the provider key and the pinned CLI's pricing support with one capped run before switching. Restore the previous provider settings together if verdicts are invalid or costs are unknown.
 
 ## Releasing
 

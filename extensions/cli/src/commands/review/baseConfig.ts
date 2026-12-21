@@ -20,6 +20,7 @@ export const BASE_CONFIG_PATHS = [
   ".continue/skills",
   ".continue/agents",
   ".continue/checks",
+  ".checks",
   ".claude/rules",
   ".claude/skills",
   ".claude/checks",

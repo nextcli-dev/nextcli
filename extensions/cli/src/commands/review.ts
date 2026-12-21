@@ -439,10 +439,10 @@ export async function review(options: ReviewOptions = {}): Promise<void> {
       options,
       "\nNo reviews found. To add reviews:\n",
       chalk.dim(
-        "  1. Create .claude/checks/my-review.md (or .continue/checks/my-review.md) with agent instructions\n",
+        "  1. Add .checks/my-review.md with review instructions to the base branch.\n",
       ) +
         chalk.dim(
-          "  2. Or specify an agent: cn review --review-agents org/agent-name\n",
+          "  2. Or run a local check directly: cn review --review-agents .checks/my-review.md\n",
         ),
     );
   }
