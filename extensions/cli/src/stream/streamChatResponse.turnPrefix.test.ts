@@ -7,7 +7,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { services } from "../services/index.js";
 
 import {
+  AgentLoopBudget,
   configureAgentLoopLimits,
+  getLimitReached,
   isWrapUpMessage,
   resetAgentLoopLimits,
 } from "./agentLoopLimits.js";
@@ -353,5 +355,42 @@ describe("streamChatResponse - the request prefix of a turn", () => {
     expect(last?.role).toBe("user");
     expect(isWrapUpMessage(String(last?.content))).toBe(true);
     expect(JSON.stringify(sent[0])).toContain("Summarize");
+  });
+
+  // Its calls count with the run's: here the run made three, so the
+  // child's first is its last, and call 5 is left for the run's answer
+  it("ends a subagent's run at the run's limit, and says so", async () => {
+    configureAgentLoopLimits({ maxTurns: "5" });
+    try {
+      const run = new AgentLoopBudget();
+      for (let call = 1; call <= 3; call++) {
+        run.nextTurn();
+      }
+      const child = { systemMessage: "Child system", parentBudget: run };
+
+      await streamChatResponse(
+        convertToUnifiedHistory([{ role: "user", content: "CHILD-TASK" }]),
+        model,
+        llmApi,
+        {
+          signal: { aborted: false },
+          abort: vi.fn(),
+        } as unknown as AbortController,
+        undefined,
+        false,
+        undefined,
+        undefined,
+        child,
+      );
+
+      // One call, the wrap-up: no tools, and the run's limit doesn't end it
+      expect(requests).toEqual([{ system: "Child system", tools: undefined }]);
+      expect(child).toMatchObject({ limitReached: "turns" });
+      expect(getLimitReached()).toBeUndefined();
+      expect(run.nextTurn()).toMatchObject({ limit: "turns" });
+      expect(run.nextTurn()?.stop).toBe(true);
+    } finally {
+      resetAgentLoopLimits();
+    }
   });
 });

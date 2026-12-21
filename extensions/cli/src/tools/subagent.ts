@@ -90,6 +90,7 @@ export const subagentTool = async (): Promise<Tool> => {
         parentSessionId,
         abortController,
         onOutputUpdate: context?.showOutput,
+        parentBudget: context?.budget,
       });
       // It never throws: a failure comes back as its result
       context?.signal?.removeEventListener("abort", stop);
@@ -98,13 +99,16 @@ export const subagentTool = async (): Promise<Tool> => {
 
       const status = result.interrupted
         ? "interrupted"
-        : result.success
-          ? "completed"
-          : "failed";
+        : result.limitReached
+          ? "limit"
+          : result.success
+            ? "completed"
+            : "failed";
       const output = [
         result.response,
         "<task_metadata>",
         `status: ${status}`,
+        result.limitReached && `limit: ${result.limitReached}`,
         "</task_metadata>",
       ]
         .filter(Boolean)

@@ -1016,6 +1016,8 @@ export async function preprocessStreamedToolCalls(
  * @param getPermissions - The permissions the calls are checked against
  * @param writeResult - Where each call's status and result go as they come:
  * the main session's history service by default, or a subagent's own step
+ * @param budget - The run's limits, which a subagent a call starts counts
+ * against
  * @returns - Chat history entries with tool results and status information
  */
 // eslint-disable-next-line max-params
@@ -1026,6 +1028,7 @@ export async function executeStreamedToolCalls(
   signal?: AbortSignal,
   getPermissions: ToolPermissionsSource = readSessionPermissions,
   writeResult: ToolResultWriter = writeToSession,
+  budget?: AgentLoopBudget,
 ): Promise<{
   hasRejection: boolean;
   chatHistoryEntries: ToolResultWithStatus[];
@@ -1136,6 +1139,7 @@ export async function executeStreamedToolCalls(
               parallelToolCallCount,
               signal,
               showOutput: (output) => writeResult(call.id, "calling", output),
+              budget,
             }),
           );
           const entry: ToolResultWithStatus = {

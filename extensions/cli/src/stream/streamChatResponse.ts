@@ -355,7 +355,8 @@ async function runAgentLoop(
   let finalResponse = "";
   const turn: TurnState = { askedForAnswer: false };
 
-  // The final answer must still fit under --max-cost, with room to be written
+  // The final answer must still fit under --max-cost, with room to be
+  // written. A subagent's calls count against the run that started it.
   const budget = new AgentLoopBudget(
     () =>
       estimateFinalCallCost(
@@ -363,6 +364,7 @@ async function runAgentLoop(
         countTotalInputTokens({ chatHistory, model }),
       ),
     !isCompacting,
+    child,
   );
 
   // A subagent and a summary request keep their own history; the main
@@ -558,6 +560,7 @@ async function runAgentLoop(
           toolCalls.length,
         ),
         ownHistory,
+        budget,
       });
 
       if (shouldReturn || abortController.signal.aborted) {

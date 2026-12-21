@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { services } from "../services/index.js";
+import {
+  AgentLoopBudget,
+  AgentLoopLimitError,
+} from "../stream/agentLoopLimits.js";
 import type { ChildRun } from "../stream/runHistory.js";
 
 // The real Subagent tool and executor; the child's stream is scripted
@@ -78,5 +82,62 @@ describe("a subagent's run beside the main session", () => {
     expect(during).toEqual({ prompt: "MAIN-SYSTEM", ready: true });
     expect(services.chatHistory.isReady).toBe(isReady);
     expect(services.systemMessage.getSystemMessage).toBe(getSystemMessage);
+  });
+
+  // The child's calls count against the run that started it (PR 6)
+  describe("at the run's limits", () => {
+    const args = {
+      description: "Read",
+      prompt: "Read b.txt",
+      subagent_name: "reader",
+    };
+
+    it("runs the child on the run's budget and reports the limit it reached", async () => {
+      const budget = new AgentLoopBudget();
+      let child: ChildRun | undefined;
+      childStream.mockImplementationOnce(async (...streamArgs: unknown[]) => {
+        child = streamArgs[8] as ChildRun;
+        // Its loop wrapped up at the limit and answered from what it had
+        (streamArgs[0] as unknown[]).push({
+          message: { role: "assistant", content: "Read a.ts only" },
+          contextItems: [],
+        });
+        child.limitReached = "turns";
+        return "Read a.ts only";
+      });
+      const tool = await subagentTool();
+
+      const output = await tool.run(args, {
+        toolCallId: "call_1",
+        parallelToolCallCount: 1,
+        budget,
+      });
+
+      expect(child?.parentBudget).toBe(budget);
+      expect(output).toBe(
+        "Read a.ts only\n<task_metadata>\nstatus: limit\nlimit: turns\n</task_metadata>",
+      );
+    });
+
+    it("reports the limit when the run has no call left for the child", async () => {
+      childStream.mockRejectedValueOnce(
+        new AgentLoopLimitError({
+          limit: "cost",
+          description: "cost limit of $1 (--max-cost)",
+          stop: true,
+        }),
+      );
+      const tool = await subagentTool();
+
+      const output = await tool.run(args, {
+        toolCallId: "call_1",
+        parallelToolCallCount: 1,
+        budget: new AgentLoopBudget(),
+      });
+
+      expect(output).toBe(
+        "<task_metadata>\nstatus: limit\nlimit: cost\n</task_metadata>",
+      );
+    });
   });
 });

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { services } from "../services/index.js";
 
+import { AgentLoopBudget } from "./agentLoopLimits.js";
 // eslint-disable-next-line
 import { handleToolCalls } from "./handleToolCalls.js"; // for some reason can't resolve import groups here
 
@@ -165,8 +166,9 @@ describe("handleToolCalls - duplicate tool_result prevention", () => {
     expect(seen[0].last?.toolCallStates?.[0].status).toBe("generated");
   });
 
-  it("passes the injected permissions source on to tool execution", async () => {
+  it("passes the injected permissions source and the run's budget on to tool execution", async () => {
     const getPermissions = vi.fn(async () => ({ policies: [] }));
+    const budget = new AgentLoopBudget();
     const toolCalls = [
       {
         id: "tool-call-1",
@@ -193,6 +195,7 @@ describe("handleToolCalls - duplicate tool_result prevention", () => {
       callbacks: undefined,
       isHeadless: true,
       getPermissions,
+      budget,
     });
 
     expect(mockExecute).toHaveBeenCalledWith(
@@ -202,6 +205,7 @@ describe("handleToolCalls - duplicate tool_result prevention", () => {
       undefined,
       getPermissions,
       expect.any(Function),
+      budget,
     );
   });
 

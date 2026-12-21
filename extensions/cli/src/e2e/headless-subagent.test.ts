@@ -30,6 +30,12 @@ interface RequestMessage {
 interface RequestBody {
   messages: RequestMessage[];
   tools?: { function: { name: string } }[];
+  max_tokens?: number;
+}
+
+interface Usage {
+  prompt_tokens: number;
+  completion_tokens: number;
 }
 
 const offeredTools = (body: RequestBody) =>
@@ -88,11 +94,16 @@ const subagentArgs = (prompt: string) => ({
   subagent_name: "reader",
 });
 
-// Starts the mock model; respond() returns the stream chunks for a request
+// Starts the mock model; respond() returns the stream chunks for a request,
+// usage() what the request used. modelFields go into both models' config.
 async function startMockModel(
   context: CLITestContext,
   respond: (body: RequestBody) => string,
+  options: { usage?: (body: RequestBody) => Usage; modelFields?: string } = {},
 ): Promise<MockLLMServer> {
+  const { usage = () => ({ prompt_tokens: 10, completion_tokens: 20 }) } =
+    options;
+  const modelFields = options.modelFields ?? "";
   const server = await setupMockLLMTest(context, {
     customHandler: (req: http.IncomingMessage, res: http.ServerResponse) => {
       let body = "";
@@ -106,10 +117,9 @@ async function startMockModel(
           return;
         }
         res.writeHead(200, { "Content-Type": "text/event-stream" });
-        res.write(respond(JSON.parse(body)));
-        res.write(
-          `data: {"usage":{"prompt_tokens":10,"completion_tokens":20}}\n\n`,
-        );
+        const request = JSON.parse(body);
+        res.write(respond(request));
+        res.write(`data: ${JSON.stringify({ usage: usage(request) })}\n\n`);
         res.write(`data: [DONE]\n\n`);
         res.end();
       });
@@ -119,7 +129,10 @@ async function startMockModel(
   // A subagent model next to the chat model, on the same mock server
   await fs.writeFile(
     context.configPath!,
-    `${createMockLLMConfig(server)}  - name: reader
+    `${createMockLLMConfig(server).replace(
+      "      - chat\n",
+      `      - chat\n${modelFields}`,
+    )}  - name: reader
     model: gpt-4
     provider: openai
     apiKey: test-key
@@ -128,7 +141,7 @@ async function startMockModel(
       - subagent
     chatOptions:
       baseSystemMessage: ${CHILD_SYSTEM_MESSAGE}
-`,
+${modelFields}`,
   );
   return server;
 }
@@ -357,6 +370,97 @@ describe("E2E: headless subagent", () => {
       "call_1",
     ]);
     expect(result.stdout).toContain("PARENT-ANSWER");
+    expect(result.exitCode).toBe(0);
+  }, 40000);
+
+  // A subagent's calls count with the run's: it stops one call early, so
+  // the last call --max-turns allows is the parent's answer
+  it("ends the subagent at the run's turn limit and leaves the parent its answer", async () => {
+    const parentBodies: RequestBody[] = [];
+    const childBodies: RequestBody[] = [];
+
+    mockServer = await startMockModel(context, (body) => {
+      if (firstUserText(body).includes(CHILD_TASK)) {
+        childBodies.push(body);
+        return offeredTools(body).includes("Read")
+          ? toolCallChunk(`call_c${childBodies.length}`, "Read", {
+              filepath: childBodies.length === 1 ? "b.txt" : "c.txt",
+            })
+          : contentChunk("CHILD-PARTIAL");
+      }
+      parentBodies.push(body);
+      return parentBodies.length === 1
+        ? toolCallChunk("call_1", "Subagent", subagentArgs(CHILD_TASK))
+        : contentChunk("PARENT-ANSWER");
+    });
+
+    const result = await runWithSubagents(context, "--max-turns", "5");
+
+    // Calls 2 to 4 are the child's; call 4, its last, offers no tools
+    expect(childBodies).toHaveLength(3);
+    expect(offeredTools(childBodies[2])).toEqual([]);
+    // Call 5 is the parent's answer, with the child's partial result
+    expect(parentBodies).toHaveLength(2);
+    const [subagentResult] = toolMessages(parentBodies[1]);
+    expect(text(subagentResult.content)).toContain("CHILD-PARTIAL");
+    expect(text(subagentResult.content)).toContain("status: limit");
+    expect(text(subagentResult.content)).toContain("limit: turns");
+    expect(result.stdout).toContain("PARENT-ANSWER");
+    // The parent's own last call was at the limit
+    expect(result.exitCode).toBe(3);
+  }, 40000);
+
+  // Each call costs about $0.01 ($1 per million tokens, 9,900 output tokens
+  // unless max_tokens is lower). The child keeps the parent's answer in its
+  // reserve, so it wraps up while the parent can still pay for one.
+  it("keeps the run under --max-cost and the parent's answer paid for", async () => {
+    const parentBodies: RequestBody[] = [];
+    const childBodies: RequestBody[] = [];
+    let spent = 0;
+
+    mockServer = await startMockModel(
+      context,
+      (body) => {
+        if (firstUserText(body).includes(CHILD_TASK)) {
+          childBodies.push(body);
+          return offeredTools(body).includes("Read")
+            ? toolCallChunk(`call_c${childBodies.length}`, "Read", {
+                filepath: childBodies.length % 2 ? "b.txt" : "c.txt",
+              })
+            : contentChunk("CHILD-PARTIAL");
+        }
+        parentBodies.push(body);
+        return parentBodies.length === 1
+          ? toolCallChunk("call_1", "Subagent", subagentArgs(CHILD_TASK))
+          : contentChunk("PARENT-ANSWER");
+      },
+      {
+        usage: (body) => {
+          const completion = Math.min(9_900, body.max_tokens ?? Infinity);
+          spent += (100 + completion) / 1_000_000;
+          return { prompt_tokens: 100, completion_tokens: completion };
+        },
+        modelFields: `    pricing:
+      input: 1
+      output: 1
+    defaultCompletionOptions:
+      contextLength: 200000
+      maxTokens: 20000
+`,
+      },
+    );
+
+    const result = await runWithSubagents(context, "--max-cost", "0.1");
+
+    // The child wrapped up at the cost limit
+    expect(offeredTools(childBodies.at(-1)!)).toEqual([]);
+    const [subagentResult] = toolMessages(parentBodies[1]);
+    expect(text(subagentResult.content)).toContain("status: limit");
+    expect(text(subagentResult.content)).toContain("limit: cost");
+    // The parent answered on its own terms, within the limit
+    expect(parentBodies).toHaveLength(2);
+    expect(result.stdout).toContain("PARENT-ANSWER");
+    expect(spent).toBeLessThanOrEqual(0.1);
     expect(result.exitCode).toBe(0);
   }, 40000);
 });
