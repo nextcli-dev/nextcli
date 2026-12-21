@@ -22,7 +22,10 @@ import { rememberResponseUsage } from "../context/lastUsage.js";
 import type { RequestPrefix } from "../context/snapshot.js";
 import { safeStderr } from "../init.js";
 import { checkToolPermission } from "../permissions/permissionChecker.js";
-import { toolPermissionManager } from "../permissions/permissionManager.js";
+import {
+  type PermissionRequestResult,
+  toolPermissionManager,
+} from "../permissions/permissionManager.js";
 import {
   ToolCallRequest,
   ToolPermissions,
@@ -98,13 +101,15 @@ export function handlePermissionDenied(
   logger.debug(`Tool call rejected (${reason}) - stopping stream`);
 }
 
-// Helper function to request user permission
+// Helper function to request user permission. An interrupt of the turn
+// takes the request back.
 export async function requestUserPermission(
   toolCall: PreprocessedToolCall,
   callbacks?: StreamCallbacks,
-): Promise<boolean> {
+  signal?: AbortSignal,
+): Promise<PermissionRequestResult> {
   if (!callbacks?.onToolPermissionRequest) {
-    return false;
+    return { approved: false };
   }
 
   const toolCallRequest: ToolCallRequest = {
@@ -136,14 +141,16 @@ export async function requestUserPermission(
   toolPermissionManager.on("permissionRequested", handlePermissionRequested);
 
   // Request permission using the proper API
-  const permissionResult =
-    await toolPermissionManager.requestPermission(toolCallRequest);
+  const permissionResult = await toolPermissionManager.requestPermission(
+    toolCallRequest,
+    signal,
+  );
 
   // Clean up listener in case the condition above was never met
   // This is a safety net to ensure no listeners are left behind
   toolPermissionManager.off("permissionRequested", handlePermissionRequested);
 
-  return permissionResult.approved;
+  return permissionResult;
 }
 
 /** The main session's tool permissions */
@@ -160,9 +167,10 @@ export async function checkToolPermissionApproval(
   toolCall: PreprocessedToolCall,
   callbacks?: StreamCallbacks,
   isHeadless?: boolean,
+  signal?: AbortSignal,
 ): Promise<{
   approved: boolean;
-  denialReason?: "user" | "policy" | "outsideWorkingDirectory";
+  denialReason?: "user" | "policy" | "outsideWorkingDirectory" | "interrupted";
 }> {
   const permissionCheck = checkToolPermission(toolCall, permissions);
   if (permissionCheck.outsideWorkingDirectory) {
@@ -177,10 +185,14 @@ export async function checkToolPermissionApproval(
     if (isHeadless || permissions.unattended) {
       return { approved: false, denialReason: "policy" };
     }
-    const userApproved = await requestUserPermission(toolCall, callbacks);
-    return userApproved
-      ? { approved: true }
-      : { approved: false, denialReason: "user" };
+    const answer = await requestUserPermission(toolCall, callbacks, signal);
+    if (answer.approved) {
+      return { approved: true };
+    }
+    return {
+      approved: false,
+      denialReason: answer.interrupted ? "interrupted" : "user",
+    };
   } else if (permissionCheck.permission === "exclude") {
     // Tool blocked by security policy
     return { approved: false, denialReason: "policy" };
@@ -193,8 +205,14 @@ type DenialReason = NonNullable<
   Awaited<ReturnType<typeof checkToolPermissionApproval>>["denialReason"]
 >;
 
+const INTERRUPTED_MESSAGE =
+  "Canceled: the session was interrupted before this tool ran";
+
 /** What the model is told about a tool call that didn't run */
 function deniedMessage(reason: DenialReason, isHeadless?: boolean): string {
+  if (reason === "interrupted") {
+    return INTERRUPTED_MESSAGE;
+  }
   if (reason === "outsideWorkingDirectory") {
     return `Blocked: this run reads only inside the working directory (${process.cwd()}). Use a relative path to a file there.`;
   }
@@ -990,9 +1008,6 @@ export async function preprocessStreamedToolCalls(
   return { preprocessedCalls, errorChatEntries, deferredCalls: [] };
 }
 
-const INTERRUPTED_MESSAGE =
-  "Canceled: the session was interrupted before this tool ran";
-
 /**
  * Executes preprocessed tool calls, handling permissions and results
  * @param preprocessedCalls - The preprocessed tool calls ready for execution
@@ -1076,6 +1091,7 @@ export async function executeStreamedToolCalls(
         call,
         callbacks,
         isHeadless,
+        signal,
       );
 
       if (!permissionResult.approved) {

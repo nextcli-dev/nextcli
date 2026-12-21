@@ -122,10 +122,19 @@ const ToolResultSummary: React.FC<ToolResultSummaryProps> = ({
       metadataIndex >= 0 ? content.slice(0, metadataIndex).trim() : content;
 
     if (!actualOutput) {
+      // The metadata comes with the result: the run has ended without text
+      const status =
+        metadataIndex >= 0
+          ? /status: (\w+)/.exec(content.slice(metadataIndex))?.[1]
+          : undefined;
       return (
         <Box>
           <Text color="dim">⎿ </Text>
-          <Text color="dim"> Subagent executing...</Text>
+          <Text color="dim">
+            {status
+              ? ` Subagent ${status}, no output`
+              : " Subagent executing..."}
+          </Text>
         </Box>
       );
     }

@@ -311,10 +311,12 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
       });
     }
 
-    // Abort the current processing
+    // Abort the current processing. That also takes back a pending
+    // permission request, so it no longer waits for an answer
     if (state.currentAbortController) {
       state.currentAbortController.abort();
     }
+    state.pendingPermission = null;
 
     // Set isProcessing to false
     state.isProcessing = false;

@@ -264,4 +264,57 @@ describe("ToolPermissionManager", () => {
       await promise;
     });
   });
+
+  // A turn interrupted while the user is asked: cn serve's /pause, or a
+  // subagent's ask once the user stops the turn
+  describe("An interrupted turn", () => {
+    const toolCall: ToolCallRequest = {
+      name: "Write",
+      arguments: { filepath: "a.txt", content: "a" },
+    };
+
+    it("takes back its pending request", async () => {
+      const controller = new AbortController();
+      const responses: unknown[] = [];
+      manager.on("permissionResponse", (event) => responses.push(event));
+
+      const promise = manager.requestPermission(toolCall, controller.signal);
+      const [requestId] = manager.getPendingRequestIds();
+      controller.abort();
+
+      expect(manager.getPendingRequestIds()).toEqual([]);
+      await expect(promise).resolves.toEqual({
+        approved: false,
+        interrupted: true,
+      });
+      expect(responses).toEqual([{ requestId, approved: false }]);
+      // A late answer finds nothing to answer
+      expect(manager.approveRequest(requestId)).toBe(false);
+    });
+
+    it("asks nothing once it was interrupted", async () => {
+      const controller = new AbortController();
+      controller.abort();
+      const requested = vi.fn();
+      manager.on("permissionRequested", requested);
+
+      const promise = manager.requestPermission(toolCall, controller.signal);
+      expect(requested).not.toHaveBeenCalled();
+      expect(manager.getPendingRequestIds()).toEqual([]);
+      await expect(promise).resolves.toEqual({
+        approved: false,
+        interrupted: true,
+      });
+    });
+
+    it("keeps an answer given before the interrupt", async () => {
+      // The terminal UI's "no, and stop": the rejection, then the abort
+      const controller = new AbortController();
+      const promise = manager.requestPermission(toolCall, controller.signal);
+      manager.rejectRequest(manager.getPendingRequestIds()[0]);
+      controller.abort();
+
+      await expect(promise).resolves.toEqual({ approved: false });
+    });
+  });
 });

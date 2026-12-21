@@ -11,7 +11,7 @@ import {
 import { SUBAGENT_TOOL_META } from "../subagent/index.js";
 import { logger } from "../util/logger.js";
 
-import { Tool } from "./types.js";
+import { Tool, ToolRunContext } from "./types.js";
 
 export const subagentTool = async (): Promise<Tool> => {
   const modelServiceState = await serviceContainer.get<ModelServiceState>(
@@ -61,7 +61,7 @@ export const subagentTool = async (): Promise<Tool> => {
       };
     },
 
-    run: async (args: any, context?: { toolCallId: string }) => {
+    run: async (args: any, context?: ToolRunContext) => {
       const { prompt, subagent_name } = args;
 
       logger.debug("subagent args", { args, context });
@@ -77,12 +77,20 @@ export const subagentTool = async (): Promise<Tool> => {
       // itself always has one
       const parentSessionId = getCurrentSession().sessionId;
 
+      // Interrupting the turn stops the child: its model call and its tools
+      const abortController = new AbortController();
+      const stop = () => abortController.abort();
+      context?.signal?.addEventListener("abort", stop, { once: true });
+      if (context?.signal?.aborted) {
+        stop();
+      }
+
       // Execute subagent with output streaming
       const result = await executeSubAgent({
         agent,
         prompt,
         parentSessionId,
-        abortController: new AbortController(),
+        abortController,
         onOutputUpdate: context?.toolCallId
           ? (output: string) => {
               try {
@@ -97,13 +105,20 @@ export const subagentTool = async (): Promise<Tool> => {
             }
           : undefined,
       });
+      // It never throws: a failure comes back as its result
+      context?.signal?.removeEventListener("abort", stop);
 
       logger.debug("subagent result", { result });
 
+      const status = result.interrupted
+        ? "interrupted"
+        : result.success
+          ? "completed"
+          : "failed";
       const output = [
         result.response,
         "<task_metadata>",
-        `status: ${result.success ? "completed" : "failed"}`,
+        `status: ${status}`,
         "</task_metadata>",
       ]
         .filter(Boolean)
