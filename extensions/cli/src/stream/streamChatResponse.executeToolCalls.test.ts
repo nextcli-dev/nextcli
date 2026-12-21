@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getDefaultToolPolicies } from "../permissions/defaultPolicies.js";
+import { toolPermissionManager } from "../permissions/permissionManager.js";
 import type { ToolPermissions } from "../permissions/types.js";
 import { SUBAGENT_TOOL_META } from "../subagent/index.js";
 import { ToolInterruptedError } from "../tools/toolInterruptedError.js";
@@ -312,6 +313,63 @@ describe("executeStreamedToolCalls after an interrupt", () => {
     expect(chatHistoryEntries[0]).toMatchObject({
       status: "done",
       content: "The user dismissed your questions",
+    });
+  });
+
+  // cn serve's /pause while the client is asked
+  it("takes back a question the turn was interrupted on", async () => {
+    vi.mocked(checkToolPermission).mockReturnValue({ permission: "ask" });
+    const controller = new AbortController();
+    let asked!: () => void;
+    const wasAsked = new Promise<void>((resolve) => (asked = resolve));
+
+    const execution = executeStreamedToolCalls(
+      [readCall("call_1")],
+      { onToolPermissionRequest: () => asked() },
+      false,
+      controller.signal,
+    );
+    try {
+      await wasAsked;
+      controller.abort();
+      expect(toolPermissionManager.getPendingRequestIds()).toEqual([]);
+
+      const { chatHistoryEntries, hasRejection } = await execution;
+      expect(executeToolCall).not.toHaveBeenCalled();
+      expect(hasRejection).toBe(true);
+      expect(chatHistoryEntries[0]).toMatchObject({
+        status: "canceled",
+        content: expect.stringContaining("interrupted"),
+      });
+    } finally {
+      // Without the fix nothing answers the question: end the call
+      for (const id of toolPermissionManager.getPendingRequestIds()) {
+        toolPermissionManager.rejectRequest(id);
+      }
+    }
+  });
+
+  it("keeps the user's refusal when the user also stops the turn", async () => {
+    // The terminal UI's "no, and stop": the rejection, then the abort
+    vi.mocked(checkToolPermission).mockReturnValue({ permission: "ask" });
+    const controller = new AbortController();
+
+    const { chatHistoryEntries } = await executeStreamedToolCalls(
+      [readCall("call_1")],
+      {
+        onToolPermissionRequest: (_name, _args, requestId) => {
+          toolPermissionManager.rejectRequest(requestId);
+          controller.abort();
+        },
+      },
+      false,
+      controller.signal,
+    );
+
+    expect(executeToolCall).not.toHaveBeenCalled();
+    expect(chatHistoryEntries[0]).toMatchObject({
+      status: "canceled",
+      content: "Permission denied by user",
     });
   });
 

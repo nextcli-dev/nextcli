@@ -5,6 +5,8 @@ import { ToolCallRequest } from "./types.js";
 export interface PermissionRequestResult {
   approved: boolean;
   remember?: boolean; // For future implementation - remember this decision
+  /** The turn was interrupted while the request waited, so nobody answered it */
+  interrupted?: boolean;
 }
 
 export class ToolPermissionManager extends EventEmitter {
@@ -20,17 +22,33 @@ export class ToolPermissionManager extends EventEmitter {
 
   /**
    * Request permission for a tool call. Returns a promise that resolves
-   * when the user approves or rejects the request.
+   * when the user approves or rejects the request, or when `signal` aborts:
+   * an interrupted turn takes its request back, so nothing waits on an
+   * answer nobody will give.
    */
   async requestPermission(
     toolCall: ToolCallRequest,
+    signal?: AbortSignal,
   ): Promise<PermissionRequestResult> {
+    if (signal?.aborted) {
+      return { approved: false, interrupted: true };
+    }
     const requestId = `tool-request-${++this.requestCounter}`;
 
     return new Promise<PermissionRequestResult>((resolve) => {
+      const onAbort = () => {
+        if (this.pendingRequests.delete(requestId)) {
+          resolve({ approved: false, interrupted: true });
+          this.emit("permissionResponse", { requestId, approved: false });
+        }
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
       this.pendingRequests.set(requestId, {
         toolCall,
-        resolve,
+        resolve: (result) => {
+          signal?.removeEventListener("abort", onAbort);
+          resolve(result);
+        },
       });
 
       // Emit event for UI to handle

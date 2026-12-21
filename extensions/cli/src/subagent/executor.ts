@@ -6,7 +6,6 @@ import { services } from "../services/index.js";
 import { ModelServiceState } from "../services/types.js";
 import { readSessionPermissions } from "../stream/streamChatResponse.helpers.js";
 import { streamChatResponse } from "../stream/streamChatResponse.js";
-import { escapeEvents } from "../util/cli.js";
 import { logger } from "../util/logger.js";
 
 /**
@@ -16,6 +15,7 @@ export interface SubAgentExecutionOptions {
   agent: ModelServiceState;
   prompt: string;
   parentSessionId: string;
+  /** Aborted when the turn that started the child is interrupted */
   abortController: AbortController;
   onOutputUpdate?: (output: string) => void;
 }
@@ -25,8 +25,11 @@ export interface SubAgentExecutionOptions {
  */
 export interface SubAgentResult {
   success: boolean;
+  /** The answer; when interrupted, the text the child had written */
   response: string;
   error?: string;
+  /** The turn was interrupted while the child ran */
+  interrupted?: boolean;
 }
 
 /**
@@ -132,24 +135,11 @@ export async function executeSubAgent(
       },
     ] as ChatHistoryItem[];
 
-    const escapeHandler = () => {
-      abortController.abort();
-      chatHistory.push({
-        message: {
-          role: "user",
-          content: "Subagent execution was cancelled by the user.",
-        },
-        contextItems: [],
-      });
-    };
-
-    escapeEvents.on("user-escape", escapeHandler);
-
     try {
       let accumulatedOutput = "";
 
       // Execute the chat stream with child session
-      await streamChatResponse(
+      const answer = await streamChatResponse(
         chatHistory,
         model,
         llmApi,
@@ -173,6 +163,12 @@ export async function executeSubAgent(
         childPermissions,
       );
 
+      // An interrupted stream returns what the child had written so far
+      if (abortController.signal.aborted) {
+        logger.debug("Subagent execution interrupted", { agent: model?.name });
+        return { success: false, response: answer ?? "", interrupted: true };
+      }
+
       // The last message (mostly) contains the important output to be submitted back to the main agent
       const lastMessage = chatHistory.at(-1);
       const response =
@@ -190,10 +186,6 @@ export async function executeSubAgent(
         response,
       };
     } finally {
-      if (escapeHandler) {
-        escapeEvents.removeListener("user-escape", escapeHandler);
-      }
-
       // Restore original system message function
       if (services.systemMessage && originalGetSystemMessage) {
         services.systemMessage.getSystemMessage = originalGetSystemMessage;
@@ -214,6 +206,7 @@ export async function executeSubAgent(
       success: false,
       response: "",
       error: error.message,
+      interrupted: abortController.signal.aborted,
     };
   }
 }
