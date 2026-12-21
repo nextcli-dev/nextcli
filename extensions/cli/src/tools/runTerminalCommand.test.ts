@@ -33,6 +33,21 @@ describe("runTerminalCommandTool", () => {
       expect(result.trim()).toBe(expectedOutput);
     });
 
+    // Into the run's own history: a subagent's Bash never writes the main
+    // session's
+    it("shows the output so far through its run context", async () => {
+      const showOutput = vi.fn();
+
+      await runTerminalCommandTool.run(
+        { command: "echo LIVE-OUTPUT" },
+        { toolCallId: "call_1", parallelToolCallCount: 1, showOutput },
+      );
+
+      expect(showOutput).toHaveBeenCalledWith(
+        expect.stringContaining("LIVE-OUTPUT"),
+      );
+    });
+
     it("should get current directory", async () => {
       let command: string;
 

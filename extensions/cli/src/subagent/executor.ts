@@ -4,6 +4,7 @@ import type { ChatHistoryItem } from "core";
 import type { ToolPermissions } from "../permissions/types.js";
 import { services } from "../services/index.js";
 import { ModelServiceState } from "../services/types.js";
+import type { ChildRun } from "../stream/runHistory.js";
 import { readSessionPermissions } from "../stream/streamChatResponse.helpers.js";
 import { streamChatResponse } from "../stream/streamChatResponse.js";
 import { logger } from "../util/logger.js";
@@ -102,28 +103,11 @@ export async function executeSubAgent(
       };
     };
 
-    // Build agent system message
-    const systemMessage = await buildAgentSystemMessage(subAgent, services);
-
-    // Store original system message function
-    const originalGetSystemMessage = services.systemMessage?.getSystemMessage;
-
-    // Store original ChatHistoryService ready state
-    const chatHistorySvc = services.chatHistory;
-    const originalIsReady =
-      chatHistorySvc && typeof chatHistorySvc.isReady === "function"
-        ? chatHistorySvc.isReady
-        : undefined;
-
-    // Override system message for this execution
-    if (services.systemMessage) {
-      services.systemMessage.getSystemMessage = async () => systemMessage;
-    }
-
-    // Temporarily disable ChatHistoryService to prevent it from interfering with child session
-    if (chatHistorySvc && originalIsReady) {
-      chatHistorySvc.isReady = () => false;
-    }
+    // The child runs on its own history and system prompt: nothing it does
+    // reaches the main session's history service
+    const child: ChildRun = {
+      systemMessage: await buildAgentSystemMessage(subAgent, services),
+    };
 
     const chatHistory = [
       {
@@ -135,67 +119,57 @@ export async function executeSubAgent(
       },
     ] as ChatHistoryItem[];
 
-    try {
-      let accumulatedOutput = "";
+    let accumulatedOutput = "";
 
-      // Execute the chat stream with child session
-      const answer = await streamChatResponse(
-        chatHistory,
-        model,
-        llmApi,
-        abortController,
-        {
-          onContent: (content: string) => {
-            accumulatedOutput += content;
-            if (onOutputUpdate) {
-              onOutputUpdate(accumulatedOutput);
-            }
-          },
-          onToolResult: (result: string) => {
-            // todo: skip tool outputs - show tool names and params
-            accumulatedOutput += `\n\n${result}`;
-            if (onOutputUpdate) {
-              onOutputUpdate(accumulatedOutput);
-            }
-          },
+    // Execute the chat stream with child session
+    const answer = await streamChatResponse(
+      chatHistory,
+      model,
+      llmApi,
+      abortController,
+      {
+        onContent: (content: string) => {
+          accumulatedOutput += content;
+          if (onOutputUpdate) {
+            onOutputUpdate(accumulatedOutput);
+          }
         },
-        false, // Not compacting
-        childPermissions,
-      );
+        onToolResult: (result: string) => {
+          // todo: skip tool outputs - show tool names and params
+          accumulatedOutput += `\n\n${result}`;
+          if (onOutputUpdate) {
+            onOutputUpdate(accumulatedOutput);
+          }
+        },
+      },
+      false, // Not compacting
+      childPermissions,
+      undefined,
+      child,
+    );
 
-      // An interrupted stream returns what the child had written so far
-      if (abortController.signal.aborted) {
-        logger.debug("Subagent execution interrupted", { agent: model?.name });
-        return { success: false, response: answer ?? "", interrupted: true };
-      }
-
-      // The last message (mostly) contains the important output to be submitted back to the main agent
-      const lastMessage = chatHistory.at(-1);
-      const response =
-        typeof lastMessage?.message?.content === "string"
-          ? lastMessage.message.content
-          : "";
-
-      logger.debug("Subagent execution completed", {
-        agent: model?.name,
-        responseLength: response.length,
-      });
-
-      return {
-        success: true,
-        response,
-      };
-    } finally {
-      // Restore original system message function
-      if (services.systemMessage && originalGetSystemMessage) {
-        services.systemMessage.getSystemMessage = originalGetSystemMessage;
-      }
-
-      // Restore original ChatHistoryService ready state
-      if (chatHistorySvc && originalIsReady) {
-        chatHistorySvc.isReady = originalIsReady;
-      }
+    // An interrupted stream returns what the child had written so far
+    if (abortController.signal.aborted) {
+      logger.debug("Subagent execution interrupted", { agent: model?.name });
+      return { success: false, response: answer ?? "", interrupted: true };
     }
+
+    // The last message (mostly) contains the important output to be submitted back to the main agent
+    const lastMessage = chatHistory.at(-1);
+    const response =
+      typeof lastMessage?.message?.content === "string"
+        ? lastMessage.message.content
+        : "";
+
+    logger.debug("Subagent execution completed", {
+      agent: model?.name,
+      responseLength: response.length,
+    });
+
+    return {
+      success: true,
+      response,
+    };
   } catch (error: any) {
     logger.error("Subagent execution failed", {
       agent: subAgent.model?.name,

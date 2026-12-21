@@ -1,17 +1,51 @@
 import type { ModelConfig } from "@nextcli/config-yaml";
 import {
   anthropicRequestThinkingBudget,
+  type BaseLlmApi,
   buildModelControlFields,
 } from "@nextcli/openai-adapters";
-import type { ToolStatus } from "core/index.js";
-import type { ChatCompletionCreateParamsStreaming } from "openai/resources.mjs";
+import type { ChatHistoryItem, ToolStatus } from "core/index.js";
+import type {
+  ChatCompletionCreateParamsStreaming,
+  ChatCompletionTool,
+} from "openai/resources.mjs";
 
+import type { CheckpointState } from "../checkpoint/state.js";
 import { ToolCallPreview } from "../tools/types.js";
 import {
   getModelControlsFor,
   requestControlSettings,
   modelIdentity,
 } from "../util/modelSettings.js";
+
+/** One model call of the agent loop */
+export interface ProcessStreamingResponseOptions {
+  chatHistory: ChatHistoryItem[];
+  model: ModelConfig;
+  llmApi: BaseLlmApi;
+  abortController: AbortController;
+  callbacks?: StreamCallbacks;
+  isHeadless?: boolean;
+  tools?: ChatCompletionTool[];
+  systemMessage: string;
+  /** Overrides the model's max_tokens for this call */
+  maxTokens?: number;
+  /** Turns thinking off for this call, for a model that can */
+  thinkingOff?: boolean;
+  /**
+   * A summary request, already fitted by compactChatHistory. It is sent whole
+   * or fails: fitting it again would keep the instruction as the newest turn
+   * and drop the conversation.
+   */
+  isCompacting?: boolean;
+  /**
+   * Checkpoint compaction's state for this conversation: a kept call records
+   * the provider's count of its request in it
+   */
+  checkpoint?: CheckpointState;
+  /** The background preparation this summary call makes, for the trace */
+  preparation?: string;
+}
 
 export interface StreamCallbacks {
   onContent?: (content: string) => void;

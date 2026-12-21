@@ -10,6 +10,7 @@ import { applyChatCompletionToolOverrides } from "../tools/applyToolOverrides.js
 import { logger } from "../util/logger.js";
 
 import { getRequestTools } from "./handleToolCalls.js";
+import type { ChildRun } from "./runHistory.js";
 
 /**
  * The tools a normal request carries, with the model's overrides. Compaction
@@ -39,8 +40,8 @@ export interface Prefix {
  * the permission policies builds them again, and so does a change to the
  * MCP tools (a server that finishes connecting, drops or restarts). A
  * subagent's permissions are derived from the session's, so the session's
- * state is the key for both. A rebuild that gives the same bytes still
- * hits the provider's cache.
+ * state is the key for both; its system message is its own. A rebuild that
+ * gives the same bytes still hits the provider's cache.
  *
  * A compaction's summary request is given the turn's prefix, which the
  * summary was fit to, and sends it as it is: the cache it reads is the
@@ -51,6 +52,7 @@ export function turnPrefix(turn: {
   isHeadless: boolean;
   getPermissions?: ToolPermissionsSource;
   given?: Prefix;
+  child?: ChildRun;
 }): () => Promise<Prefix> {
   const { given } = turn;
   if (given) {
@@ -73,7 +75,8 @@ export function turnPrefix(turn: {
         permissions,
         mcp,
         systemMessage:
-          await services.systemMessage.getSystemMessage(currentMode),
+          turn.child?.systemMessage ??
+          (await services.systemMessage.getSystemMessage(currentMode)),
         tools: await requestTools(
           turn.model,
           turn.isHeadless,

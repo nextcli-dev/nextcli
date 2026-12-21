@@ -14,6 +14,7 @@ vi.mock("../services/index.js", () => ({
       isReady: vi.fn(),
       addAssistantMessage: vi.fn(),
       addToolResult: vi.fn(),
+      updateToolStatus: vi.fn(),
       addHistoryItem: vi.fn(),
       getHistory: vi.fn(() => []),
     },
@@ -200,6 +201,7 @@ describe("handleToolCalls - duplicate tool_result prevention", () => {
       true,
       undefined,
       getPermissions,
+      expect.any(Function),
     );
   });
 
@@ -643,8 +645,8 @@ describe("handleToolCalls - loop guards", () => {
   });
 });
 
-// A subagent keeps its steps in its own history: the main session's history
-// service is not ready while it runs (subagent/executor.ts)
+// A subagent keeps its steps in its own history. The main session's history
+// service stays ready beside it, and is never written.
 describe("handleToolCalls - a subagent's own history", () => {
   const call = (id: string, filepath: string) => ({
     id,
@@ -663,11 +665,29 @@ describe("handleToolCalls - a subagent's own history", () => {
     content,
     status,
   });
+  // As executeStreamedToolCalls does: each result goes to the writer it is
+  // given as it comes
+  const executesWith = (
+    results: ToolResultWithStatus[],
+    hasRejection = false,
+  ) =>
+    mockExecute.mockImplementation(async (...args) => {
+      const writeResult = args[5]!;
+      for (const r of results) {
+        writeResult(r.tool_call_id, r.status, String(r.content));
+      }
+      return { hasRejection, chatHistoryEntries: results };
+    });
+  const expectSessionUntouched = () => {
+    expect(services.chatHistory.addAssistantMessage).not.toHaveBeenCalled();
+    expect(services.chatHistory.addToolResult).not.toHaveBeenCalled();
+    expect(services.chatHistory.updateToolStatus).not.toHaveBeenCalled();
+  };
   let chatHistory: ChatHistoryItem[];
 
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(services.chatHistory.isReady).mockReturnValue(false);
+    vi.mocked(services.chatHistory.isReady).mockReturnValue(true);
     vi.mocked(services.chatHistory.getHistory).mockReturnValue([]);
     mockPreprocess.mockImplementation(async (_headless, toolCalls) => ({
       preprocessedCalls: toolCalls as any,
@@ -680,14 +700,11 @@ describe("handleToolCalls - a subagent's own history", () => {
   });
 
   it("sends each tool result back to the subagent, not 'Tool cancelled'", async () => {
-    mockExecute.mockResolvedValue({
-      hasRejection: false,
-      chatHistoryEntries: [
-        result("call-a", "contents of a.ts", "done"),
-        result("call-b", "Error executing tool Read: no b.ts", "errored"),
-        result("call-c", "Canceled: the session was interrupted", "canceled"),
-      ],
-    });
+    executesWith([
+      result("call-a", "contents of a.ts", "done"),
+      result("call-b", "Error executing tool Read: no b.ts", "errored"),
+      result("call-c", "Canceled: the session was interrupted", "canceled"),
+    ]);
 
     await handleToolCalls({
       toolCalls: [
@@ -699,6 +716,7 @@ describe("handleToolCalls - a subagent's own history", () => {
       content: "",
       callbacks: undefined,
       isHeadless: false,
+      ownHistory: true,
     });
 
     const states = chatHistory[1].toolCallStates!;
@@ -715,17 +733,17 @@ describe("handleToolCalls - a subagent's own history", () => {
       "Error executing tool Read: no b.ts",
       "Canceled: the session was interrupted",
     ]);
-    expect(services.chatHistory.addToolResult).not.toHaveBeenCalled();
+    expectSessionUntouched();
   });
 
   it("keeps the results when a headless refusal ends the step", async () => {
-    mockExecute.mockResolvedValue({
-      hasRejection: true,
-      chatHistoryEntries: [
+    executesWith(
+      [
         result("call-a", "contents of a.ts", "done"),
         result("call-b", "Permission denied", "canceled"),
       ],
-    });
+      true,
+    );
 
     const endsEarly = await handleToolCalls({
       toolCalls: [call("call-a", "a.ts"), call("call-b", "b.ts")],
@@ -733,17 +751,19 @@ describe("handleToolCalls - a subagent's own history", () => {
       content: "",
       callbacks: undefined,
       isHeadless: true,
+      ownHistory: true,
     });
 
     expect(endsEarly).toBe(true);
     expect(
       chatHistory[1].toolCallStates!.map((ts) => ts.output?.[0]?.content),
     ).toEqual(["contents of a.ts", "Permission denied"]);
+    expectSessionUntouched();
   });
 
-  // The results still reach the main session's history service by id, so a
-  // subagent call must not take an id the main session already has (#12626)
-  it("gives a call that reuses a main session id a fresh id", async () => {
+  // Providers reuse ids (#12626): the child's results go to its own step, so
+  // the main session's result for the same id stays as it was
+  it("leaves the main session alone when a call reuses one of its ids", async () => {
     vi.mocked(services.chatHistory.getHistory).mockReturnValue([
       {
         message: {
@@ -760,32 +780,23 @@ describe("handleToolCalls - a subagent's own history", () => {
         contextItems: [],
       },
     ]);
-    const toolCalls = [call("call_1", "b.ts")];
-    mockExecute.mockImplementation(async (calls) => ({
-      hasRejection: false,
-      chatHistoryEntries: calls.map((c) =>
-        result(c.id, "contents of b.ts", "done"),
-      ),
-    }));
+    executesWith([result("call_1", "contents of b.ts", "done")]);
 
     await handleToolCalls({
-      toolCalls,
+      toolCalls: [call("call_1", "b.ts")],
       chatHistory,
       content: "",
       callbacks: undefined,
       isHeadless: false,
+      ownHistory: true,
     });
 
-    const newId = toolCalls[0].id;
-    expect(newId).not.toBe("call_1");
-    expect(chatHistory[1].message).toMatchObject({
-      toolCalls: [{ id: newId }],
-    });
     expect(chatHistory[1].toolCallStates![0]).toMatchObject({
-      toolCallId: newId,
+      toolCallId: "call_1",
       status: "done",
+      output: [{ content: "contents of b.ts" }],
     });
-    expect(services.chatHistory.addAssistantMessage).not.toHaveBeenCalled();
+    expectSessionUntouched();
   });
 });
 

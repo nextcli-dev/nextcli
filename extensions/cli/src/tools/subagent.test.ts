@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { services } from "../services/index.js";
 import { serviceContainer } from "../services/ServiceContainer.js";
 import { executeSubAgent } from "../subagent/executor.js";
 import { getAgentNames, getSubagent } from "../subagent/get-agents.js";
@@ -95,13 +94,14 @@ describe("subagentTool", () => {
     } as any);
 
     const tool = await subagentTool();
+    const showOutput = vi.fn();
 
     const result = await tool.run(
       {
         prompt: "Subagent prompt",
         subagent_name: "code-agent",
       },
-      { toolCallId: "tool-call-id", parallelToolCallCount: 1 },
+      { toolCallId: "tool-call-id", parallelToolCallCount: 1, showOutput },
     );
 
     expect(vi.mocked(executeSubAgent)).toHaveBeenCalledTimes(1);
@@ -111,12 +111,9 @@ describe("subagentTool", () => {
     expect(options.parentSessionId).toBe("parent-session-id");
     expect(typeof options.onOutputUpdate).toBe("function");
 
+    // The child's progress shows on the Subagent call, in the main session
     options.onOutputUpdate?.("partial-output");
-    expect(vi.mocked(services.chatHistory.addToolResult)).toHaveBeenCalledWith(
-      "tool-call-id",
-      "partial-output",
-      "calling",
-    );
+    expect(showOutput).toHaveBeenCalledWith("partial-output");
 
     expect(result).toBe(
       "subagent-output\n<task_metadata>\nstatus: completed\n</task_metadata>",

@@ -1,9 +1,4 @@
-import type {
-  ChatHistoryItem,
-  Reasoning,
-  ToolCallState,
-  ToolStatus,
-} from "core/index.js";
+import type { ChatHistoryItem, Reasoning, ToolCallState } from "core/index.js";
 import { generateOpenAIToolCallId } from "core/tools/systemMessageTools/systemToolUtils.js";
 import { stripImages } from "core/util/messageContent.js";
 import { createHistoryItem } from "core/util/messageConversion.js";
@@ -11,7 +6,6 @@ import { createHistoryItem } from "core/util/messageConversion.js";
 import { isToolOffered } from "src/permissions/permissionChecker.js";
 
 import type { ToolPermissionsSource } from "../permissions/types.js";
-import { services } from "../services/index.js";
 import {
   convertToolToChatCompletionTool,
   getAllAvailableTools,
@@ -20,12 +14,12 @@ import {
 import { logger } from "../util/logger.js";
 
 import { getAgentLoopLimits, toolCallFingerprint } from "./agentLoopLimits.js";
+import { sessionHistory, writeToSession, writeToStep } from "./runHistory.js";
 import {
   capToolResult,
   executeStreamedToolCalls,
   preprocessStreamedToolCalls,
   readSessionPermissions,
-  type ToolResultWithStatus,
 } from "./streamChatResponse.helpers.js";
 import { StreamCallbacks } from "./streamChatResponse.types.js";
 import { endsAtRefusal } from "./turnContinuation.js";
@@ -48,6 +42,8 @@ interface HandleToolCallsOptions {
    * the history as the next request will start
    */
   onStepAdded?: (history: ChatHistoryItem[]) => void;
+  /** The run keeps its steps in its own history: a subagent's */
+  ownHistory?: boolean;
 }
 
 function hasReasoning(reasoning: Reasoning | undefined): boolean {
@@ -107,51 +103,6 @@ function rewriteCollidingToolCallIds(
 }
 
 /**
- * A subagent keeps its steps in its own history, but its tool results still
- * reach the main session's history service by id. So its calls must not take
- * an id the main session already has, or a result would overwrite one of the
- * main session's.
- */
-function mainSessionToolCallIds(): string[] {
-  const chatHistorySvc = services.chatHistory;
-  if (typeof chatHistorySvc?.getHistory !== "function") return [];
-  return getPriorToolCalls(chatHistorySvc.getHistory()).map((tc) => tc.id);
-}
-
-/**
- * Records a tool's result on a step that is kept outside the history service
- * (a subagent's own history)
- */
-function setLocalToolResult(
-  toolCallStates: ToolCallState[],
-  toolCallId: string,
-  status: ToolStatus,
-  content: string,
-): void {
-  const toolState = toolCallStates.find((ts) => ts.toolCallId === toolCallId);
-  if (!toolState) return;
-  toolState.status = status;
-  toolState.output = [
-    { content, name: "Tool Result", description: "Tool execution result" },
-  ];
-}
-
-/** Records executed tools' results on a step kept outside the history service */
-function setLocalToolResults(
-  toolCallStates: ToolCallState[],
-  results: ToolResultWithStatus[],
-): void {
-  for (const result of results) {
-    setLocalToolResult(
-      toolCallStates,
-      result.tool_call_id,
-      result.status,
-      stripImages(result.content) || "",
-    );
-  }
-}
-
-/**
  * Finds calls that repeat the same tool with the same arguments more than
  * maxIdenticalToolCalls times in a row (#12702), counting earlier turns.
  */
@@ -191,15 +142,14 @@ export async function handleToolCalls(
     signal,
     getPermissions,
     onStepAdded,
+    ownHistory,
   } = options;
-  const chatHistorySvc = services.chatHistory;
-  const useService =
-    typeof chatHistorySvc?.isReady === "function" && chatHistorySvc.isReady();
+  const chatHistorySvc = sessionHistory(ownHistory);
   if (toolCalls.length === 0) {
     // A reply can be reasoning only. It's stored so it shows and survives
     // /resume; it isn't sent back (see convertFromUnifiedHistory)
     if (content || hasReasoning(reasoning)) {
-      if (useService) {
+      if (chatHistorySvc) {
         // Service-driven: write assistant message via service
         chatHistorySvc.addAssistantMessage(
           content,
@@ -223,15 +173,14 @@ export async function handleToolCalls(
   }
 
   const history =
-    useService && typeof chatHistorySvc.getHistory === "function"
+    chatHistorySvc && typeof chatHistorySvc.getHistory === "function"
       ? chatHistorySvc.getHistory()
       : chatHistory;
   const priorToolCalls = getPriorToolCalls(history);
-  const takenIds = new Set(priorToolCalls.map((tc) => tc.id));
-  if (!useService) {
-    mainSessionToolCallIds().forEach((id) => takenIds.add(id));
-  }
-  rewriteCollidingToolCallIds(toolCalls, takenIds);
+  rewriteCollidingToolCallIds(
+    toolCalls,
+    new Set(priorToolCalls.map((tc) => tc.id)),
+  );
   const repeatedCallIds = findRepeatedToolCalls(
     toolCalls,
     priorToolCalls.map((tc) => tc.fingerprint),
@@ -267,7 +216,7 @@ export async function handleToolCalls(
     })),
   };
 
-  if (useService) {
+  if (chatHistorySvc) {
     // Important: pass ChatCompletion-style toolCalls, not internal ToolCall[]
     chatHistorySvc.addAssistantMessage(
       assistantMessage.content || "",
@@ -285,7 +234,11 @@ export async function handleToolCalls(
       reasoning,
     });
   }
-  onStepAdded?.(useService ? chatHistorySvc.getHistory() : chatHistory);
+  onStepAdded?.(chatHistorySvc ? chatHistorySvc.getHistory() : chatHistory);
+  // The results go where the step is: the session, or the run's own history
+  const writeResult = chatHistorySvc
+    ? writeToSession
+    : writeToStep(toolCallStates);
 
   // Cancel calls that repeat the same tool with the same arguments, so a
   // model stuck in a loop gets told instead of re-running the tool
@@ -295,11 +248,7 @@ export async function handleToolCalls(
     logger.warn("Canceling repeated tool call", { name: tc.name });
     callbacks?.onToolStart?.(tc.name, tc.arguments);
     callbacks?.onToolResult?.(message, tc.name, "canceled");
-    if (useService) {
-      chatHistorySvc.addToolResult(tc.id, message, "canceled");
-    } else {
-      setLocalToolResult(toolCallStates, tc.id, "canceled", message);
-    }
+    writeResult(tc.id, "canceled", message);
   }
 
   // Preprocess, then run, the tool calls. The calls after one that runs alone
@@ -314,36 +263,23 @@ export async function handleToolCalls(
     // Add any preprocessing errors to the toolCallStates on the assistant message
     // (NOT as separate history items, which would cause duplicate tool_result messages)
     errorChatEntries.forEach((errorEntry) => {
-      const errorContent = capToolResult(stripImages(errorEntry.content) || "");
-      if (useService) {
-        chatHistorySvc.addToolResult(
-          errorEntry.tool_call_id,
-          errorContent,
-          "errored",
-        );
-      } else {
-        setLocalToolResult(
-          toolCallStates,
-          errorEntry.tool_call_id,
-          "errored",
-          errorContent,
-        );
-      }
+      writeResult(
+        errorEntry.tool_call_id,
+        "errored",
+        capToolResult(stripImages(errorEntry.content) || ""),
+      );
     });
 
-    // Execute the valid preprocessed tool calls. executeStreamedToolCalls
-    // writes each result to the history service itself; a step kept outside
-    // the service gets them here, before a refusal can end the turn.
+    // Execute the valid preprocessed tool calls. Each result is written
+    // as it comes, before a refusal can end the turn.
     const executed = await executeStreamedToolCalls(
       preprocessedCalls,
       callbacks,
       isHeadless,
       signal,
       getPermissions,
+      writeResult,
     );
-    if (!useService) {
-      setLocalToolResults(toolCallStates, executed.chatHistoryEntries);
-    }
     hasRejection ||= executed.hasRejection;
     pending = deferredCalls;
   }

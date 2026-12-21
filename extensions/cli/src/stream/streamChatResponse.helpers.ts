@@ -31,11 +31,7 @@ import {
   ToolPermissions,
   ToolPermissionsSource,
 } from "../permissions/types.js";
-import {
-  SERVICE_NAMES,
-  serviceContainer,
-  services,
-} from "../services/index.js";
+import { SERVICE_NAMES, serviceContainer } from "../services/index.js";
 import { trackSessionUsage } from "../session.js";
 import { telemetryService } from "../telemetry/telemetryService.js";
 import {
@@ -64,6 +60,11 @@ import {
   recordPriceSource,
   wrapUpMessage,
 } from "./agentLoopLimits.js";
+import {
+  sessionHistory,
+  type ToolResultWriter,
+  writeToSession,
+} from "./runHistory.js";
 import {
   getCompletionOptions,
   StreamCallbacks,
@@ -1013,14 +1014,18 @@ export async function preprocessStreamedToolCalls(
  * @param preprocessedCalls - The preprocessed tool calls ready for execution
  * @param callbacks - Optional callbacks for notifying of events
  * @param getPermissions - The permissions the calls are checked against
+ * @param writeResult - Where each call's status and result go as they come:
+ * the main session's history service by default, or a subagent's own step
  * @returns - Chat history entries with tool results and status information
  */
+// eslint-disable-next-line max-params
 export async function executeStreamedToolCalls(
   preprocessedCalls: PreprocessedToolCall[],
   callbacks?: StreamCallbacks,
   isHeadless?: boolean,
   signal?: AbortSignal,
   getPermissions: ToolPermissionsSource = readSessionPermissions,
+  writeResult: ToolResultWriter = writeToSession,
 ): Promise<{
   hasRejection: boolean;
   chatHistoryEntries: ToolResultWithStatus[];
@@ -1058,10 +1063,7 @@ export async function executeStreamedToolCalls(
       status: "canceled",
     });
     callbacks?.onToolResult?.(message, call.name, "canceled");
-    // Immediate service update for UI feedback
-    try {
-      services.chatHistory.addToolResult(call.id, message, "canceled");
-    } catch {}
+    writeResult(call.id, "canceled", message);
     hasRejection = true;
   };
 
@@ -1119,9 +1121,7 @@ export async function executeStreamedToolCalls(
       }
 
       // Immediately mark as calling for instant UI feedback
-      try {
-        services.chatHistory.updateToolStatus(call.id, "calling");
-      } catch {}
+      writeResult(call.id, "calling");
 
       // Start execution immediately for approved calls
       const execution = (async () => {
@@ -1135,6 +1135,7 @@ export async function executeStreamedToolCalls(
             await executeToolCall(call, {
               parallelToolCallCount,
               signal,
+              showOutput: (output) => writeResult(call.id, "calling", output),
             }),
           );
           const entry: ToolResultWithStatus = {
@@ -1145,14 +1146,7 @@ export async function executeStreamedToolCalls(
           };
           entriesByIndex.set(index, entry);
           callbacks?.onToolResult?.(toolResult, call.name, "done");
-          // Immediate service update for UI feedback
-          try {
-            services.chatHistory.addToolResult(
-              call.id,
-              String(toolResult),
-              "done",
-            );
-          } catch {}
+          writeResult(call.id, "done", toolResult);
         } catch (error) {
           // Interrupted between approval and the tool starting
           if (error instanceof ToolInterruptedError) {
@@ -1175,14 +1169,7 @@ export async function executeStreamedToolCalls(
             status: "errored",
           });
           callbacks?.onToolError?.(errorMessage, call.name);
-          // Immediate service update for UI feedback
-          try {
-            services.chatHistory.addToolResult(
-              call.id,
-              errorMessage as string,
-              "errored",
-            );
-          } catch {}
+          writeResult(call.id, "errored", errorMessage);
         }
       })();
       if (call.tool.runsAlone) {
@@ -1208,13 +1195,7 @@ export async function executeStreamedToolCalls(
       });
       callbacks?.onToolError?.(errorMessage, call.name);
       // Treat permission errors like execution errors but do not stop the batch
-      try {
-        services.chatHistory.addToolResult(
-          call.id,
-          errorMessage as string,
-          "errored",
-        );
-      } catch {}
+      writeResult(call.id, "errored", errorMessage);
     }
   }
 
@@ -1231,16 +1212,15 @@ export async function executeStreamedToolCalls(
   };
 }
 
-// Adds a user message through ChatHistoryService when it is available
+// Adds a user message to the run's history: the main session's through
+// ChatHistoryService, a run's own in place
 export function addUserMessage(
   chatHistory: ChatHistoryItem[],
   content: string,
+  ownHistory = false,
 ): ChatHistoryItem[] {
-  const chatHistorySvc = services.chatHistory;
-  if (
-    typeof chatHistorySvc?.isReady === "function" &&
-    chatHistorySvc.isReady()
-  ) {
+  const chatHistorySvc = sessionHistory(ownHistory);
+  if (chatHistorySvc) {
     chatHistorySvc.addUserMessage(content);
     return chatHistorySvc.getHistory();
   }
@@ -1269,22 +1249,16 @@ export function updateFinalResponse(
   return currentFinalResponse;
 }
 
-// Helper function to refresh chat history from service
+// The main session's history from the service; a run that keeps its own
+// history goes on with it
 export function refreshChatHistoryFromService(
   chatHistory: ChatHistoryItem[],
-  isCompacting: boolean,
+  ownHistory: boolean,
 ): ChatHistoryItem[] {
-  const chatHistorySvc = services.chatHistory;
-  if (
-    typeof chatHistorySvc?.isReady === "function" &&
-    chatHistorySvc.isReady()
-  ) {
+  const chatHistorySvc = sessionHistory(ownHistory);
+  if (chatHistorySvc) {
     try {
-      // use chat history from params when isCompacting is true
-      // otherwise use the full history
-      if (!isCompacting) {
-        return chatHistorySvc.getHistory();
-      }
+      return chatHistorySvc.getHistory();
     } catch {}
   }
   return chatHistory;
@@ -1296,6 +1270,7 @@ export function refreshChatHistoryFromService(
 export function applyTurnLimit(
   budget: AgentLoopBudget,
   chatHistory: ChatHistoryItem[],
+  ownHistory = false,
 ): { wrapUp: LimitWrapUp | undefined; chatHistory: ChatHistoryItem[] } {
   const wrapUp = budget.nextTurn();
   if (wrapUp?.stop) {
@@ -1304,7 +1279,7 @@ export function applyTurnLimit(
   return {
     wrapUp,
     chatHistory: wrapUp
-      ? addUserMessage(chatHistory, wrapUpMessage(wrapUp))
+      ? addUserMessage(chatHistory, wrapUpMessage(wrapUp), ownHistory)
       : chatHistory,
   };
 }

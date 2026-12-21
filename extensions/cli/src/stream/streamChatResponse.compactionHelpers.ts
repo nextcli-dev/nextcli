@@ -5,13 +5,13 @@ import type { ChatCompletionTool } from "openai/resources/chat/completions.mjs";
 
 import { isCheckpointMode } from "../checkpoint/mode.js";
 import type { CheckpointState } from "../checkpoint/state.js";
-import { services } from "../services/index.js";
 import { updateSessionHistory } from "../session.js";
 import { ToolCall } from "../tools/index.js";
 import { logger } from "../util/logger.js";
 import { validateContextLength } from "../util/tokenizer.js";
 
 import type { AgentLoopBudget } from "./agentLoopLimits.js";
+import { sessionHistory } from "./runHistory.js";
 import { handleAutoCompaction } from "./streamChatResponse.autoCompaction.js";
 import { StreamCallbacks } from "./streamChatResponse.types.js";
 import {
@@ -33,6 +33,8 @@ export interface CompactionHelperOptions {
   budget?: AgentLoopBudget;
   /** Checkpoint mode: the run's anchor and engine state */
   checkpoint?: CheckpointState;
+  /** The run keeps its own history: a subagent's */
+  ownHistory?: boolean;
 }
 
 /**
@@ -51,15 +53,6 @@ const nextAfterSummary = (): ChatHistoryItem[] => [
   },
 ];
 
-/** The history service, when the current run has one */
-function historyService() {
-  const chatHistorySvc = services.chatHistory;
-  return typeof chatHistorySvc?.isReady === "function" &&
-    chatHistorySvc.isReady()
-    ? chatHistorySvc
-    : undefined;
-}
-
 /**
  * Makes a compacted history the conversation: writes it to the history
  * service when there is one, then, after a summary of everything, adds the
@@ -74,8 +67,9 @@ function commitCompacted(
   noticesFrom: number,
   /** How many of the newest messages a checkpoint kept after its summary */
   keptMessages: number | undefined,
+  ownHistory: boolean | undefined,
 ): ChatHistoryItem[] {
-  const chatHistorySvc = historyService();
+  const chatHistorySvc = sessionHistory(ownHistory);
   let base = compacted;
   if (chatHistorySvc) {
     // A headless run saves the session only at the end of a turn, so the
@@ -91,12 +85,12 @@ function commitCompacted(
     chatHistorySvc.setHistory([...compacted, ...notices]);
     base = chatHistorySvc.getHistory();
   }
-  return keptMessages ? base : resumeAfterCompaction(base);
+  return keptMessages ? base : resumeAfterCompaction(base, ownHistory);
 }
 
 /** Where the notices a compaction is about to add will start */
-function historyLength(): number {
-  return historyService()?.getHistory().length ?? 0;
+function historyLength(ownHistory: boolean | undefined): number {
+  return sessionHistory(ownHistory)?.getHistory().length ?? 0;
 }
 
 /**
@@ -122,7 +116,7 @@ export async function handlePreApiCompaction(
     return { chatHistory, wasCompacted: false };
   }
 
-  const noticesFrom = historyLength();
+  const noticesFrom = historyLength(options.ownHistory);
   const {
     wasCompacted,
     chatHistory: preCompactHistory,
@@ -148,6 +142,7 @@ export async function handlePreApiCompaction(
         preCompactHistory,
         noticesFrom,
         keptMessages,
+        options.ownHistory,
       ),
       wasCompacted: true,
     };
@@ -184,11 +179,8 @@ export async function handlePostToolValidation(
   }
 
   // Get updated history after tool execution
-  const chatHistorySvc = services.chatHistory;
-  if (
-    typeof chatHistorySvc?.isReady === "function" &&
-    chatHistorySvc.isReady()
-  ) {
+  const chatHistorySvc = sessionHistory(options.ownHistory);
+  if (chatHistorySvc) {
     chatHistory = chatHistorySvc.getHistory();
   }
 
@@ -209,7 +201,7 @@ export async function handlePostToolValidation(
     });
 
     // Force compaction (compaction now accounts for system message during pruning)
-    const noticesFrom = historyLength();
+    const noticesFrom = historyLength(options.ownHistory);
     const {
       wasCompacted,
       chatHistory: compactedHistory,
@@ -245,7 +237,12 @@ export async function handlePostToolValidation(
     // compactChatHistory already checked that this request fits
     logger.info("Compacted after tool overflow");
     return {
-      chatHistory: commitCompacted(compactedHistory, noticesFrom, keptMessages),
+      chatHistory: commitCompacted(
+        compactedHistory,
+        noticesFrom,
+        keptMessages,
+        options.ownHistory,
+      ),
       wasCompacted: true,
     };
   }
@@ -278,15 +275,12 @@ export async function handleNormalAutoCompaction(
     return { chatHistory, wasCompacted: false };
   }
 
-  const chatHistorySvc = services.chatHistory;
-  if (
-    typeof chatHistorySvc?.isReady === "function" &&
-    chatHistorySvc.isReady()
-  ) {
+  const chatHistorySvc = sessionHistory(options.ownHistory);
+  if (chatHistorySvc) {
     chatHistory = chatHistorySvc.getHistory();
   }
 
-  const noticesFrom = historyLength();
+  const noticesFrom = historyLength(options.ownHistory);
   const {
     wasCompacted,
     chatHistory: updatedChatHistory,
@@ -311,6 +305,7 @@ export async function handleNormalAutoCompaction(
         updatedChatHistory,
         noticesFrom,
         keptMessages,
+        options.ownHistory,
       ),
       wasCompacted: true,
     };
@@ -331,13 +326,13 @@ export async function handleOverflowCompaction(
   if (options.isCompacting) {
     return { chatHistory, wasCompacted: false };
   }
-  const noticesFrom = historyLength();
+  const noticesFrom = historyLength(options.ownHistory);
   const {
     wasCompacted,
     chatHistory: compacted,
     keptMessages,
   } = await handleAutoCompaction(
-    historyService()?.getHistory() ?? chatHistory,
+    sessionHistory(options.ownHistory)?.getHistory() ?? chatHistory,
     options.model,
     options.llmApi,
     {
@@ -356,7 +351,12 @@ export async function handleOverflowCompaction(
   );
   return wasCompacted
     ? {
-        chatHistory: commitCompacted(compacted, noticesFrom, keptMessages),
+        chatHistory: commitCompacted(
+          compacted,
+          noticesFrom,
+          keptMessages,
+          options.ownHistory,
+        ),
         wasCompacted,
       }
     : { chatHistory, wasCompacted: false };

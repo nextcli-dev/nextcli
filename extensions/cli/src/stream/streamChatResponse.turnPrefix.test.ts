@@ -6,7 +6,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { services } from "../services/index.js";
 
-import { getRequestTools } from "./handleToolCalls.js";
+import {
+  configureAgentLoopLimits,
+  isWrapUpMessage,
+  resetAgentLoopLimits,
+} from "./agentLoopLimits.js";
+import { getRequestTools, handleToolCalls } from "./handleToolCalls.js";
 import { streamChatResponse } from "./streamChatResponse.js";
 
 vi.mock("../compaction.js", () => ({
@@ -125,6 +130,7 @@ describe("streamChatResponse - the request prefix of a turn", () => {
     defaultCompletionOptions: { contextLength: 100_000, maxTokens: 2048 },
   } as unknown as ModelConfig;
   let requests: { system: unknown; tools: unknown }[];
+  let sent: { role: string; content: unknown }[][];
   let builds: number;
   let onRequest: (call: number) => void;
 
@@ -136,6 +142,7 @@ describe("streamChatResponse - the request prefix of a turn", () => {
     });
     mcpState.tools = [];
     requests = [];
+    sent = [];
     builds = 0;
     onRequest = () => {};
     // Each build differs, as when the agent edits AGENTS.md or adds a skill
@@ -153,10 +160,11 @@ describe("streamChatResponse - the request prefix of a turn", () => {
   // Three tool rounds, then an answer
   const llmApi = {
     chatCompletionStream: vi.fn(async function* (body: {
-      messages: { content: unknown }[];
+      messages: { role: string; content: unknown }[];
       tools?: unknown;
     }) {
       requests.push({ system: body.messages[0].content, tools: body.tools });
+      sent.push(body.messages);
       onRequest(requests.length);
       yield requests.length < 4 ? readCall() : chunk({ content: "Done" });
     }),
@@ -280,5 +288,70 @@ describe("streamChatResponse - the request prefix of a turn", () => {
       system: "The turn's system message",
       tools: undefined,
     });
+  });
+  // A subagent's run: the executor no longer swaps the session's prompt or
+  // marks its history service not ready while the child runs
+  it("sends a subagent its own system message and history, not the session's", async () => {
+    vi.mocked(services.chatHistory.getHistory).mockReturnValue(
+      convertToUnifiedHistory([{ role: "user", content: "MAIN-TASK" }]),
+    );
+
+    await streamChatResponse(
+      convertToUnifiedHistory([{ role: "user", content: "CHILD-TASK" }]),
+      model,
+      llmApi,
+      {
+        signal: { aborted: false },
+        abort: vi.fn(),
+      } as unknown as AbortController,
+      undefined,
+      false,
+      undefined,
+      undefined,
+      { systemMessage: "Child system" },
+    );
+
+    expect(new Set(requests.map((r) => r.system))).toEqual(
+      new Set(["Child system"]),
+    );
+    expect(services.systemMessage.getSystemMessage).not.toHaveBeenCalled();
+    for (const messages of sent) {
+      expect(JSON.stringify(messages)).toContain("CHILD-TASK");
+      expect(JSON.stringify(messages)).not.toContain("MAIN-TASK");
+    }
+    // Its steps go to its own history too
+    for (const [options] of vi.mocked(handleToolCalls).mock.calls) {
+      expect(options.ownHistory).toBe(true);
+    }
+  });
+
+  // A summary request is sent as it was fitted: its run's limit adds the
+  // wrap-up to the request, never to the session (with a subagent's summary,
+  // the main session's)
+  it("keeps a summary request's wrap-up out of the session", async () => {
+    configureAgentLoopLimits({ maxTurns: "1" });
+    try {
+      await streamChatResponse(
+        convertToUnifiedHistory([{ role: "user", content: "Summarize" }]),
+        model,
+        llmApi,
+        {
+          signal: { aborted: false },
+          abort: vi.fn(),
+        } as unknown as AbortController,
+        undefined,
+        true,
+        undefined,
+        { systemMessage: "The turn's system message", tools: [] },
+      ).catch(() => {});
+    } finally {
+      resetAgentLoopLimits();
+    }
+
+    expect(services.chatHistory.addUserMessage).not.toHaveBeenCalled();
+    const last = sent[0].at(-1);
+    expect(last?.role).toBe("user");
+    expect(isWrapUpMessage(String(last?.content))).toBe(true);
+    expect(JSON.stringify(sent[0])).toContain("Summarize");
   });
 });

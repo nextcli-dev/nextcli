@@ -118,10 +118,9 @@ export function beginCheckpointTurn(state: CheckpointState): void {
 /**
  * The state an agent run uses in checkpoint mode, with its per-turn limits
  * reset (a run answers one user message) unless the compaction before the
- * message already did: the main session's while its history service is in
- * use, else (a subagent runs while the executor holds the session's service
- * not ready) one of the run's own, so a subagent never moves the session's
- * anchor or limits. Undefined in legacy mode.
+ * message already did: the main session's for its own run, else one of the
+ * run's own, so a subagent never moves the session's anchor or limits.
+ * Undefined in legacy mode.
  */
 export function startCheckpointRun(
   mainSession: boolean,
