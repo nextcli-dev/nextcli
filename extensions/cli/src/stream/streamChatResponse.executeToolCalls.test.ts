@@ -7,6 +7,7 @@ import { SUBAGENT_TOOL_META } from "../subagent/index.js";
 import { ToolInterruptedError } from "../tools/toolInterruptedError.js";
 import type { PreprocessedToolCall, Tool } from "../tools/types.js";
 
+import { AgentLoopBudget } from "./agentLoopLimits.js";
 import {
   capToolResult,
   executeStreamedToolCalls,
@@ -686,5 +687,32 @@ describe("executeStreamedToolCalls for a run with its own history", () => {
       expect.any(String),
     );
     expect(services.chatHistory.addToolResult).not.toHaveBeenCalled();
+  });
+});
+
+// A Subagent call starts a child whose calls count against the run's limits
+describe("executeStreamedToolCalls and the run's limits", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(checkToolPermission).mockReturnValue({ permission: "allow" });
+  });
+
+  it("gives each tool the run's budget in its run context", async () => {
+    vi.mocked(executeToolCall).mockResolvedValue("ok");
+    const budget = new AgentLoopBudget();
+
+    await executeStreamedToolCalls(
+      [readCall("call_1")],
+      undefined,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      budget,
+    );
+
+    expect(vi.mocked(executeToolCall).mock.calls[0][1]).toMatchObject({
+      budget,
+    });
   });
 });

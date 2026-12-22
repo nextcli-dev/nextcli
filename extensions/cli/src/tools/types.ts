@@ -1,5 +1,7 @@
 import type { ToolPolicy } from "@continuedev/terminal-security";
 
+import type { AgentLoopBudget } from "../stream/agentLoopLimits.js";
+
 // JSON Schema compatible parameter definition. Nested nodes (array items, the
 // properties of an item) often have no description, as in MCP tool schemas.
 export interface ParameterSchema {
@@ -48,6 +50,8 @@ export interface ToolRunContext {
    * main session's, or a subagent's own
    */
   showOutput?: (output: string) => void;
+  /** The run's limits: a subagent the call starts counts against them */
+  budget?: AgentLoopBudget;
 }
 
 export interface Tool {

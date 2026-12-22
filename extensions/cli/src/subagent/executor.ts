@@ -4,6 +4,11 @@ import type { ChatHistoryItem } from "core";
 import type { ToolPermissions } from "../permissions/types.js";
 import { services } from "../services/index.js";
 import { ModelServiceState } from "../services/types.js";
+import {
+  type AgentLoopBudget,
+  AgentLoopLimitError,
+  type AgentLoopLimitKind,
+} from "../stream/agentLoopLimits.js";
 import type { ChildRun } from "../stream/runHistory.js";
 import { readSessionPermissions } from "../stream/streamChatResponse.helpers.js";
 import { streamChatResponse } from "../stream/streamChatResponse.js";
@@ -19,6 +24,8 @@ export interface SubAgentExecutionOptions {
   /** Aborted when the turn that started the child is interrupted */
   abortController: AbortController;
   onOutputUpdate?: (output: string) => void;
+  /** The run that starts the child: its calls count against its limits */
+  parentBudget?: AgentLoopBudget;
 }
 
 /**
@@ -31,6 +38,8 @@ export interface SubAgentResult {
   error?: string;
   /** The turn was interrupted while the child ran */
   interrupted?: boolean;
+  /** The child's run ended at the run's limit, or found no room to start */
+  limitReached?: AgentLoopLimitKind;
 }
 
 /**
@@ -62,7 +71,13 @@ async function buildAgentSystemMessage(
 export async function executeSubAgent(
   options: SubAgentExecutionOptions,
 ): Promise<SubAgentResult> {
-  const { agent: subAgent, prompt, abortController, onOutputUpdate } = options;
+  const {
+    agent: subAgent,
+    prompt,
+    abortController,
+    onOutputUpdate,
+    parentBudget,
+  } = options;
 
   try {
     logger.debug("Starting subagent execution", {
@@ -107,6 +122,7 @@ export async function executeSubAgent(
     // reaches the main session's history service
     const child: ChildRun = {
       systemMessage: await buildAgentSystemMessage(subAgent, services),
+      parentBudget,
     };
 
     const chatHistory = [
@@ -169,6 +185,7 @@ export async function executeSubAgent(
     return {
       success: true,
       response,
+      limitReached: child.limitReached,
     };
   } catch (error: any) {
     logger.error("Subagent execution failed", {
@@ -181,6 +198,9 @@ export async function executeSubAgent(
       response: "",
       error: error.message,
       interrupted: abortController.signal.aborted,
+      // The run was past its limit: no call was left for the child
+      limitReached:
+        error instanceof AgentLoopLimitError ? error.limit : undefined,
     };
   }
 }

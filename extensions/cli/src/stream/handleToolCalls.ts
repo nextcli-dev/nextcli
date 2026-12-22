@@ -13,7 +13,11 @@ import {
 } from "../tools/index.js";
 import { logger } from "../util/logger.js";
 
-import { getAgentLoopLimits, toolCallFingerprint } from "./agentLoopLimits.js";
+import {
+  type AgentLoopBudget,
+  getAgentLoopLimits,
+  toolCallFingerprint,
+} from "./agentLoopLimits.js";
 import { sessionHistory, writeToSession, writeToStep } from "./runHistory.js";
 import {
   capToolResult,
@@ -44,6 +48,8 @@ interface HandleToolCallsOptions {
   onStepAdded?: (history: ChatHistoryItem[]) => void;
   /** The run keeps its steps in its own history: a subagent's */
   ownHistory?: boolean;
+  /** The run's limits, which a subagent it starts counts against */
+  budget?: AgentLoopBudget;
 }
 
 function hasReasoning(reasoning: Reasoning | undefined): boolean {
@@ -143,6 +149,7 @@ export async function handleToolCalls(
     getPermissions,
     onStepAdded,
     ownHistory,
+    budget,
   } = options;
   const chatHistorySvc = sessionHistory(ownHistory);
   if (toolCalls.length === 0) {
@@ -279,6 +286,7 @@ export async function handleToolCalls(
       signal,
       getPermissions,
       writeResult,
+      budget,
     );
     hasRejection ||= executed.hasRejection;
     pending = deferredCalls;

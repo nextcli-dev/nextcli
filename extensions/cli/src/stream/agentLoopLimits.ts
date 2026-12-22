@@ -323,6 +323,14 @@ function markLimitReached(limit: AgentLoopLimitKind): void {
   limitReached = limit;
 }
 
+/** A subagent's run, as the limits see it */
+export interface SubagentRun {
+  /** The run that started it: the subagent's calls count against its limits */
+  parentBudget?: AgentLoopBudget;
+  /** Set when the subagent's run ended at one of the limits */
+  limitReached?: AgentLoopLimitKind;
+}
+
 /** Tracks one streamChatResponse run against the configured limits */
 export class AgentLoopBudget {
   /**
@@ -330,29 +338,65 @@ export class AgentLoopBudget {
    * dollars. Only called when --max-cost is set.
    * @param timed whether --max-time applies. A compaction's one call is not
    * timed: a final-answer request there would become the summary.
+   * @param subagent a subagent's run. Its calls count against the limits of
+   * the run that started it, whose next call and final answer are kept for
+   * it: a subagent stops one call early and reserves the run's final answer
+   * as well as its own. The limit it reaches is recorded on it, not for the
+   * process.
    */
   constructor(
     private readonly estimateFinalCallCost?: () => number,
     private readonly timed = true,
-  ) {}
+    private readonly subagent?: SubagentRun,
+  ) {
+    this.parent = subagent?.parentBudget;
+    this.usageAtStart =
+      this.parent?.usageAtStart ??
+      (this.tracksUsage ? takeUsageSnapshot() : undefined);
+    this.calls = this.parent?.calls ?? { count: 0 };
+  }
 
   private readonly limits = getAgentLoopLimits();
   private readonly tracksUsage = !!(
     this.limits.maxSessionTokens || this.limits.maxCostUsd
   );
-  private readonly usageAtStart = this.tracksUsage
-    ? takeUsageSnapshot()
-    : undefined;
+  private readonly parent: AgentLoopBudget | undefined;
+  private readonly usageAtStart: UsageSnapshot | undefined;
+  /** The run's model calls so far; a subagent's count with its parent's */
+  private readonly calls: { count: number };
   private lastCall: UsageSnapshot | undefined;
-  private turn = 0;
   private lastTurnStartedAt: number | undefined;
+
+  /** A subagent's checks count its parent's next call as already made */
+  private turnChecked(turn: number): number {
+    return this.parent ? turn + 1 : turn;
+  }
+
+  /** What --max-cost keeps for final answers: a subagent's and its parent's */
+  private finalCallsCost(): number {
+    return (
+      (this.estimateFinalCallCost?.() ?? 0) +
+      (this.parent?.finalCallsCost() ?? 0)
+    );
+  }
+
+  private check(turn: number, lastCall = this.lastCall) {
+    return checkAgentLoopLimits(
+      this.limits,
+      this.turnChecked(turn),
+      this.usageAtStart,
+      lastCall,
+      () => this.finalCallsCost(),
+    );
+  }
 
   /**
    * Call before each model call. Returns the limit when this call must be
-   * the last one, and records it for the headless exit code.
+   * the last one, and records it for the headless exit code, or a
+   * subagent's on its run: the main session's own limit decides the code.
    */
   nextTurn(): LimitWrapUp | undefined {
-    this.turn++;
+    const turn = this.calls.count + 1;
     const now = Date.now();
     const lastTurnSeconds =
       this.lastTurnStartedAt === undefined
@@ -360,17 +404,18 @@ export class AgentLoopBudget {
         : (now - this.lastTurnStartedAt) / 1000;
     this.lastTurnStartedAt = now;
     const wrapUp =
-      checkAgentLoopLimits(
-        this.limits,
-        this.turn,
-        this.usageAtStart,
-        this.lastCall,
-        this.estimateFinalCallCost,
-      ) ??
+      this.check(turn) ??
       (this.timed
         ? checkTimeLimit(this.limits, lastTurnSeconds, now)
         : undefined);
-    if (wrapUp) {
+    // A call that is stopped isn't made: a subagent stopped at the limit
+    // leaves the run's next call to its parent
+    if (!wrapUp?.stop) {
+      this.calls.count = turn;
+    }
+    if (wrapUp && this.subagent) {
+      this.subagent.limitReached = wrapUp.limit;
+    } else if (wrapUp) {
       markLimitReached(wrapUp.limit);
     }
     return wrapUp;
@@ -386,17 +431,10 @@ export class AgentLoopBudget {
    * answer after it). When it can, it counts as one of the run's calls.
    */
   allowsExtraCall(call: UsageSnapshot): boolean {
-    const wrapUp = checkAgentLoopLimits(
-      this.limits,
-      this.turn + 1,
-      this.usageAtStart,
-      call,
-      this.estimateFinalCallCost,
-    );
-    if (wrapUp) {
+    if (this.check(this.calls.count + 1, call)) {
       return false;
     }
-    this.turn++;
+    this.calls.count++;
     return true;
   }
 
@@ -412,23 +450,21 @@ export class AgentLoopBudget {
       tokens: (this.lastCall?.tokens ?? 0) + call.tokens,
       cost: (this.lastCall?.cost ?? 0) + call.cost,
     };
-    return !checkAgentLoopLimits(
-      this.limits,
-      this.turn + 1,
-      this.usageAtStart,
-      reserve,
-      this.estimateFinalCallCost,
-    );
+    return !this.check(this.calls.count + 1, reserve);
   }
 
-  /** Dollars left under --max-cost, or undefined without a cost limit */
+  /**
+   * Dollars left under --max-cost, or undefined without a cost limit. For a
+   * subagent, its parent's final answer is taken off.
+   */
   costLeft(): number | undefined {
     if (!this.limits.maxCostUsd || !this.usageAtStart) {
       return undefined;
     }
     return (
       this.limits.maxCostUsd -
-      (takeUsageSnapshot().cost - this.usageAtStart.cost)
+      (takeUsageSnapshot().cost - this.usageAtStart.cost) -
+      (this.parent?.finalCallsCost() ?? 0)
     );
   }
 

@@ -2,11 +2,14 @@ import type { ToolCallState, ToolStatus } from "core/index.js";
 
 import { services } from "../services/index.js";
 
+import type { SubagentRun } from "./agentLoopLimits.js";
+
 /**
  * A subagent's run. It keeps its own history and system prompt, and writes
- * nothing to the main session's history service.
+ * nothing to the main session's history service. Its calls count against
+ * the limits of the run that started it.
  */
-export interface ChildRun {
+export interface ChildRun extends SubagentRun {
   /** The child's system prompt, sent in place of the session's */
   systemMessage: string;
 }

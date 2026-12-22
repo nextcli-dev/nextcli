@@ -10,6 +10,7 @@ import {
   getLimitReached,
   isWrapUpMessage,
   resetAgentLoopLimits,
+  type SubagentRun,
   wrapUpMessage,
 } from "./agentLoopLimits.js";
 import {
@@ -111,6 +112,80 @@ describe("the --max-cost reserve", () => {
         () => 0.01,
       ),
     ).toMatchObject({ limit: "cost", stop: true });
+  });
+});
+
+// A subagent's calls count against the run that started it, and the run's
+// next call is always left for the main session's answer
+describe("a subagent's budget", () => {
+  beforeEach(() => {
+    resetAgentLoopLimits();
+    spend(0);
+  });
+
+  it("counts its calls with the run's and stops one call early", () => {
+    configureAgentLoopLimits({ maxTurns: "5" });
+    const run = new AgentLoopBudget();
+    expect(run.nextTurn()).toBeUndefined(); // call 1 starts the subagent
+
+    const subagent: SubagentRun = { parentBudget: run };
+    const child = new AgentLoopBudget(undefined, true, subagent);
+    expect(child.nextTurn()).toBeUndefined(); // call 2
+    expect(child.nextTurn()).toBeUndefined(); // call 3
+    // Call 4 is the child's last: call 5 is the run's answer
+    const last = child.nextTurn();
+    expect(last).toMatchObject({ limit: "turns" });
+    expect(last?.stop).toBeUndefined();
+    expect(subagent.limitReached).toBe("turns");
+    expect(getLimitReached()).toBeUndefined();
+
+    expect(run.nextTurn()).toEqual({
+      limit: "turns",
+      description: expect.any(String),
+    });
+    expect(getLimitReached()).toBe("turns");
+  });
+
+  it("makes no call when the run has none left beside its answer", () => {
+    configureAgentLoopLimits({ maxTurns: "5" });
+    const run = new AgentLoopBudget();
+    for (let call = 1; call <= 4; call++) {
+      expect(run.nextTurn()).toBeUndefined();
+    }
+
+    const child = new AgentLoopBudget(undefined, true, { parentBudget: run });
+    expect(child.nextTurn()).toMatchObject({ limit: "turns", stop: true });
+
+    // The refused call wasn't counted: call 5 is still the run's answer
+    const answer = run.nextTurn();
+    expect(answer).toMatchObject({ limit: "turns" });
+    expect(answer?.stop).toBeUndefined();
+    expect(run.nextTurn()?.stop).toBe(true);
+  });
+
+  it("keeps the run's final answer in its --max-cost reserve", () => {
+    configureAgentLoopLimits({ maxCost: "1" });
+    const run = new AgentLoopBudget(() => 0.3);
+    const child = new AgentLoopBudget(() => 0.2, true, { parentBudget: run });
+    const alone = new AgentLoopBudget(() => 0.2);
+
+    // $0.45 left: enough for the child's own answer, not for both answers
+    spend(0.55);
+
+    expect(alone.nextTurn()).toBeUndefined();
+    expect(child.nextTurn()).toMatchObject({ limit: "cost" });
+    expect(getLimitReached()).toBeUndefined();
+  });
+
+  it("measures from the run's start and leaves the run's answer its money", () => {
+    configureAgentLoopLimits({ maxCost: "1" });
+    const run = new AgentLoopBudget(() => 0.3);
+    // The run spent $0.50 before it started the child
+    spend(0.5);
+    const child = new AgentLoopBudget(() => 0.1, true, { parentBudget: run });
+
+    expect(child.costLeft()).toBeCloseTo(0.2);
+    expect(run.costLeft()).toBeCloseTo(0.5);
   });
 });
 
