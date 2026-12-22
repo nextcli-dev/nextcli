@@ -1,9 +1,11 @@
 const { spawn } = require("child_process");
+const crypto = require("crypto");
 const path = require("path");
 const fs = require("fs");
 const fsPromises = require("fs/promises");
 
-const npmInstallCmd = process.env.CI === "true" ? "npm ci" : "npm install";
+const ci = process.env.CI === "true";
+const npmInstallCmd = ci ? "npm ci" : "npm install";
 
 function runCommand(command, cwd, packageName) {
   return new Promise((resolve, reject) => {
@@ -54,9 +56,40 @@ function runCommand(command, cwd, packageName) {
 // still run in parallel.
 let installQueue = Promise.resolve();
 
+// CI restores packages/*/node_modules from a cache, which `npm ci` would
+// delete and install again. After `npm ci`, a stamp records the platform,
+// Node ABI, manifest and lockfile it installed from; while they match, the
+// package keeps its node_modules. Not on Windows: there npm links `file:`
+// dependencies (openai-adapters -> llm-info) with junctions, which the cache's
+// tar may not restore as links, and a copy would build against a stale package.
+function installStamp(packagePath) {
+  const hash = crypto.createHash("sha256");
+  hash.update(
+    `${process.platform} ${process.arch} ${process.versions.modules}`,
+  );
+  for (const file of ["package.json", "package-lock.json"]) {
+    hash.update(fs.readFileSync(path.join(packagePath, file)));
+  }
+  return hash.digest("hex");
+}
+
 function install(packagePath, packageName) {
-  const command = () =>
-    runCommand(npmInstallCmd, packagePath, `${packageName} (install)`);
+  const stampPath = path.join(packagePath, "node_modules", ".install-stamp");
+  const stamp = ci && process.platform !== "win32" && installStamp(packagePath);
+  if (
+    stamp &&
+    fs.existsSync(stampPath) &&
+    fs.readFileSync(stampPath, "utf8") === stamp
+  ) {
+    console.log(`⏭️  ${packageName}: node_modules matches, skipping npm ci`);
+    return Promise.resolve();
+  }
+  const command = async () => {
+    await runCommand(npmInstallCmd, packagePath, `${packageName} (install)`);
+    if (stamp) {
+      fs.writeFileSync(stampPath, stamp);
+    }
+  };
   if (process.platform !== "win32") {
     return command();
   }
@@ -122,3 +155,5 @@ async function main() {
 if (require.main === module) {
   main();
 }
+
+module.exports = { install };

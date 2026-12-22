@@ -311,7 +311,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: packages/*/node_modules
-          key: ${{ runner.os }}-packages-node-modules-${{ hashFiles('packages/*/package-lock.json') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-packages-node-modules-${{ hashFiles('.nvmrc', 'packages/*/package.json', 'packages/*/package-lock.json') }}
       - name: Cache core node modules
         uses: actions/cache@v6
         with:
@@ -525,7 +525,7 @@ jobs:
         with:
           node-version-file: ".nvmrc"
       - name: Test scripts/ci
-        run: node --test scripts/ci/affected.test.mjs scripts/ci/check-deprecations.test.mjs scripts/ci/check-readme-images.test.mjs scripts/ci/sync-models.test.mjs
+        run: node --test scripts/ci/affected.test.mjs scripts/ci/build-packages.test.mjs scripts/ci/check-deprecations.test.mjs scripts/ci/check-readme-images.test.mjs scripts/ci/sync-models.test.mjs
       - name: Check README images
         # The extension and CLI pages load these from the URLs in the README, so
         # a bad URL ships as a broken-image icon. Static: no network.
