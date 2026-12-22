@@ -15,6 +15,7 @@ import { resetCompactionMode } from "../checkpoint/mode.js";
 import {
   type CheckpointState,
   clearSessionCheckpointState,
+  sessionCheckpointState,
 } from "../checkpoint/state.js";
 
 import {
@@ -214,6 +215,43 @@ describe("checkpoint compaction in the agent loop", () => {
       { calls: 2, kind: DecisionKind.Blocked },
       { calls: 3, kind: DecisionKind.Compact },
     ]);
+  });
+
+  // The session's history service stays ready while a subagent runs: the
+  // child is told apart by its run, not by the service
+  it("gives a subagent's loop a checkpoint state of its own", async () => {
+    const session = sessionCheckpointState();
+    const engineBefore = session.engine;
+    const seen: { checkpoint?: CheckpointState; ownHistory?: boolean }[] = [];
+    vi.mocked(handlePreApiCompaction).mockImplementation(
+      async (chatHistory, options) => {
+        seen.push(options);
+        return { chatHistory, wasCompacted: false };
+      },
+    );
+    configureAgentLoopLimits({ maxTurns: "2" });
+
+    await streamChatResponse(
+      convertToUnifiedHistory([{ role: "user", content: "Read a.ts" }]),
+      model,
+      llmApi,
+      new AbortController(),
+      undefined,
+      false,
+      undefined,
+      undefined,
+      { systemMessage: "Child system" },
+    );
+
+    expect(seen.length).toBeGreaterThan(0);
+    for (const options of seen) {
+      expect(options.checkpoint).toBeDefined();
+      expect(options.checkpoint).not.toBe(session);
+      expect(options.ownHistory).toBe(true);
+    }
+    // The session's per-turn limits are its own
+    expect(sessionCheckpointState()).toBe(session);
+    expect(session.engine).toBe(engineBefore);
   });
 
   describe("when the provider finds a request too long", () => {

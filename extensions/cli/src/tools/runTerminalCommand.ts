@@ -9,7 +9,6 @@ import {
 } from "@continuedev/terminal-security";
 
 import { backgroundJobService } from "../services/BackgroundJobService.js";
-import { services } from "../services/index.js";
 import { telemetryService } from "../telemetry/telemetryService.js";
 import {
   isGitCommitCommand,
@@ -336,17 +335,9 @@ Secret-like environment variables (API keys, tokens, passwords) are removed befo
       };
 
       const showCurrentOutput = () => {
-        if (!context?.toolCallId) return;
-        try {
-          const currentOutput = stdout + (stderr ? `\nStderr: ${stderr}` : "");
-          services.chatHistory.addToolResult(
-            context.toolCallId,
-            truncate(currentOutput),
-            "calling",
-          );
-        } catch {
-          // Ignore errors during streaming updates
-        }
+        if (!context?.showOutput) return;
+        const currentOutput = stdout + (stderr ? `\nStderr: ${stderr}` : "");
+        context.showOutput(truncate(currentOutput));
       };
 
       // Start the initial timeout

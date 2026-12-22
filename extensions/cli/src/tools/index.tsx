@@ -232,7 +232,7 @@ export function convertMcpToolToContinueTool(mcpTool: MCPTool): Tool {
 
 export async function executeToolCall(
   toolCall: PreprocessedToolCall,
-  options: { parallelToolCallCount: number; signal?: AbortSignal } = {
+  options: Omit<ToolRunContext, "toolCallId"> = {
     parallelToolCallCount: 1,
   },
 ): Promise<string> {
@@ -252,11 +252,7 @@ export async function executeToolCall(
       throw new ToolInterruptedError();
     }
 
-    const context: ToolRunContext = {
-      toolCallId: toolCall.id,
-      parallelToolCallCount: options.parallelToolCallCount,
-      signal: options.signal,
-    };
+    const context: ToolRunContext = { toolCallId: toolCall.id, ...options };
 
     // IMPORTANT: if preprocessed args are present, uses preprocessed args instead of original args
     // Preprocessed arg names may be different

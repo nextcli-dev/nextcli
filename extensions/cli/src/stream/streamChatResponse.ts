@@ -4,11 +4,7 @@ import type { ChatHistoryItem, Reasoning } from "core/index.js";
 import type { ChatCompletionTool } from "openai/resources.mjs";
 
 import { startCheckpointLoop } from "../checkpoint/preparation.js";
-import {
-  type CheckpointState,
-  fitCounter,
-  recordKeptCall,
-} from "../checkpoint/state.js";
+import { fitCounter, recordKeptCall } from "../checkpoint/state.js";
 import {
   describeFit,
   fitHistory,
@@ -40,6 +36,7 @@ import {
 import { handleContentDisplay, saveFinalAnswer } from "./finalAnswer.js";
 import { handleToolCalls } from "./handleToolCalls.js";
 import { ReasoningAccumulator } from "./reasoning.js";
+import type { ChildRun } from "./runHistory.js";
 import { trackStreamAttempts } from "./streamAttempts.js";
 import { processChunk } from "./streamChatResponse.chunk.js";
 import {
@@ -62,6 +59,7 @@ import {
 } from "./streamChatResponse.helpers.js";
 import {
   getCompletionOptions,
+  type ProcessStreamingResponseOptions,
   StreamCallbacks,
 } from "./streamChatResponse.types.js";
 import { settleSummary, type SummaryRequest } from "./summaryResponse.js";
@@ -73,34 +71,6 @@ import {
   TurnState,
 } from "./turnContinuation.js";
 import { turnPrefix } from "./turnPrefix.js";
-
-interface ProcessStreamingResponseOptions {
-  chatHistory: ChatHistoryItem[];
-  model: ModelConfig;
-  llmApi: BaseLlmApi;
-  abortController: AbortController;
-  callbacks?: StreamCallbacks;
-  isHeadless?: boolean;
-  tools?: ChatCompletionTool[];
-  systemMessage: string;
-  /** Overrides the model's max_tokens for this call */
-  maxTokens?: number;
-  /** Turns thinking off for this call, for a model that can */
-  thinkingOff?: boolean;
-  /**
-   * A summary request, already fitted by compactChatHistory. It is sent whole
-   * or fails: fitting it again would keep the instruction as the newest turn
-   * and drop the conversation.
-   */
-  isCompacting?: boolean;
-  /**
-   * Checkpoint compaction's state for this conversation: a kept call records
-   * the provider's count of its request in it
-   */
-  checkpoint?: CheckpointState;
-  /** The background preparation this summary call makes, for the trace */
-  preparation?: string;
-}
 
 // Process a single streaming response and return whether we need to continue
 // eslint-disable-next-line max-statements
@@ -369,6 +339,8 @@ async function runAgentLoop(
   getPermissions?: ToolPermissionsSource,
   /** A compaction's: the turn's prefix, which it was fit to, and its run */
   summary?: SummaryRequest,
+  /** A subagent's run: its own history and system prompt */
+  child?: ChildRun,
 ) {
   logger.debug("streamChatResponse called", {
     model: model.model,
@@ -393,17 +365,22 @@ async function runAgentLoop(
     !isCompacting,
   );
 
+  // A subagent and a summary request keep their own history; the main
+  // session's goes to its history service
+  const ownHistory = !!child || isCompacting;
+
   // A compaction's summary request carries the turn's prefix
   const prefix = turnPrefix({
     model,
     isHeadless,
     getPermissions,
     given: summary,
+    child,
   });
 
   // Checkpoint compaction: the session's state, or a subagent's own
   const checkpointRun = startCheckpointLoop({
-    mainSession: services.chatHistory?.isReady?.() === true,
+    mainSession: !child,
     isCompacting,
     signal: abortController.signal,
     budget,
@@ -414,13 +391,17 @@ async function runAgentLoop(
   try {
     while (true) {
       // If ChatHistoryService is available, refresh local chatHistory view
-      chatHistory = refreshChatHistoryFromService(chatHistory, isCompacting);
+      chatHistory = refreshChatHistoryFromService(chatHistory, ownHistory);
 
       // At a limit, the next call is the last one and has no tools. A run
       // already over its turn, token or cost limit throws instead of spending
       // another call; past its --max-time deadline it still makes the final one.
       let wrapUp: LimitWrapUp | undefined;
-      ({ wrapUp, chatHistory } = applyTurnLimit(budget, chatHistory));
+      ({ wrapUp, chatHistory } = applyTurnLimit(
+        budget,
+        chatHistory,
+        ownHistory,
+      ));
 
       const { systemMessage, tools } = await prefix();
       checkpointRun.nextCall();
@@ -438,6 +419,7 @@ async function runAgentLoop(
         abortController,
         budget,
         checkpoint: checkpointRun.state,
+        ownHistory,
       };
 
       // Pre-API auto-compaction checkpoint (now includes tools). Not before
@@ -541,6 +523,7 @@ async function runAgentLoop(
           usage,
           reasoning,
           signal: abortController.signal,
+          ownHistory,
         });
         return content || finalResponse || fullResponse;
       }
@@ -574,6 +557,7 @@ async function runAgentLoop(
           { chatHistory, model, llmApi, systemMessage, tools },
           toolCalls.length,
         ),
+        ownHistory,
       });
 
       if (shouldReturn || abortController.signal.aborted) {
@@ -595,11 +579,11 @@ async function runAgentLoop(
       ).chatHistory;
 
       // Stop unless tools ran or a missing answer is asked for
-      const next = continueAfterResponse(turn, {
-        shouldContinue,
-        content,
-        chatHistory,
-      });
+      const next = continueAfterResponse(
+        turn,
+        { shouldContinue, content, chatHistory },
+        ownHistory,
+      );
       chatHistory = next.chatHistory;
       if (!next.continue) {
         break;

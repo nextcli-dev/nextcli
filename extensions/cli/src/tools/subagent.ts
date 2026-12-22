@@ -1,4 +1,3 @@
-import { services } from "../services/index.js";
 import { serviceContainer } from "../services/ServiceContainer.js";
 import { ModelServiceState, SERVICE_NAMES } from "../services/types.js";
 import { getCurrentSession } from "../session.js";
@@ -72,7 +71,6 @@ export const subagentTool = async (): Promise<Tool> => {
         throw new Error(`Unknown agent type: ${subagent_name}`);
       }
 
-      const chatHistoryService = services.chatHistory;
       // The history service has a session id only in cn serve; the session
       // itself always has one
       const parentSessionId = getCurrentSession().sessionId;
@@ -91,19 +89,7 @@ export const subagentTool = async (): Promise<Tool> => {
         prompt,
         parentSessionId,
         abortController,
-        onOutputUpdate: context?.toolCallId
-          ? (output: string) => {
-              try {
-                chatHistoryService.addToolResult(
-                  context.toolCallId,
-                  output,
-                  "calling",
-                );
-              } catch {
-                // Ignore errors during streaming updates
-              }
-            }
-          : undefined,
+        onOutputUpdate: context?.showOutput,
       });
       // It never throws: a failure comes back as its result
       context?.signal?.removeEventListener("abort", stop);

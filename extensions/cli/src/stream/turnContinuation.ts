@@ -97,10 +97,11 @@ export const COMPACTION_NEXT_PROMPT =
  */
 export function resumeAfterCompaction(
   chatHistory: ChatHistoryItem[],
+  ownHistory = false,
 ): ChatHistoryItem[] {
   logger.debug("Continuing after compaction");
   // A copy: without the history service, addUserMessage appends in place
-  return addUserMessage([...chatHistory], COMPACTION_NEXT_PROMPT);
+  return addUserMessage([...chatHistory], COMPACTION_NEXT_PROMPT, ownHistory);
 }
 
 /** What one turn of the agent loop carries into the next. */
@@ -121,6 +122,7 @@ export function continueAfterResponse(
     content: string;
     chatHistory: ChatHistoryItem[];
   },
+  ownHistory = false,
 ): { continue: boolean; chatHistory: ChatHistoryItem[] } {
   const { shouldContinue, content, chatHistory } = response;
   if (shouldContinue) {
@@ -131,7 +133,7 @@ export function continueAfterResponse(
     logger.debug("Empty final turn, asking for the answer");
     return {
       continue: true,
-      chatHistory: addUserMessage(chatHistory, EMPTY_ANSWER_PROMPT),
+      chatHistory: addUserMessage(chatHistory, EMPTY_ANSWER_PROMPT, ownHistory),
     };
   }
   return { continue: false, chatHistory };

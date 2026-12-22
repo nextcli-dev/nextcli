@@ -626,3 +626,65 @@ describe("capToolResult", () => {
     }
   });
 });
+
+// A subagent keeps its steps in its own history: every status, result and
+// tool's live output goes to the writer it passes, never the main session's
+describe("executeStreamedToolCalls for a run with its own history", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(checkToolPermission).mockReturnValue({ permission: "allow" });
+  });
+
+  it("writes each call's progress and result through the run's writer", async () => {
+    vi.mocked(executeToolCall).mockImplementation(async (call, options) => {
+      if (call.id === "call_2") throw new Error("no such file");
+      options?.showOutput?.("half of it");
+      return "all of it";
+    });
+    const writeResult = vi.fn();
+
+    await executeStreamedToolCalls(
+      [readCall("call_1"), readCall("call_2")],
+      undefined,
+      false,
+      undefined,
+      undefined,
+      writeResult,
+    );
+
+    const writesFor = (id: string) =>
+      writeResult.mock.calls.filter(([callId]) => callId === id);
+    expect(writesFor("call_1")).toEqual([
+      ["call_1", "calling"],
+      ["call_1", "calling", "half of it"],
+      ["call_1", "done", "all of it"],
+    ]);
+    expect(writesFor("call_2")).toEqual([
+      ["call_2", "calling"],
+      ["call_2", "errored", "Error executing tool Read: no such file"],
+    ]);
+    expect(services.chatHistory.addToolResult).not.toHaveBeenCalled();
+    expect(services.chatHistory.updateToolStatus).not.toHaveBeenCalled();
+  });
+
+  it("writes a call that never ran through the run's writer", async () => {
+    vi.mocked(checkToolPermission).mockReturnValue({ permission: "exclude" });
+    const writeResult = vi.fn();
+
+    await executeStreamedToolCalls(
+      [readCall("call_1")],
+      undefined,
+      true,
+      undefined,
+      undefined,
+      writeResult,
+    );
+
+    expect(writeResult).toHaveBeenCalledWith(
+      "call_1",
+      "canceled",
+      expect.any(String),
+    );
+    expect(services.chatHistory.addToolResult).not.toHaveBeenCalled();
+  });
+});

@@ -43,6 +43,11 @@ export interface ToolRunContext {
    * should stop and clean up their child processes.
    */
   signal?: AbortSignal;
+  /**
+   * Shows the call's output so far while it runs, in its run's history: the
+   * main session's, or a subagent's own
+   */
+  showOutput?: (output: string) => void;
 }
 
 export interface Tool {
