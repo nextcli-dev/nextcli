@@ -274,11 +274,11 @@ jobs:
         with:
           is_fork: ${{ github.event.pull_request.head.repo.fork == true }}
           is_dependabot: ${{ github.actor == 'dependabot[bot]' }}
+      # Setup packages installed it; npm ci here would drop the stamp that
+      # lets the next job reuse the cached install.
       - name: Test ${{ matrix.package }}
         working-directory: packages/${{ matrix.package }}
-        run: |
-          npm ci
-          npm test
+        run: npm test
         env:
           IGNORE_API_KEY_TESTS: ${{ steps.llm-changes.outputs.ignore_api_tests }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
