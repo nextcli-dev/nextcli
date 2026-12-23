@@ -21,10 +21,11 @@ Open VSX, the Visual Studio Marketplace and npm use trusted publishing (OIDC), s
 
 ## Variables
 
-| Variable                                                             | Purpose                                                          | Used in                                            |
-| -------------------------------------------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------- |
-| `NEXTCLI_APP_CLIENT_ID`                                              | Client ID of the NextCLI Automation GitHub App                   | `ci.yml`, `release-prs.yml`, `publish-vscode.yaml` |
-| `CHECKS_PROVIDER`, `CHECKS_MODEL`, `CHECKS_BASE_URL`, `CHECKS_AGENT` | Model provider, model, optional base URL and agent for AI checks | `ai-checks.yml`                                    |
+| Variable                                                             | Purpose                                                                                         | Used in                                            |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `NEXTCLI_APP_CLIENT_ID`                                              | Client ID of the NextCLI Automation GitHub App                                                  | `ci.yml`, `release-prs.yml`, `publish-vscode.yaml` |
+| `CHECKS_PROVIDER`, `CHECKS_MODEL`, `CHECKS_BASE_URL`, `CHECKS_AGENT` | Model provider, model, optional base URL and agent for AI checks                                | `ai-checks.yml`                                    |
+| `CHECKS_MAX_COST`, `CHECKS_MAX_TURNS`, `CHECKS_TIMEOUT_PER_CHECK`    | Dollars, model calls and minutes one AI check may use (unset: $2, at most 60 calls, 25 minutes) | `ai-checks.yml`                                    |
 
 ## Environments
 

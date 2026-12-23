@@ -9,10 +9,13 @@ name: AI Checks
 # Each check stops at CHECKS_MAX_COST dollars (default 2) and posts what it
 # found so far, so a run costs at most that times the number of enabled
 # checks. A check whose `paths` match no changed file passes without calling the
-# model. Each check gets 25 minutes; the reusable job allows 40. With cn
-# 0.13.0 or later, a check wraps up a minute before its 25 minutes and posts
-# what it found so far. The checks are advisory: `ci` is the only required
-# check.
+# model. CHECKS_MAX_TURNS sets how many model calls a check may make; unset, it
+# is one call per 20 seconds of the check's time, at most 60. Each check gets
+# CHECKS_TIMEOUT_PER_CHECK minutes (default 25). Keep that at 35 or less: the
+# reusable job that runs a check stops at 40 minutes, setup included. With cn
+# 0.13.0 or later, a check wraps up a minute before its time and posts what it
+# found so far. A check stopped by any of these limits is marked partial. The
+# checks are advisory: `ci` is the only required check.
 #
 #   - Add the `ai-review` label to a pull request. The label is removed when
 #     the run finishes, so add it again to re-run.
@@ -71,7 +74,8 @@ jobs:
       provider: ${{ vars.CHECKS_PROVIDER }}
       model: ${{ vars.CHECKS_MODEL }}
       base-url: ${{ vars.CHECKS_BASE_URL }}
-      timeout-per-check: "25"
+      max-turns: ${{ vars.CHECKS_MAX_TURNS }}
+      timeout-per-check: ${{ vars.CHECKS_TIMEOUT_PER_CHECK || '25' }}
     secrets:
       api-key: ${{ secrets.PROVIDER_API_KEY }}
 
