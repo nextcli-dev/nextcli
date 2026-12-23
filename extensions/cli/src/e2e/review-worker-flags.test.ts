@@ -85,7 +85,9 @@ describe("E2E: cn review takes the operator's restrictions and limits", () => {
   let outside: string;
 
   beforeEach(async () => {
-    context = await createTestContext();
+    context = await createTestContext(
+      process.env.CN_TEST_BIN ?? path.resolve("dist/cn.js"),
+    );
     requests = [];
     outside = mkdtempSync(path.join(os.tmpdir(), "cn-review-outside-"));
 

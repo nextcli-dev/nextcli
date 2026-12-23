@@ -15,6 +15,7 @@
       "changelog-path": "extensions/cli/CHANGELOG.md",
       "exclude-paths": [
         "extensions/vscode",
+        "core",
         "gui",
         "docs",
         "docs-site",

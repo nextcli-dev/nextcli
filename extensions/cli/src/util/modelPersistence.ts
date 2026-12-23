@@ -1,11 +1,10 @@
-import { GlobalContext } from "core/util/GlobalContext.js";
+import { globalContext } from "./globalContext.js";
 
 /**
  * Get the persisted model name for CLI from GlobalContext
  * Used for unauthenticated users
  */
 export function getPersistedModelName(): string | null {
-  const globalContext = new GlobalContext();
   return globalContext.get("cliSelectedModel") ?? null;
 }
 
@@ -14,6 +13,5 @@ export function getPersistedModelName(): string | null {
  * Used for unauthenticated users
  */
 export function persistModelName(modelName: string | null): void {
-  const globalContext = new GlobalContext();
   globalContext.update("cliSelectedModel", modelName ?? undefined);
 }

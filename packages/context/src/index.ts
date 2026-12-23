@@ -13,6 +13,7 @@ export {
   CURRENT_SESSION_LABEL,
   isCurrentSessionLabel,
   isValidSessionId,
+  NEW_SESSION_TITLE,
   SESSION_ID_RULE,
 } from "./sessionId.js";
 export { contentText, settledLength, type JournalSourceItem } from "./items.js";

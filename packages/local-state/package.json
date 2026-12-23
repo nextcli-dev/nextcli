@@ -1,0 +1,45 @@
+{
+  "name": "@nextcli/local-state",
+  "version": "1.0.0",
+  "description": "Paths, config-file permissions and JSON updates shared by cn and the VS Code extension. Session files live in @nextcli/context/sessions.",
+  "private": true,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./legacy-cleanup": {
+      "types": "./dist/legacyCleanup.d.ts",
+      "default": "./dist/legacyCleanup.js"
+    }
+  },
+  "typesVersions": {
+    "*": {
+      "legacy-cleanup": [
+        "dist/legacyCleanup.d.ts"
+      ]
+    }
+  },
+  "scripts": {
+    "test": "vitest run",
+    "build": "tsc",
+    "clean": "rm -rf dist"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nextcli-dev/nextcli.git",
+    "directory": "packages/local-state"
+  },
+  "dependencies": {
+    "@nextcli/context": "file:../context"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.29",
+    "typescript": "^5.5.2",
+    "vitest": "^3.2.4"
+  }
+}

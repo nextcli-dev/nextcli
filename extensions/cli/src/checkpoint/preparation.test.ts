@@ -1,3 +1,4 @@
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import { ModelConfig } from "@nextcli/config-yaml";
 import {
   FAILURE_COOLDOWN_CALLS,
@@ -6,7 +7,6 @@ import {
   summaryOutputCap,
 } from "@nextcli/context";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
-import type { ChatHistoryItem } from "core/index.js";
 import type { ChatCompletionChunk } from "openai/resources/chat/completions.mjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 

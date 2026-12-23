@@ -1,3 +1,5 @@
+import type { EditOperation as SharedEditOperation } from "@nextcli/tool-logic";
+
 import { Tool } from "../..";
 import { validateMultiEdit } from "../../edit/searchAndReplace/multiEditValidation";
 import { executeMultiFindAndReplace } from "../../edit/searchAndReplace/performReplace";
@@ -5,11 +7,7 @@ import { validateSearchAndReplaceFilepath } from "../../edit/searchAndReplace/va
 import { BUILT_IN_GROUP_NAME, BuiltInToolNames } from "../builtIn";
 import { NO_PARALLEL_TOOL_CALLING_INSTRUCTION } from "./editFile";
 
-export interface EditOperation {
-  old_string: string;
-  new_string: string;
-  replace_all?: boolean;
-}
+export interface EditOperation extends SharedEditOperation {}
 
 export interface MultiEditArgs {
   filepath: string;

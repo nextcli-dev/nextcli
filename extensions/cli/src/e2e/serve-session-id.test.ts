@@ -12,7 +12,9 @@ describe("E2E: cn serve --id", () => {
   let context: any;
 
   beforeEach(async () => {
-    context = await createTestContext();
+    context = await createTestContext(
+      process.env.CN_TEST_BIN ?? path.resolve("dist/cn.js"),
+    );
     await createTestConfig(
       context,
       `name: Test Assistant

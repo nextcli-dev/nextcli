@@ -110,7 +110,7 @@ export async function processImagePlaceholder(
   placeholder: string,
   originalImageBuffer: Buffer,
   textContent: string,
-  messageParts: import("core/index.js").MessagePart[],
+  messageParts: import("@nextcli/chat-contracts").MessagePart[],
 ): Promise<{ textContent: string }> {
   logger.debug(
     `Processing image placeholder: ${placeholder}, original size: ${originalImageBuffer.length} bytes`,

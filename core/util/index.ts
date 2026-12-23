@@ -1,31 +1,7 @@
-export function removeQuotesAndEscapes(input: string): string {
-  let output = input.trim();
-
-  // Replace smart quotes
-  output = output.replaceAll("“", '"');
-  output = output.replaceAll("”", '"');
-  output = output.replaceAll("‘", "'");
-  output = output.replaceAll("’", "'");
-
-  // Remove escapes
-  output = output.replaceAll('\\"', '"');
-  output = output.replaceAll("\\'", "'");
-  output = output.replaceAll("\\n", "\n");
-  output = output.replaceAll("\\t", "\t");
-  output = output.replaceAll("\\\\", "\\");
-  while (
-    (output.startsWith('"') && output.endsWith('"')) ||
-    (output.startsWith("'") && output.endsWith("'"))
-  ) {
-    output = output.slice(1, -1);
-  }
-
-  while (output.startsWith("`") && output.endsWith("`")) {
-    output = output.slice(1, -1);
-  }
-
-  return output;
-}
+export {
+  removeCodeBlocksAndTrim,
+  removeQuotesAndEscapes,
+} from "@nextcli/tool-logic";
 
 export function dedentAndGetCommonWhitespace(s: string): [string, string] {
   const lines = s.split("\n");
@@ -195,17 +171,6 @@ export function dedent(strings: TemplateStringsArray, ...values: any[]) {
  *
  * Return modified message text.
  */
-export function removeCodeBlocksAndTrim(text: string): string {
-  const codeBlockRegex = /```[\s\S]*?```/g;
-  const thinkBlockRegex = /<think>[\s\S]*?<\/think>/g;
-
-  // Remove code blocks and think blocks from the message text
-  let processedText = text.replace(codeBlockRegex, "");
-  processedText = processedText.replace(thinkBlockRegex, "");
-
-  return processedText.trim();
-}
-
 export function splitCamelCaseAndNonAlphaNumeric(value: string) {
   return value
     .split(/(?<=[a-z0-9])(?=[A-Z])|[^a-zA-Z0-9]/)

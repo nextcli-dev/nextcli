@@ -1,7 +1,7 @@
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import { Box, Text, useInput } from "ink";
 import React, { useEffect, useState } from "react";
 
-import type { ChatHistoryItem } from "../../../../core/index.js";
 import { services } from "../services/index.js";
 import { defaultBoxStyles } from "../ui/styles.js";
 import { formatError } from "../util/formatError.js";

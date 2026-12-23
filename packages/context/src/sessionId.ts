@@ -21,6 +21,9 @@ export function isValidSessionId(sessionId: string): boolean {
   );
 }
 
+/** The title of a session until one is generated */
+export const NEW_SESSION_TITLE = "New Session";
+
 /** How SearchHistory names the current session in its results */
 export const CURRENT_SESSION_LABEL = "this session";
 

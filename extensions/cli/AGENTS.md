@@ -8,19 +8,19 @@ The `cn` CLI. Read the [root AGENTS.md](../../AGENTS.md) first for goals, rules 
 - `src/index.ts`: entry point and commands. `-p/--print` runs headless. With no flag it starts the Ink TUI (`src/ui/`).
 - `src/commands/`: `chat`, `review` (and `review/`), `checks`, `ls`, `cleanup`. Shared flags are in `BaseCommandOptions.ts` and `src/shared-options.ts`.
 - `src/stream/`: the agent loop (`streamChatResponse.ts`, `handleToolCalls.ts`) and the turn, token and cost limits (`agentLoopLimits.ts`).
-- `src/tools/`: built-in tools. A new tool goes in `builtInToolNames.ts`, `allBuiltIns.ts`, `getAllAvailableTools` in `index.tsx` (what a run is offered) and `src/permissions/defaultPolicies.ts`. `history.ts` holds `SearchHistory` and `ReadHistory`, over the session transcripts that core's `HistoryManager` writes.
+- `src/tools/`: built-in tools. A new tool goes in `builtInToolNames.ts`, `allBuiltIns.ts`, `getAllAvailableTools` in `index.tsx` (what a run is offered) and `src/permissions/defaultPolicies.ts`. `history.ts` holds `SearchHistory` and `ReadHistory`, over the session transcripts that `@nextcli/context/sessions` writes.
 - `src/context/`: the context-window snapshot behind `/context`, the status bar and the trace.
 - `src/checkpoint/`: checkpoint compaction behind `NEXTCLI_COMPACTION=checkpoint`: the mode switch, the usage anchor and engine state per conversation, the cut, prompt and checkpoint item, and the summary prepared in the background (`preparation.ts`: started while tools run, committed once ready past the threshold and awaited only when the request can't go out without it, kept between messages in the TUI and `cn serve`). The summary request itself is `src/compactionRequest.ts`. The engine itself is in `packages/context/src/compaction/`; `compactChatHistory` (`src/compaction.ts`) branches into it.
 - `src/permissions/`: tool policies, with defaults and `--readonly` (plan mode) in `defaultPolicies.ts`.
 - `src/services/`: config, models, MCP, permissions and the rest, wired through `ServiceContainer.ts`.
-- `stubs/jsdom.js`: `build.mjs` aliases `jsdom` to this linkedom wrapper, so the bundle has no jsdom; core's `Fetch` page reading (Readability, favicons) runs on it. The build fails if jsdom gets back in. The extension keeps jsdom.
+- `stubs/jsdom.js`: `build.mjs` aliases `jsdom` to this linkedom wrapper, so the bundle has no jsdom; `@nextcli/fetch/page` runs on it. The build fails if jsdom gets back in. The extension keeps jsdom.
 - `src/systemMessage.ts`: builds the system prompt. It loads the first of `AGENTS.md`, `AGENT.md`, `CLAUDE.md` or `CODEX.md` from `projectConfigDir()` (`src/projectConfigDir.ts`): the working directory, or in a `cn review` worker the base commit's copies (`src/commands/review/baseConfig.ts`), as for rules and skills.
 
 ## Build and test
 
-Build core first (`cd ../../core && npm run build`). Then, here:
+Build the CLI packages first (`npm run build:local-deps`). Then, here:
 
-- `npm run lint`: `tsc --noEmit` and eslint
+- `npm run lint`: `tsc --noEmit`, eslint, and `check-core-boundary.mjs` (no `core` import or dependency here or in a linked package)
 - `npm run build`: validates and bundles into `dist/`
 - `npm test`: Vitest unit tests. Use `npm test -- <path or pattern>` for some of them.
 - `npm run test:smoke` and `npm run test:e2e`: run against `dist/`, so build first

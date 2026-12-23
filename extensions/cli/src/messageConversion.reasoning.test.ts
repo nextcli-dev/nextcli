@@ -1,6 +1,7 @@
-import type { ChatHistoryItem, Reasoning } from "core/index.js";
-import { convertFromUnifiedHistory } from "core/util/messageConversion.js";
+import type { ChatHistoryItem, Reasoning } from "@nextcli/chat-contracts";
 import { describe, expect, it } from "vitest";
+
+import { convertFromUnifiedHistory } from "./conversion/messageConversion.js";
 
 function user(content: string): ChatHistoryItem {
   return { message: { role: "user", content }, contextItems: [] };

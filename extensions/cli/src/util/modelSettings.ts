@@ -12,8 +12,8 @@ import {
   thinkingLabel,
   type ThinkingMode,
 } from "@nextcli/openai-adapters";
-import { GlobalContext } from "core/util/GlobalContext.js";
 
+import { globalContext } from "./globalContext.js";
 import { logger } from "./logger.js";
 
 /** Settings chosen in the model menu (experimental), per model */
@@ -82,7 +82,7 @@ let storedSettings: StoredSettings | undefined;
 function readAllStoredSettings(): StoredSettings {
   if (!storedSettings) {
     try {
-      storedSettings = new GlobalContext().get("cliModelSettings") ?? {};
+      storedSettings = globalContext.get("cliModelSettings") ?? {};
     } catch (error) {
       logger.debug("Could not read model settings", { error });
       storedSettings = {};
@@ -191,7 +191,7 @@ export function updateModelSettings(
   }
   storedSettings = { ...all, [key]: next };
   try {
-    new GlobalContext().update("cliModelSettings", storedSettings);
+    globalContext.update("cliModelSettings", storedSettings);
   } catch (error) {
     logger.warn("Could not save model settings", { error });
   }

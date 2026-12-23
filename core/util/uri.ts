@@ -1,4 +1,7 @@
+import { getLastNPathParts } from "@nextcli/tool-logic";
 import * as URI from "uri-js";
+
+export { getLastNPathParts };
 
 /** Converts any OS path to cleaned up URI path segment format with no leading/trailing slashes
    e.g. \path\to\folder\ -> path/to/folder
@@ -409,13 +412,6 @@ export function getShortestUniqueRelativeUriPaths(
 
 // Only used when working with system paths and relative paths
 // Since doesn't account for URI segements before workspace
-export function getLastNPathParts(filepath: string, n: number): string {
-  if (n <= 0) {
-    return "";
-  }
-  return filepath.split(/[\\/]/).slice(-n).join("/");
-}
-
 export function getUriDescription(uri: string, dirUriCandidates: string[]) {
   const { relativePathOrBasename, foundInDir } = findUriInDirs(
     uri,

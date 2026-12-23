@@ -4,6 +4,7 @@ description: Catch SQLite schema changes that break or lose data in existing use
 paths:
   - "packages/context/src/sqlite.ts"
   - "core/indexing/**"
+  - "packages/local-state/src/legacyCleanup.ts"
   - "core/autocomplete/util/AutocompleteLruCache.ts"
   - "**/*.sql"
 ---

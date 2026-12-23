@@ -1,10 +1,9 @@
 import { exec, spawn } from "child_process";
 import { promisify } from "util";
 
-import { GlobalContext } from "core/util/GlobalContext.js";
-
 import { logger } from "src/util/logger.js";
 
+import { globalContext } from "../util/globalContext.js";
 import {
   compareVersions,
   getLatestVersion,
@@ -52,7 +51,6 @@ export class UpdateService extends BaseService<UpdateServiceState> {
 
   private async checkAndAutoUpdate() {
     // First get auto update setting from global context
-    const globalContext = new GlobalContext();
     const autoUpdate = globalContext.get("autoUpdateCli") ?? true;
     this.setState({
       autoUpdate,
@@ -135,7 +133,6 @@ export class UpdateService extends BaseService<UpdateServiceState> {
   }
 
   public async setAutoUpdate(value: boolean) {
-    const globalContext = new GlobalContext();
     globalContext.update("autoUpdateCli", value);
     this.setState({
       autoUpdate: value,

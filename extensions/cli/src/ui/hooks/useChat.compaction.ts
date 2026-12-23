@@ -1,4 +1,4 @@
-import type { ChatHistoryItem, Session } from "core/index.js";
+import type { ChatHistoryItem, Session } from "@nextcli/chat-contracts";
 
 import { compactChatHistory, compactionDoneMessage } from "../../compaction.js";
 import { updateSessionHistory } from "../../session.js";

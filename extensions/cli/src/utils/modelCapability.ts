@@ -1,8 +1,8 @@
-import { catalogToolSupport } from "@nextcli/openai-adapters";
 import {
   isRecommendedAgentModel,
   PROVIDER_TOOL_SUPPORT,
-} from "core/llm/toolSupport.js";
+} from "@nextcli/llm-info";
+import { catalogToolSupport } from "@nextcli/openai-adapters";
 
 // Model families known to handle cn's tools, for gateway model ids that no
 // provider rule recognises

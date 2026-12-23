@@ -93,7 +93,7 @@ Versions and changelogs come from merged pull request titles. [release-please](h
 - `chore(main): release vscode X.Y.Z` bumps `extensions/vscode/package.json` and `extensions/vscode/CHANGELOG.md`.
 - `chore(main): release cli X.Y.Z` bumps `extensions/cli/package.json` and `extensions/cli/CHANGELOG.md`.
 
-A `fix:` or `feat:` title that touches a product's files, or the shared `core/` and `packages/`, adds to that product's Release PR. `docs:`, `chore:`, `ci:` and `test:` titles don't trigger a release. The configs are in `.github/release-please/`.
+A `fix:` or `feat:` title that touches a product's files adds to that product's Release PR. A change under `packages/` adds to both products. A change under `core/` adds to the extension only. `docs:`, `chore:`, `ci:` and `test:` titles don't trigger a release. The configs are in `.github/release-please/`.
 
 **README images.** The Marketplace, Open VSX and npm pages load every image from the URL in the README, and the page can't be fixed without a new release. Use `https://raw.githubusercontent.com/nextcli-dev/nextcli/main/<path>` for images in `extensions/vscode/README.md` and `extensions/cli/README.md`. Don't use `github.com/.../raw/...` or `.../blob/...`: that goes through a redirect that answers 504 under load, which broke the extension page once. CI (`scripts/ci/check-readme-images.mjs`) rejects those URLs and images whose file isn't in the repository, and the publish workflow fetches every image in the package's README before it publishes.
 

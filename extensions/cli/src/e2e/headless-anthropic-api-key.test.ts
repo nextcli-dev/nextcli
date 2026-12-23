@@ -17,7 +17,9 @@ describe("E2E: Headless Mode with ANTHROPIC_API_KEY", () => {
   let mockServer: MockLLMServer;
 
   beforeEach(async () => {
-    context = await createTestContext();
+    context = await createTestContext(
+      process.env.CN_TEST_BIN ?? path.resolve("dist/cn.js"),
+    );
   });
 
   afterEach(async () => {

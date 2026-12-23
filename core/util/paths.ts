@@ -5,7 +5,17 @@ import * as URI from "uri-js";
 import * as YAML from "yaml";
 
 import { ConfigYaml, DevEventName } from "@nextcli/config-yaml";
-import { isValidSessionId, SESSION_ID_RULE } from "@nextcli/context";
+import {
+  getContinueGlobalPath,
+  getGlobalContextFilePath,
+  getIndexFolderPath,
+  getIndexSqlitePath,
+  getSessionFilePath,
+  getSessionJournalPath,
+  getSessionsFolderPath,
+  getSessionsListPath,
+  setConfigFilePermissions,
+} from "@nextcli/local-state";
 import * as JSONC from "comment-json";
 import dotenv from "dotenv";
 
@@ -13,26 +23,17 @@ import { IdeType, SerializedContinueConfig } from "../";
 import { defaultConfig } from "../config/default";
 import Types from "../config/types";
 
-export function setConfigFilePermissions(filePath: string): void {
-  try {
-    if (os.platform() !== "win32") {
-      fs.chmodSync(filePath, 0o600);
-    }
-  } catch (error) {
-    console.warn(`Failed to set permissions on ${filePath}:`, error);
-  }
-}
-
-const CONTINUE_GLOBAL_DIR = (() => {
-  const configPath = process.env.CONTINUE_GLOBAL_DIR;
-  if (configPath) {
-    // Convert relative path to absolute paths based on current working directory
-    return path.isAbsolute(configPath)
-      ? configPath
-      : path.resolve(process.cwd(), configPath);
-  }
-  return path.join(os.homedir(), ".continue");
-})();
+export {
+  getContinueGlobalPath,
+  getGlobalContextFilePath,
+  getIndexFolderPath,
+  getIndexSqlitePath,
+  getSessionFilePath,
+  getSessionJournalPath,
+  getSessionsFolderPath,
+  getSessionsListPath,
+  setConfigFilePermissions,
+};
 
 // export const DEFAULT_CONFIG_TS_CONTENTS = `import { Config } from "./types"\n\nexport function modifyConfig(config: Config): Config {
 //   return config;
@@ -65,69 +66,12 @@ export function getGlobalContinueIgnorePath(): string {
   return continueIgnorePath;
 }
 
-export function getContinueGlobalPath(): string {
-  // This is ~/.continue on mac/linux
-  const continuePath = CONTINUE_GLOBAL_DIR;
-  if (!fs.existsSync(continuePath)) {
-    fs.mkdirSync(continuePath);
-  }
-  return continuePath;
-}
-
-export function getSessionsFolderPath(): string {
-  const sessionsPath = path.join(getContinueGlobalPath(), "sessions");
-  if (!fs.existsSync(sessionsPath)) {
-    fs.mkdirSync(sessionsPath);
-  }
-  return sessionsPath;
-}
-
 export function getSnapshotsPath(): string {
   return path.join(getContinueGlobalPath(), "snapshots");
 }
 
-export function getIndexFolderPath(): string {
-  const indexPath = path.join(getContinueGlobalPath(), "index");
-  if (!fs.existsSync(indexPath)) {
-    fs.mkdirSync(indexPath);
-  }
-  return indexPath;
-}
-
-export function getGlobalContextFilePath(): string {
-  return path.join(getIndexFolderPath(), "globalContext.json");
-}
-
 export function getSharedConfigFilePath(): string {
   return path.join(getContinueGlobalPath(), "sharedConfig.json");
-}
-
-/** The session's file. Throws for an id that isn't a plain file name. */
-export function getSessionFilePath(sessionId: string): string {
-  if (!isValidSessionId(sessionId)) {
-    throw new Error(
-      `Invalid session id ${JSON.stringify(sessionId)}: ${SESSION_ID_RULE}`,
-    );
-  }
-  return path.join(getSessionsFolderPath(), `${sessionId}.json`);
-}
-
-/**
- * The session's append-only transcript, next to its file. Undefined for an
- * id that isn't a plain file name.
- */
-export function getSessionJournalPath(sessionId: string): string | undefined {
-  return isValidSessionId(sessionId)
-    ? path.join(getSessionsFolderPath(), `${sessionId}.jsonl`)
-    : undefined;
-}
-
-export function getSessionsListPath(): string {
-  const filepath = path.join(getSessionsFolderPath(), "sessions.json");
-  if (!fs.existsSync(filepath)) {
-    fs.writeFileSync(filepath, JSON.stringify([]));
-  }
-  return filepath;
 }
 
 export function getConfigJsonPath(): string {
@@ -340,10 +284,6 @@ export async function migrate(
   } else if (onAlreadyComplete) {
     onAlreadyComplete();
   }
-}
-
-export function getIndexSqlitePath(): string {
-  return path.join(getIndexFolderPath(), "index.sqlite");
 }
 
 export function getTabAutocompleteCacheSqlitePath(): string {

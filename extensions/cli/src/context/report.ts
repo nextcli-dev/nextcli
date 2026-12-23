@@ -1,6 +1,6 @@
+import type { Usage } from "@nextcli/chat-contracts";
 import type { ContextSnapshot } from "@nextcli/context";
 import chalk from "chalk";
-import type { Usage } from "core/index.js";
 
 import { services } from "../services/index.js";
 import type { SlashCommandResult } from "../ui/hooks/useChat.types.js";

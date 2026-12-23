@@ -19,7 +19,9 @@ describe("E2E: cn review output", () => {
   let mockServer: MockLLMServer;
 
   beforeEach(async () => {
-    context = await createTestContext();
+    context = await createTestContext(
+      process.env.CN_TEST_BIN ?? path.resolve("dist/cn.js"),
+    );
     // An answer and no edit: the check passes
     mockServer = await setupMockLLMTest(context, { response: "No issues" });
 

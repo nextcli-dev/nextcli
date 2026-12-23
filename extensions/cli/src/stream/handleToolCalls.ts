@@ -1,10 +1,13 @@
-import type { ChatHistoryItem, Reasoning, ToolCallState } from "core/index.js";
-import { generateOpenAIToolCallId } from "core/tools/systemMessageTools/systemToolUtils.js";
-import { stripImages } from "core/util/messageContent.js";
-import { createHistoryItem } from "core/util/messageConversion.js";
+import type {
+  ChatHistoryItem,
+  Reasoning,
+  ToolCallState,
+} from "@nextcli/chat-contracts";
+import { generateOpenAIToolCallId, stripImages } from "@nextcli/tool-logic";
 
 import { isToolOffered } from "src/permissions/permissionChecker.js";
 
+import { createHistoryItem } from "../conversion/messageConversion.js";
 import type { ToolPermissionsSource } from "../permissions/types.js";
 import {
   convertToolToChatCompletionTool,

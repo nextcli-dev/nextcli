@@ -1,15 +1,18 @@
 // Helper functions extracted from streamChatResponse.ts to reduce file size
 /* eslint-disable max-lines */
 
+import type {
+  ChatHistoryItem,
+  ToolStatus,
+  Usage,
+} from "@nextcli/chat-contracts";
 import type { ModelConfig } from "@nextcli/config-yaml";
 import type { ContextSnapshot } from "@nextcli/context";
-import type { ChatHistoryItem, ToolStatus, Usage } from "core/index.js";
 import {
   calculateRequestCost,
   unknownZeroPriceWarning,
-} from "core/llm/utils/calculateRequestCost.js";
-import { ContinueError, ContinueErrorReason } from "core/util/errors.js";
-import { convertFromUnifiedHistoryWithSystemMessage } from "core/util/messageConversion.js";
+} from "@nextcli/llm-info";
+import { ContinueError, ContinueErrorReason } from "@nextcli/tool-logic";
 import {
   ChatCompletionMessageParam,
   ChatCompletionTool,
@@ -20,6 +23,7 @@ import { ToolPermissionServiceState } from "src/services/ToolPermissionService.j
 
 import { rememberResponseUsage } from "../context/lastUsage.js";
 import type { RequestPrefix } from "../context/snapshot.js";
+import { convertFromUnifiedHistoryWithSystemMessage } from "../conversion/messageConversion.js";
 import { safeStderr } from "../init.js";
 import { checkToolPermission } from "../permissions/permissionChecker.js";
 import {

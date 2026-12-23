@@ -1,4 +1,4 @@
-import type { ChatHistoryItem } from "core/index.js";
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import { describe, expect, it } from "vitest";
 
 import { shouldQueueInitialPrompt } from "./serve.js";

@@ -1,10 +1,10 @@
+import type { ChatHistoryItem, ToolStatus } from "@nextcli/chat-contracts";
 import type { ModelConfig } from "@nextcli/config-yaml";
 import {
   anthropicRequestThinkingBudget,
   type BaseLlmApi,
   buildModelControlFields,
 } from "@nextcli/openai-adapters";
-import type { ChatHistoryItem, ToolStatus } from "core/index.js";
 import type {
   ChatCompletionCreateParamsStreaming,
   ChatCompletionTool,

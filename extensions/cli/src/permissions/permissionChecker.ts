@@ -11,7 +11,7 @@ import {
   type ChainCommand,
   type ToolPolicy,
 } from "@continuedev/terminal-security";
-import { isSecurityConcernArgument } from "core/indexing/ignore.js";
+import { isSecurityConcernArgument } from "@nextcli/tool-logic/protected-paths";
 import { minimatch } from "minimatch";
 
 import { ALL_BUILT_IN_TOOLS } from "src/tools/allBuiltIns.js";

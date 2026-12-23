@@ -1,8 +1,12 @@
+import type {
+  ChatHistoryItem,
+  Reasoning,
+  ToolStatus,
+} from "@nextcli/chat-contracts";
 import type { TurnCheckpoint } from "@nextcli/snapshot";
-import type { ChatHistoryItem, Reasoning, ToolStatus } from "core/index.js";
-import { createHistoryItem } from "core/util/messageConversion.js";
 
 import { clearLastResponseUsage } from "../context/lastUsage.js";
+import { createHistoryItem } from "../conversion/messageConversion.js";
 import { loadSessionById, updateSessionHistory } from "../session.js";
 import { logger } from "../util/logger.js";
 

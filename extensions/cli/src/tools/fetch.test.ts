@@ -1,17 +1,16 @@
-import type { ContextItem } from "core/index.js";
-import { fetchUrlContentImpl } from "core/tools/implementations/fetchUrlContent.js";
+import type { ContextItem } from "@nextcli/chat-contracts";
+import { fetchUrlContent } from "@nextcli/fetch/page";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { fetchTool } from "./fetch.js";
 import { createGuardedFetch } from "./fetchGuard.js";
 import { setRunSafetyOptions } from "./runSafetyOptions.js";
 
-// Mock the core fetchUrlContent implementation
-vi.mock("core/tools/implementations/fetchUrlContent.js", () => ({
-  fetchUrlContentImpl: vi.fn(),
+vi.mock("@nextcli/fetch/page", () => ({
+  fetchUrlContent: vi.fn(),
 }));
 
-const mockFetchUrlContentImpl = vi.mocked(fetchUrlContentImpl);
+const mockFetchUrlContent = vi.mocked(fetchUrlContent);
 
 // The guard itself is tested in fetchGuard.test.ts
 vi.mock("./fetchGuard.js", () => ({ createGuardedFetch: vi.fn() }));
@@ -24,7 +23,7 @@ describe("fetchTool", () => {
   beforeEach(() => {
     originalConsoleError = console.error;
     console.error = vi.fn();
-    mockFetchUrlContentImpl.mockReset();
+    mockFetchUrlContent.mockReset();
     mockCreateGuardedFetch.mockReset();
     mockCreateGuardedFetch.mockReturnValue(guardedFetch);
     setRunSafetyOptions({});
@@ -40,19 +39,17 @@ describe("fetchTool", () => {
     const controller = new AbortController();
     const guarded = vi.fn().mockResolvedValue(new Response("ok"));
     mockCreateGuardedFetch.mockReturnValue(guarded);
-    mockFetchUrlContentImpl.mockImplementation(
-      async (_args: unknown, extras: any) => {
-        await extras.fetch("https://example.com");
-        return [
-          {
-            name: "Example",
-            description: "https://example.com",
-            content: "ok",
-            uri: { type: "url", value: "https://example.com" },
-          },
-        ];
-      },
-    );
+    mockFetchUrlContent.mockImplementation(async (_url, fetchFn) => {
+      await fetchFn("https://example.com");
+      return [
+        {
+          name: "Example",
+          description: "https://example.com",
+          content: "ok",
+          uri: { type: "url", value: "https://example.com" },
+        },
+      ];
+    });
 
     await fetchTool.run(
       { url: "https://example.com" },
@@ -72,7 +69,7 @@ describe("fetchTool", () => {
 
   it("passes --allow-private-fetch to the guard", async () => {
     setRunSafetyOptions({ allowPrivateFetch: true });
-    mockFetchUrlContentImpl.mockResolvedValue([
+    mockFetchUrlContent.mockResolvedValue([
       {
         name: "Local",
         description: "http://localhost:3000",
@@ -100,16 +97,17 @@ describe("fetchTool", () => {
       },
     ];
 
-    mockFetchUrlContentImpl.mockResolvedValue(mockContextItems);
+    mockFetchUrlContent.mockResolvedValue(mockContextItems);
 
     const result = await fetchTool.run({ url: "https://example.com" });
 
     expect(result).toBe(
       "# Example Page\n\nThis is some example content from a webpage.",
     );
-    expect(mockFetchUrlContentImpl).toHaveBeenCalledWith(
-      { url: "https://example.com" },
-      { fetch: guardedFetch },
+    expect(mockFetchUrlContent).toHaveBeenCalledWith(
+      "https://example.com",
+      guardedFetch,
+      expect.any(Function),
     );
   });
 
@@ -129,7 +127,7 @@ describe("fetchTool", () => {
       },
     ];
 
-    mockFetchUrlContentImpl.mockResolvedValue(mockContextItems);
+    mockFetchUrlContent.mockResolvedValue(mockContextItems);
 
     const result = await fetchTool.run({ url: "https://example.com" });
 
@@ -153,7 +151,7 @@ describe("fetchTool", () => {
       },
     ];
 
-    mockFetchUrlContentImpl.mockResolvedValue(mockContextItems);
+    mockFetchUrlContent.mockResolvedValue(mockContextItems);
 
     const result = await fetchTool.run({ url: "https://example.com" });
 
@@ -161,16 +159,16 @@ describe("fetchTool", () => {
   });
 
   it("should throw error when no content items returned", async () => {
-    mockFetchUrlContentImpl.mockResolvedValue([]);
+    mockFetchUrlContent.mockResolvedValue([]);
 
     await expect(fetchTool.run({ url: "https://example.com" })).rejects.toThrow(
       "Could not fetch content from https://example.com",
     );
   });
 
-  it("should throw errors from core implementation", async () => {
+  it("should throw errors from page fetching", async () => {
     const error = new Error("Network error");
-    mockFetchUrlContentImpl.mockRejectedValue(error);
+    mockFetchUrlContent.mockRejectedValue(error);
 
     await expect(fetchTool.run({ url: "https://example.com" })).rejects.toThrow(
       "Error: Network error",
@@ -187,13 +185,14 @@ describe("fetchTool", () => {
       },
     ];
 
-    mockFetchUrlContentImpl.mockResolvedValue(mockContextItems);
+    mockFetchUrlContent.mockResolvedValue(mockContextItems);
 
     await fetchTool.run({ url: "https://example.com" });
 
-    expect(mockFetchUrlContentImpl).toHaveBeenCalledWith(
-      { url: "https://example.com" },
-      { fetch: guardedFetch },
+    expect(mockFetchUrlContent).toHaveBeenCalledWith(
+      "https://example.com",
+      guardedFetch,
+      expect.any(Function),
     );
   });
 

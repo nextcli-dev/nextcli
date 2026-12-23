@@ -1,7 +1,7 @@
 {
   "name": "@nextcli/context",
   "version": "1.0.0",
-  "description": "Shared by the NextCLI VS Code extension and cn: the context-window snapshot and tool-schema token counts, plus Node-only subpaths: the node:sqlite wrapper (@nextcli/context/sqlite) the append-only session journal (@nextcli/context/archive) and its full-text index (@nextcli/context/history-store)",
+  "description": "Shared by the NextCLI VS Code extension and cn: the context-window snapshot and tool-schema token counts, plus Node-only subpaths: the node:sqlite wrapper (@nextcli/context/sqlite), the append-only session journal (@nextcli/context/archive), its full-text index (@nextcli/context/history-store), and session files (@nextcli/context/sessions)",
   "private": true,
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -22,6 +22,10 @@
     "./history-store": {
       "types": "./dist/historyStore/index.d.ts",
       "default": "./dist/historyStore/index.js"
+    },
+    "./sessions": {
+      "types": "./dist/sessions.d.ts",
+      "default": "./dist/sessions.js"
     }
   },
   "typesVersions": {
@@ -34,6 +38,9 @@
       ],
       "history-store": [
         "dist/historyStore/index.d.ts"
+      ],
+      "sessions": [
+        "dist/sessions.d.ts"
       ]
     }
   },

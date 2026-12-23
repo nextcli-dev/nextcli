@@ -17,7 +17,9 @@ describe("E2E: Resume Flag", () => {
   let mockServer: MockLLMServer;
 
   beforeEach(async () => {
-    context = await createTestContext();
+    context = await createTestContext(
+      process.env.CN_TEST_BIN ?? path.resolve("dist/cn.js"),
+    );
     mockServer = await setupMockLLMTest(context, {
       response: "Hello! Nice to meet you.",
     });

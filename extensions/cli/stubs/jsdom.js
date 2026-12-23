@@ -1,9 +1,9 @@
-// The CLI's "jsdom". The only core code the CLI bundle reaches that imports
-// jsdom is the Fetch tool's page reading (URLContextProvider with Readability,
-// and fetchFavicon), which needs a parsed document and nothing else. build.mjs
-// aliases "jsdom" to this file, so the bundle gets linkedom, a small DOM with
-// no CSS engine, no resource loading and no script execution, instead of
-// jsdom and its dependencies (about 5.7 MB). The VS Code extension keeps jsdom.
+// The CLI's "jsdom". The Fetch tool (src/tools/fetch.ts) hands it to
+// @nextcli/fetch/page, whose Readability and favicon lookup need a parsed
+// document and nothing else. It is linkedom, a small DOM with no CSS engine,
+// no resource loading and no script execution, instead of jsdom and its
+// dependencies (about 5.7 MB). build.mjs also aliases "jsdom" to this file.
+// The VS Code extension keeps jsdom.
 import { parseHTML } from "linkedom";
 
 // What the HTML parser puts in <head> when a page leaves the tag out

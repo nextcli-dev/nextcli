@@ -45,38 +45,6 @@ export const sharedConfigSchema = z
 
 export type SharedConfigSchema = z.infer<typeof sharedConfigSchema>;
 
-// For security in case of damaged config file, try to salvage any security-related values
-export function salvageSharedConfig(sharedConfig: object): SharedConfigSchema {
-  const salvagedConfig: SharedConfigSchema = {};
-  if ("allowAnonymousTelemetry" in sharedConfig) {
-    const val = z.boolean().safeParse(sharedConfig.allowAnonymousTelemetry);
-    if (val.success) {
-      salvagedConfig.allowAnonymousTelemetry = val.data;
-    }
-  }
-  if ("disableIndexing" in sharedConfig) {
-    const val = z.boolean().safeParse(sharedConfig.disableIndexing);
-    if (val.success) {
-      salvagedConfig.disableIndexing = val.data;
-    }
-  }
-  if ("disableSessionTitles" in sharedConfig) {
-    const val = z.boolean().safeParse(sharedConfig.disableSessionTitles);
-    if (val.success) {
-      salvagedConfig.disableSessionTitles = val.data;
-    }
-  }
-  if ("disableAutocompleteInFiles" in sharedConfig) {
-    const val = sharedConfigSchema.shape.disableAutocompleteInFiles.safeParse(
-      sharedConfig.disableAutocompleteInFiles,
-    );
-    if (val.success) {
-      salvagedConfig.disableAutocompleteInFiles = val.data;
-    }
-  }
-  return salvagedConfig;
-}
-
 // Apply shared config to all forms of config
 // - SerializedContinueConfig (config.json)
 // - Config ("intermediate") - passed to config.ts

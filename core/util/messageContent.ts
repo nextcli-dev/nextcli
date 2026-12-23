@@ -1,20 +1,14 @@
+import { stripImages as stripMessageImages } from "@nextcli/tool-logic";
+
 import {
   ChatMessage,
   ContextItem,
   MessageContent,
   MessagePart,
-  TextMessagePart,
 } from "../index";
 
 export function stripImages(messageContent: MessageContent): string {
-  if (typeof messageContent === "string") {
-    return messageContent;
-  }
-
-  return messageContent
-    .filter((part) => part.type === "text")
-    .map((part) => (part as TextMessagePart).text)
-    .join("\n");
+  return stripMessageImages(messageContent);
 }
 
 export function renderChatMessage(message: ChatMessage): string {

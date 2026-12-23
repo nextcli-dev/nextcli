@@ -1,4 +1,4 @@
-import type { Usage } from "core/index.js";
+import type { Usage } from "@nextcli/chat-contracts";
 
 import { clearSessionCheckpointState } from "../checkpoint/state.js";
 

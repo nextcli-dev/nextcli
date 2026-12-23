@@ -1,4 +1,4 @@
-import type { HostRates } from "./hostRates";
+import type { HostRates } from "./hostRates.js";
 
 // Text models from https://oneprovider.dev/pricing (checked 2026-11-07), in US
 // dollars per million tokens. The page lists no cache prices, so cached tokens

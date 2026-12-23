@@ -1,5 +1,5 @@
 import { CLI_ASK_QUESTION_TOOL_NAME } from "@nextcli/ask-question";
-import type { ChatHistoryItem } from "core";
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 
 import type { ToolPermissions } from "../permissions/types.js";
 import { services } from "../services/index.js";

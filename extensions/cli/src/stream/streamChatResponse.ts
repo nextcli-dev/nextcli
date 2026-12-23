@@ -1,6 +1,6 @@
+import type { ChatHistoryItem, Reasoning } from "@nextcli/chat-contracts";
 import { ModelConfig } from "@nextcli/config-yaml";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
-import type { ChatHistoryItem, Reasoning } from "core/index.js";
 import type { ChatCompletionTool } from "openai/resources.mjs";
 
 import { startCheckpointLoop } from "../checkpoint/preparation.js";

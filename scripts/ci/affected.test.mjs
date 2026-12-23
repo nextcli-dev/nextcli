@@ -20,7 +20,7 @@ const graph = {
     core: ["packages/config-types", "packages/config-yaml", "packages/fetch"],
     gui: ["core", "packages/config-yaml"],
     vscode: ["core", "gui", "packages/config-types"],
-    cli: ["core", "packages/config-yaml"],
+    cli: ["packages/config-yaml", "packages/llm-info"],
     "packages/config-types": [],
     "packages/config-yaml": ["packages/config-types"],
     "packages/fetch": ["packages/config-types"],
@@ -52,13 +52,12 @@ test("CLI-only change runs only the CLI, with narrowed tests", () => {
   );
 });
 
-test("core change runs all its dependents with full suites", () => {
+test("core change runs the IDE and skips the CLI", () => {
   const r = run(["core/llm/index.ts"]);
-  assert.equal(r.core && r.gui && r.vscode && r.vscodeE2e && r.cli, true);
+  assert.equal(r.core && r.gui && r.vscode && r.vscodeE2e, true);
+  assert.equal(r.cli, false);
   assert.equal(r.testMode.core, "changed");
   assert.equal(r.testMode.gui, "full");
-  assert.equal(r.testMode.cli, "full");
-  // Only the CLI's own changes trigger Windows and macOS runs.
   assert.equal(r.cliCrossOs, false);
   assert.deepEqual(r.packages, []);
 });
@@ -70,10 +69,12 @@ test("package change propagates through packages and apps", () => {
   assert.equal(r.testMode.core, "full");
 });
 
-test("leaf package change stays local", () => {
+test("llm-info change runs the CLI and skips the IDE", () => {
   const r = run(["packages/llm-info/src/models.ts"]);
   assert.deepEqual(r.packages, ["llm-info"]);
   assert.equal(r.core, false);
+  assert.equal(r.cli, true);
+  assert.equal(r.gui || r.vscode, false);
 });
 
 test("GUI change affects the VS Code extension", () => {
@@ -138,7 +139,9 @@ test("loadGraph reads the real repository", () => {
   assert.ok(real.deps.core.includes("packages/config-yaml"));
   assert.ok(real.deps.gui.includes("core"));
   assert.ok(real.deps.vscode.includes("gui"), "extra gui -> vscode edge");
-  assert.ok(real.deps.cli.includes("core"));
+  assert.equal(real.deps.cli.includes("core"), false);
+  assert.ok(real.deps.cli.includes("packages/llm-info"));
+  assert.ok(real.deps.cli.includes("packages/local-state"));
   assert.ok(
     real.deps["packages/config-yaml"].includes("packages/config-types"),
   );

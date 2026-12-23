@@ -1,6 +1,9 @@
-import { Readability } from "@mozilla/readability";
+import {
+  getUrlContextItems as readUrl,
+  type PageFetch,
+  type ParseHtml,
+} from "@nextcli/fetch/page";
 import { JSDOM } from "jsdom";
-import { NodeHtmlMarkdown } from "node-html-markdown";
 
 import { BaseContextProvider } from "../";
 import {
@@ -9,7 +12,8 @@ import {
   ContextProviderExtras,
   FetchFunction,
 } from "../../index.js";
-import { fetchFavicon } from "../../util/fetchFavicon";
+
+const parseHtml: ParseHtml = (html) => new JSDOM(html).window.document;
 
 class URLContextProvider extends BaseContextProvider {
   static description: ContextProviderDescription = {
@@ -33,40 +37,9 @@ export async function getUrlContextItems(
   query: string,
   fetchFn: FetchFunction,
 ): Promise<ContextItem[]> {
-  const url = new URL(query);
-  const icon = await fetchFavicon(url, fetchFn);
-  const resp = await fetchFn(url);
-
-  // Check if the response is not OK
-  if (!resp.ok) {
-    throw new Error(`HTTP ${resp.status} ${resp.statusText}`);
-  }
-
-  const html = await resp.text();
-
-  const dom = new JSDOM(html);
-  let reader = new Readability(dom.window.document);
-  let article = reader.parse();
-  const content = article?.content || "";
-  const markdown = NodeHtmlMarkdown.translate(
-    content,
-    {},
-    undefined,
-    undefined,
-  );
-
-  const title = article?.title || url.pathname;
-
-  return [
-    {
-      icon,
-      description: url.toString(),
-      content: markdown,
-      name: title,
-      uri: {
-        type: "url",
-        value: url.toString(),
-      },
-    },
-  ];
+  return (await readUrl(
+    query,
+    fetchFn as PageFetch,
+    parseHtml,
+  )) as ContextItem[];
 }

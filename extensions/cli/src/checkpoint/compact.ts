@@ -1,3 +1,4 @@
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import type { ModelConfig } from "@nextcli/config-yaml";
 import {
   anchorRatio,
@@ -17,7 +18,6 @@ import {
   tailBudget,
   verbatimBudget,
 } from "@nextcli/context";
-import type { ChatHistoryItem } from "core/index.js";
 import type { ChatCompletionTool } from "openai/resources/chat/completions.mjs";
 
 import { isWrapUpMessage } from "../stream/agentLoopLimits.js";

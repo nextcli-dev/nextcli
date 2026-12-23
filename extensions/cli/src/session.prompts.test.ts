@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { loadSession, saveSession } from "./session.js";
 
 // vitest.global-dir-setup.ts gives each test file its own CONTINUE_GLOBAL_DIR,
-// which both cn and core's HistoryManager use for sessions
+// where cn saves sessions (HistoryManager from @nextcli/context/sessions)
 const sessionsDir = () =>
   path.join(process.env.CONTINUE_GLOBAL_DIR!, "sessions");
 

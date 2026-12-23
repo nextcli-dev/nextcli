@@ -1,4 +1,4 @@
-import type { ChatHistoryItem } from "core/index.js";
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 
 import { stopPreparations } from "../checkpoint/state.js";
 import { cacheHitPercent } from "../context/lastUsage.js";

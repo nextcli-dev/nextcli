@@ -51,7 +51,9 @@ describe("E2E: Headless Mode with Dynamic Responses", () => {
   });
 
   it("should respond dynamically based on prompt content", async () => {
-    context = await createTestContext();
+    context = await createTestContext(
+      process.env.CN_TEST_BIN ?? path.resolve("dist/cn.js"),
+    );
 
     // Create a mock server with dynamic responses
     mockServer = await setupMockLLMTest(context, {
@@ -97,7 +99,9 @@ describe("E2E: Headless Mode with Dynamic Responses", () => {
   });
 
   it("should work with non-streaming responses", async () => {
-    context = await createTestContext();
+    context = await createTestContext(
+      process.env.CN_TEST_BIN ?? path.resolve("dist/cn.js"),
+    );
 
     mockServer = await setupMockLLMTest(context, {
       response: "Non-streaming response",
@@ -114,7 +118,9 @@ describe("E2E: Headless Mode with Dynamic Responses", () => {
   }, 20000);
 
   it("should handle multiple mock servers for different models", async () => {
-    context = await createTestContext();
+    context = await createTestContext(
+      process.env.CN_TEST_BIN ?? path.resolve("dist/cn.js"),
+    );
 
     // Create two different mock servers and track them for cleanup
     const gpt4Server = await createMockLLMServer({
@@ -173,7 +179,9 @@ models:
   });
 
   it("should allow custom request handling", async () => {
-    context = await createTestContext();
+    context = await createTestContext(
+      process.env.CN_TEST_BIN ?? path.resolve("dist/cn.js"),
+    );
 
     let requestCount = 0;
     const responses = ["First response", "Second response", "Third response"];

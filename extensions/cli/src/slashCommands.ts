@@ -1,14 +1,14 @@
 import fs from "fs";
 
+import type { Session } from "@nextcli/chat-contracts";
 import { isValidSessionId } from "@nextcli/context";
 import chalk from "chalk";
-import type { Session } from "core/index.js";
-import historyManager from "core/util/history.js";
 import { v4 as uuidv4 } from "uuid";
 
 import { getAllSlashCommands } from "./commands/commands.js";
 import { handleInit } from "./commands/init.js";
 import { handleContextSlashCommand } from "./context/report.js";
+import { historyManager } from "./historyManager.js";
 import { handleInfoSlashCommand } from "./infoScreen.js";
 import type { AssistantConfig } from "./services/types.js";
 import { getCurrentSession, updateSessionTitle } from "./session.js";

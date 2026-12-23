@@ -1,6 +1,6 @@
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import React, { useCallback } from "react";
 
-import type { ChatHistoryItem } from "../../../../../core/index.js";
 import {
   MemoizedMessage,
   isReasoningShown,

@@ -69,8 +69,8 @@ vi.mock("path", () => ({
 }));
 
 // Mock history manager to avoid file system operations
-vi.mock("core/util/history.js", () => ({
-  default: {
+vi.mock("./historyManager.js", () => ({
+  historyManager: {
     list: vi.fn(() => []),
     load: vi.fn(() => ({ history: [] })),
     save: vi.fn(),

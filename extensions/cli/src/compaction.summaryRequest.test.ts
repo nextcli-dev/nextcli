@@ -1,11 +1,11 @@
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import { ModelConfig } from "@nextcli/config-yaml";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
-import type { ChatHistoryItem } from "core/index.js";
-import { convertToUnifiedHistory } from "core/util/messageConversion.js";
 import type { ChatCompletionCreateParamsStreaming } from "openai/resources/chat/completions.mjs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { compactChatHistory } from "./compaction.js";
+import { convertToUnifiedHistory } from "./conversion/messageConversion.js";
 import { services } from "./services/index.js";
 
 // The summary request goes through the real agent loop to a fake provider,

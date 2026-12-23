@@ -1,6 +1,12 @@
 name: "Setup Packages"
 description: "Cache and build packages with npm caching"
 
+inputs:
+  target:
+    description: "all builds every package. cli builds the packages the CLI links."
+    required: false
+    default: "all"
+
 runs:
   using: "composite"
   steps:
@@ -32,4 +38,4 @@ runs:
 
     - name: Build packages
       shell: bash
-      run: node ./scripts/build-packages.js
+      run: node ./scripts/build-packages.js --target ${{ inputs.target }}

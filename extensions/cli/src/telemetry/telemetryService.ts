@@ -1,5 +1,6 @@
 import os from "os";
 
+import { ContinueErrorReason } from "@nextcli/tool-logic";
 import { metrics } from "@opentelemetry/api";
 import { OTLPMetricExporter } from "@opentelemetry/exporter-metrics-otlp-http";
 import { resourceFromAttributes } from "@opentelemetry/resources";
@@ -15,7 +16,6 @@ import {
   SEMRESATTRS_SERVICE_NAME,
   SEMRESATTRS_SERVICE_VERSION,
 } from "@opentelemetry/semantic-conventions";
-import { ContinueErrorReason } from "core/util/errors.js";
 import { v4 as uuidv4 } from "uuid";
 
 import { isHeadlessMode } from "../util/cli.js";

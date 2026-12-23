@@ -27,7 +27,9 @@ models:
       - chat`;
 
   beforeEach(async () => {
-    context = await createTestContext();
+    context = await createTestContext(
+      process.env.CN_TEST_BIN ?? path.resolve("dist/cn.js"),
+    );
     originalCwd = process.cwd();
   });
 

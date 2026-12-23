@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import type { ModelConfig } from "@nextcli/config-yaml";
 import {
   anchorRatio,
@@ -14,7 +15,6 @@ import {
   summaryOutputCap,
 } from "@nextcli/context";
 import type { BaseLlmApi } from "@nextcli/openai-adapters";
-import type { ChatHistoryItem } from "core/index.js";
 import type { ChatCompletionTool } from "openai/resources/chat/completions.mjs";
 
 import {

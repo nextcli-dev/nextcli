@@ -1,9 +1,9 @@
 import { ModelConfig } from "@nextcli/config-yaml";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
-import { convertToUnifiedHistory } from "core/util/messageConversion.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { compactChatHistory } from "./compaction.js";
+import { convertToUnifiedHistory } from "./conversion/messageConversion.js";
 import { streamChatResponse } from "./stream/streamChatResponse.js";
 
 // Mock the dependencies

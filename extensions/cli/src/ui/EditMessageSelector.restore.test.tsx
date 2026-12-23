@@ -1,4 +1,4 @@
-import type { ChatHistoryItem } from "core/index.js";
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import { render as renderInk } from "ink-testing-library";
 import React from "react";
 import { describe, expect, it, vi } from "vitest";

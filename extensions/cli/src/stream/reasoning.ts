@@ -1,4 +1,4 @@
-import type { Reasoning, ReasoningDetail } from "core/index.js";
+import type { Reasoning, ReasoningDetail } from "@nextcli/chat-contracts";
 
 /**
  * Merges streamed `reasoning_details` deltas. An item merges into the item

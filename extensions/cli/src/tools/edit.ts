@@ -1,10 +1,13 @@
 import * as fs from "fs";
 import path from "path";
 
-import { validateSingleEdit } from "core/edit/searchAndReplace/findAndReplaceUtils.js";
-import { executeFindAndReplace } from "core/edit/searchAndReplace/performReplace.js";
-import { throwIfFileIsSecurityConcern } from "core/indexing/ignore.js";
-import { ContinueError, ContinueErrorReason } from "core/util/errors.js";
+import {
+  ContinueError,
+  ContinueErrorReason,
+  executeFindAndReplace,
+  validateSingleEdit,
+} from "@nextcli/tool-logic";
+import { throwIfFileIsSecurityConcern } from "@nextcli/tool-logic/protected-paths";
 
 import { telemetryService } from "../telemetry/telemetryService.js";
 import {

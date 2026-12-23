@@ -21,7 +21,9 @@ describe("E2E: empty final answer in headless mode", () => {
   let requestCount: number;
 
   beforeEach(async () => {
-    context = await createTestContext();
+    context = await createTestContext(
+      process.env.CN_TEST_BIN ?? path.resolve("dist/cn.js"),
+    );
     requestCount = 0;
   });
 

@@ -1,0 +1,44 @@
+{
+  "name": "@nextcli/chat-contracts",
+  "version": "1.0.0",
+  "description": "Chat, session, and tool-state types shared by cn and the VS Code extension. No IDE callbacks.",
+  "private": true,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./saved-session": {
+      "types": "./dist/savedSession.d.ts",
+      "default": "./dist/savedSession.js"
+    }
+  },
+  "typesVersions": {
+    "*": {
+      "saved-session": [
+        "dist/savedSession.d.ts"
+      ]
+    }
+  },
+  "scripts": {
+    "test": "tsc -p tsconfig.browser.json && tsc --noEmit",
+    "build": "tsc -p tsconfig.browser.json && tsc",
+    "clean": "rm -rf dist"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nextcli-dev/nextcli.git",
+    "directory": "packages/chat-contracts"
+  },
+  "dependencies": {
+    "@nextcli/llm-info": "file:../llm-info",
+    "@nextcli/snapshot": "file:../snapshot"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.2"
+  }
+}

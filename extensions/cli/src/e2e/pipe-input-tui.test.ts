@@ -1,3 +1,5 @@
+import path from "path";
+
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 
 import {
@@ -24,7 +26,9 @@ models:
   const testEnv = { OPENAI_API_KEY: "test-key" };
 
   beforeEach(async () => {
-    context = await createTestContext();
+    context = await createTestContext(
+      process.env.CN_TEST_BIN ?? path.resolve("dist/cn.js"),
+    );
   });
 
   afterEach(async () => {

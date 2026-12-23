@@ -1,6 +1,7 @@
-import type { ChatHistoryItem } from "core/index.js";
-import { convertToUnifiedHistory } from "core/util/messageConversion.js";
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { convertToUnifiedHistory } from "../conversion/messageConversion.js";
 
 import { handleAutoCompaction } from "./streamChatResponse.autoCompaction.js";
 
