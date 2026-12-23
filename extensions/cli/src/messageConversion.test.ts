@@ -1,5 +1,6 @@
-import type { ChatHistoryItem } from "core/index.js";
-import { convertFromUnifiedHistory } from "core/util/messageConversion.js";
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
+
+import { convertFromUnifiedHistory } from "./conversion/messageConversion.js";
 
 describe("convertFromUnifiedHistory", () => {
   it("should expand contextItems into user message content", () => {

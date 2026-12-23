@@ -1,7 +1,7 @@
+import type { ChatHistoryItem, Reasoning } from "@nextcli/chat-contracts";
 import { ModelConfig } from "@nextcli/config-yaml";
 import { countToolTokens, memoizeCount } from "@nextcli/context";
-import type { ChatHistoryItem, Reasoning } from "core/index.js";
-import { getAdjustedTokenCountFromModel } from "core/llm/getAdjustedTokenCount.js";
+import { getAdjustedTokenCountFromModel } from "@nextcli/llm-info";
 import { encode } from "gpt-tokenizer";
 import type { ChatCompletionTool } from "openai/resources/chat/completions.mjs";
 

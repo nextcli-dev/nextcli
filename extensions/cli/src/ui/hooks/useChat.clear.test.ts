@@ -1,4 +1,3 @@
-import { convertToUnifiedHistory } from "core/util/messageConversion.js";
 import { ChatCompletionMessageParam } from "openai/resources.mjs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -6,6 +5,7 @@ import {
   getLastResponseUsage,
   rememberResponseUsage,
 } from "../../context/lastUsage.js";
+import { convertToUnifiedHistory } from "../../conversion/messageConversion.js";
 import { startNewSession } from "../../session.js";
 
 import { processSlashCommandResult } from "./useChat.helpers.js";

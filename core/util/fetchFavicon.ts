@@ -1,78 +1,31 @@
+import {
+  fetchFavicon as readFavicon,
+  findFaviconPath as findIcon,
+  getFaviconBase64 as readFaviconBase64,
+  type PageFetch,
+  type ParseHtml,
+} from "@nextcli/fetch/page";
 import { JSDOM } from "jsdom";
 
-import type { FetchFunction } from "../index.js";
+const parseHtml: ParseHtml = (html) => new JSDOM(html).window.document;
 
-export async function findFaviconPath(
+export function findFaviconPath(
   url: URL,
-  fetchFn: FetchFunction = fetch,
+  fetchFn: PageFetch = fetch as PageFetch,
 ): Promise<string | undefined> {
-  const baseUrl = url.origin;
-
-  try {
-    const response = await fetchFn(baseUrl);
-    if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
-    }
-
-    const html = await response.text();
-    const dom = new JSDOM(html);
-    const document = dom.window.document;
-
-    // Look for favicon in <link> tags
-    const linkTags = document.querySelectorAll('link[rel*="icon"]');
-
-    for (const link of linkTags) {
-      const href = link.getAttribute("href");
-      if (href) {
-        return new URL(href, baseUrl).toString();
-      }
-    }
-  } catch (error) {
-    console.debug(`Failed to fetch favicon for ${baseUrl}: ${error}`);
-  }
-
-  console.debug(`Failed to find favicon for ${baseUrl}`);
-  return undefined;
+  return findIcon(url, fetchFn, parseHtml);
 }
 
-export async function getFaviconBase64(
+export function getFaviconBase64(
   faviconUrl: string,
-  fetchFn: FetchFunction = fetch,
+  fetchFn: PageFetch = fetch as PageFetch,
 ): Promise<string | undefined> {
-  try {
-    const response = await fetchFn(faviconUrl);
-
-    if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
-    }
-
-    const arrayBuffer = await response.arrayBuffer();
-    const base64 = btoa(
-      new Uint8Array(arrayBuffer).reduce(
-        (data, byte) => data + String.fromCharCode(byte),
-        "",
-      ),
-    );
-    const mimeType = response.headers.get("content-type") || "image/x-icon";
-
-    return `data:${mimeType};base64,${base64}`;
-  } catch (error) {
-    console.debug(`Failed to fetch favicon from ${faviconUrl}: ${error}`);
-    return undefined;
-  }
+  return readFaviconBase64(faviconUrl, fetchFn);
 }
 
-/**
- * The site's favicon as a data URL. `fetchFn` makes the requests, so a caller
- * that restricts where fetches may go (the CLI's Fetch tool) covers these too.
- */
-export async function fetchFavicon(
+export function fetchFavicon(
   url: URL,
-  fetchFn: FetchFunction = fetch,
+  fetchFn: PageFetch = fetch as PageFetch,
 ): Promise<string | undefined> {
-  const faviconPath = await findFaviconPath(url, fetchFn);
-  if (faviconPath) {
-    return getFaviconBase64(faviconPath, fetchFn);
-  }
-  return undefined;
+  return readFavicon(url, fetchFn, parseHtml);
 }

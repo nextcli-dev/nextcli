@@ -1,9 +1,9 @@
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import { Box, Text } from "ink";
 import React, { memo } from "react";
 
 import { ToolCallTitle } from "src/tools/ToolCallTitle.js";
 
-import type { ChatHistoryItem } from "../../../../../core/index.js";
 import { services } from "../../services/index.js";
 import { shouldShowReasoning } from "../../util/modelSettings.js";
 import { MarkdownRenderer } from "../MarkdownRenderer.js";
@@ -14,7 +14,7 @@ import { ToolResultSummary } from "../ToolResultSummary.js";
  * user-friendly format with placeholders like [Image #1], [Pasted Text #1], etc.
  */
 function formatMessageContentForDisplay(
-  content: import("../../../../../core/index.js").MessageContent,
+  content: import("@nextcli/chat-contracts").MessageContent,
 ): string {
   if (typeof content === "string") {
     return content;

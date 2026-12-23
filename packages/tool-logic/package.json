@@ -1,0 +1,38 @@
+{
+  "name": "@nextcli/tool-logic",
+  "version": "1.0.0",
+  "description": "Shared tool helpers for cn and the VS Code extension. The root entry is browser-safe. Hosts keep filesystem writes. Protected-path checks are the Node-only subpath.",
+  "private": true,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./protected-paths": {
+      "types": "./dist/protectedPaths.d.ts",
+      "default": "./dist/protectedPaths.js"
+    }
+  },
+  "scripts": {
+    "test": "vitest run",
+    "build": "tsc -p tsconfig.browser.json && tsc",
+    "clean": "rm -rf dist"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nextcli-dev/nextcli.git",
+    "directory": "packages/tool-logic"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^5.5.2",
+    "vitest": "^3.2.4"
+  },
+  "dependencies": {
+    "ignore": "^7.0.18"
+  }
+}

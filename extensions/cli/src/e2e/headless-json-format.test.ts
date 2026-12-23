@@ -1,3 +1,5 @@
+import path from "path";
+
 import {
   cleanupTestContext,
   createTestContext,
@@ -14,7 +16,9 @@ describe("E2E: Headless Mode with JSON Format", () => {
   let mockServer: MockLLMServer;
 
   beforeEach(async () => {
-    context = await createTestContext();
+    context = await createTestContext(
+      process.env.CN_TEST_BIN ?? path.resolve("dist/cn.js"),
+    );
   });
 
   afterEach(async () => {

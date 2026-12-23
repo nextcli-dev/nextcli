@@ -57,7 +57,9 @@ describe("E2E: checkpoint compaction", () => {
   let requests: Message[][];
 
   beforeEach(async () => {
-    context = await createTestContext();
+    context = await createTestContext(
+      process.env.CN_TEST_BIN ?? path.resolve("dist/cn.js"),
+    );
     requests = [];
     for (const name of ["a", "b", "c"]) {
       await fs.writeFile(

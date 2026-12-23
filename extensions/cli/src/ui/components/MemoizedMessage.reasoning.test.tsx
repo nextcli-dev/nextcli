@@ -1,8 +1,7 @@
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import { render } from "ink-testing-library";
 import React from "react";
 import { describe, expect, it } from "vitest";
-
-import type { ChatHistoryItem } from "../../../../../core/index.js";
 
 import { MemoizedMessage } from "./MemoizedMessage.js";
 

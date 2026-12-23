@@ -29,9 +29,11 @@ export interface CLIRunResult {
 /**
  * Creates a test context with isolated test directory
  */
-export async function createTestContext(): Promise<CLITestContext> {
-  // Use the wrapper script that invokes runCli(), not the raw bundle entry
-  const cliPath = path.resolve("dist/cn.js");
+export async function createTestContext(
+  cliPath: string,
+): Promise<CLITestContext> {
+  // The caller names the wrapper. Installed-tarball tests pass that binary;
+  // checkout tests pass dist/cn.js. There is no implicit path.
   const testDir = await fs.mkdtemp(path.join(os.tmpdir(), "cn-test-"));
 
   // Ensure the CLI file exists before returning the context

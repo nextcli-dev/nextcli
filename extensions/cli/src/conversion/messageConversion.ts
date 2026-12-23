@@ -2,10 +2,9 @@
  * Message conversion utilities for transitioning to unified ChatHistoryItem type.
  *
  * This module provides conversion functions between the OpenAI ChatCompletionMessageParam
- * format and the unified ChatHistoryItem format from the core package.
+ * format and the unified ChatHistoryItem format from @nextcli/chat-contracts.
  */
 
-import type { ChatCompletionMessageParam } from "openai/resources.mjs";
 import type {
   AssistantChatMessage,
   ChatHistoryItem,
@@ -17,7 +16,8 @@ import type {
   ToolCall,
   ToolCallState,
   ToolStatus,
-} from "../index.js";
+} from "@nextcli/chat-contracts";
+import type { ChatCompletionMessageParam } from "openai/resources.mjs";
 
 /**
  * Convert ChatCompletionMessageParam to ChatMessage

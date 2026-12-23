@@ -1,5 +1,5 @@
 import { CLI_ASK_QUESTION_TOOL_NAME } from "@nextcli/ask-question";
-import { ContinueError, ContinueErrorReason } from "core/util/errors.js";
+import { ContinueError, ContinueErrorReason } from "@nextcli/tool-logic";
 
 import { loadMarkdownSkills } from "../util/loadMarkdownSkills.js";
 import { logger } from "../util/logger.js";

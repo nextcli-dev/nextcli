@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 
-import type { ChatHistoryItem } from "core/index.js";
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import { describe, expect, it, vi } from "vitest";
 
 import { getCurrentSession, updateSessionHistory } from "../session.js";
@@ -9,7 +9,7 @@ import { getCurrentSession, updateSessionHistory } from "../session.js";
 import { loadAndSetSession } from "./TUIChat.js";
 
 // vitest.global-dir-setup.ts gives each test file its own CONTINUE_GLOBAL_DIR,
-// which both cn and core's HistoryManager use for sessions
+// where cn saves sessions (HistoryManager from @nextcli/context/sessions)
 const sessionFile = (sessionId: string) =>
   path.join(process.env.CONTINUE_GLOBAL_DIR!, "sessions", `${sessionId}.json`);
 

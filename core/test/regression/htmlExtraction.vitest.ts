@@ -9,16 +9,15 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { getUrlContextItems } from "../../context/providers/URLContextProvider";
-import { PAGES } from "../fixtures/regression/html/pages";
+import { PAGES } from "../../../packages/fetch/test/fixtures/regression/html/pages";
 
-vi.mock("../../util/fetchFavicon", () => ({
-  fetchFavicon: async () => undefined,
-}));
-
-const GOLDEN = path.join(__dirname, "../fixtures/regression/html/golden.json");
+const GOLDEN = path.join(
+  __dirname,
+  "../../../packages/fetch/test/fixtures/regression/html/golden.json",
+);
 const UPDATE = process.env.UPDATE_REGRESSION_FIXTURES === "1";
 
 async function computeAll() {

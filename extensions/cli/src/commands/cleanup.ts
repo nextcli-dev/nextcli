@@ -4,7 +4,7 @@ import {
   findLegacyEmbeddingsData,
   formatBytes,
   removeLegacyEmbeddingsData,
-} from "core/indexing/legacyEmbeddingsData.js";
+} from "@nextcli/local-state/legacy-cleanup";
 
 export interface CleanupOptions {
   /** Delete without asking */

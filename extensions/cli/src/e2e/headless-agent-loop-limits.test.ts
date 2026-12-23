@@ -1,4 +1,5 @@
 import * as http from "http";
+import path from "path";
 
 import {
   cleanupTestContext,
@@ -20,7 +21,9 @@ describe("E2E: agent loop limits", () => {
   let requestBodies: any[];
 
   beforeEach(async () => {
-    context = await createTestContext();
+    context = await createTestContext(
+      process.env.CN_TEST_BIN ?? path.resolve("dist/cn.js"),
+    );
     requestCount = 0;
     requestBodies = [];
   });

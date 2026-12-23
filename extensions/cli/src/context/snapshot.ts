@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import type { ModelConfig } from "@nextcli/config-yaml";
 import {
   buildSnapshot,
@@ -7,7 +8,6 @@ import {
   type ContextSegment,
   type ContextSnapshot,
 } from "@nextcli/context";
-import type { ChatHistoryItem } from "core/index.js";
 import type {
   ChatCompletionMessageParam,
   ChatCompletionTool,
@@ -197,8 +197,9 @@ const digest = (value: unknown) =>
     .slice(0, 12);
 
 /**
- * A message without what cn sends only until the next user message (core's
- * addReasoningFields): an assistant's reasoning text and unsigned details.
+ * A message without what cn sends only until the next user message
+ * (addReasoningFields in conversion/messageConversion.ts): an assistant's
+ * reasoning text and unsigned details.
  */
 function lastingPart(message: ChatCompletionMessageParam): unknown {
   if (message.role !== "assistant") {

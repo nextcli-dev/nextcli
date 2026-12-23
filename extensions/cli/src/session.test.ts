@@ -1,7 +1,7 @@
 import fs from "fs";
 import os from "os";
 
-import type { ChatHistoryItem, Session } from "core/index.js";
+import type { ChatHistoryItem, Session } from "@nextcli/chat-contracts";
 import { v4 as uuidv4 } from "uuid";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -55,8 +55,8 @@ const mockHistoryManager: any = vi.hoisted(() => ({
   })),
   list: vi.fn(() => []),
 }));
-vi.mock("core/util/history.js", () => ({
-  default: mockHistoryManager,
+vi.mock("./historyManager.js", () => ({
+  historyManager: mockHistoryManager,
 }));
 
 const mockFs = vi.mocked(fs);

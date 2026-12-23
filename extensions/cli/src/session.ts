@@ -8,11 +8,11 @@ import type {
   Session,
   SessionUsage,
   Usage,
-} from "core/index.js";
-import historyManager from "core/util/history.js";
+} from "@nextcli/chat-contracts";
 import { v4 as uuidv4 } from "uuid";
 
 import { DEFAULT_SESSION_TITLE } from "./constants/session.js";
+import { historyManager } from "./historyManager.js";
 import { logger } from "./util/logger.js";
 
 // Re-export BaseSessionMetadata for external consumers
@@ -504,8 +504,7 @@ export async function listSessions(
  */
 export function loadSessionById(sessionId: string): Session | null {
   try {
-    const session = historyManager.load(sessionId);
-    return session;
+    return historyManager.load(sessionId) as Session;
   } catch (error) {
     logger.error("Error loading session by ID:", error);
     return null;

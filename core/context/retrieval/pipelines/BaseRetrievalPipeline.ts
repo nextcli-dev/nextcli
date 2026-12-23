@@ -5,6 +5,7 @@ import {
   BranchAndDir,
   Chunk,
   ContextItem,
+  MessagePart,
   ContinueConfig,
   IDE,
   ILLM,
@@ -183,7 +184,9 @@ Determine which tools should be used to answer this query. You should feel free 
         typeof toolSelectionResponse.content === "string"
           ? toolSelectionResponse.content
           : toolSelectionResponse.content
-              .map((part) => (part.type === "text" ? part.text : ""))
+              .map((part: MessagePart) =>
+                part.type === "text" ? part.text : "",
+              )
               .join("");
       const parsed = JSON.parse(responseContent);
       toolCalls = parsed.tools || [];

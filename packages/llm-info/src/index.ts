@@ -170,3 +170,24 @@ function llmInfoFromCatalog(
 export function getAllRecommendedFor(useCase: UseCase): LlmInfoWithProvider[] {
   return allLlms.filter((llm) => llm.recommendedFor?.includes(useCase));
 }
+
+export {
+  calculateRequestCost,
+  unknownZeroPriceWarning,
+  type CostBreakdown,
+  type RequestCostOptions,
+} from "./pricing/calculateRequestCost.js";
+export {
+  findOneproviderRates,
+  priceWithHostRates,
+  ratesFromCatalog,
+  type HostRates,
+  type PricedUsage,
+} from "./pricing/hostRates.js";
+export { getAdjustedTokenCountFromModel } from "./tokenCount.js";
+export {
+  PROVIDER_TOOL_SUPPORT,
+  isRecommendedAgentModel,
+  modelSupportsNativeTools,
+  type ToolSupportModel,
+} from "./toolSupport.js";

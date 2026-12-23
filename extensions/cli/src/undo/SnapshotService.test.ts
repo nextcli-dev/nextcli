@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 
-import type { ChatHistoryItem } from "core/index.js";
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import { describe, expect, it, vi } from "vitest";
 
 import { shouldSnapshot, SnapshotService } from "./SnapshotService.js";

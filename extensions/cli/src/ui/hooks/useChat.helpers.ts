@@ -1,7 +1,7 @@
 import * as path from "node:path";
 
-import type { ChatHistoryItem } from "core/index.js";
-import { getLastNPathParts } from "core/util/uri.js";
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
+import { getLastNPathParts } from "@nextcli/tool-logic";
 import { v4 as uuidv4 } from "uuid";
 
 import { logger } from "src/util/logger.js";
@@ -189,7 +189,7 @@ export async function formatMessageWithFiles(
   message: string,
   attachedFiles: Array<{ path: string; content: string }>,
   imageMap?: Map<string, Buffer>,
-): Promise<import("core/index.js").ChatHistoryItem> {
+): Promise<import("@nextcli/chat-contracts").ChatHistoryItem> {
   // Convert attached files to context items
   const contextItems = attachedFiles.map((file) => ({
     id: {
@@ -206,10 +206,11 @@ export async function formatMessageWithFiles(
   }));
 
   // Process message content for images
-  let messageContent: import("core/index.js").MessageContent = message;
+  let messageContent: import("@nextcli/chat-contracts").MessageContent =
+    message;
 
   if (imageMap && imageMap.size > 0) {
-    const messageParts: import("core/index.js").MessagePart[] = [];
+    const messageParts: import("@nextcli/chat-contracts").MessagePart[] = [];
     let textContent = message;
 
     // Replace image placeholders with image parts
@@ -410,8 +411,8 @@ export async function generateSessionTitle(
   }
 
   try {
-    const { ChatDescriber } = await import("core/util/chatDescriber.js");
-    const generatedTitle = await ChatDescriber.describeWithBaseLlmApi(
+    const { describeChatTitle } = await import("../../conversion/chatTitle.js");
+    const generatedTitle = await describeChatTitle(
       llmApi,
       model,
       assistantResponse,

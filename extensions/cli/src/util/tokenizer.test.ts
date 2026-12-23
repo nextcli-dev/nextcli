@@ -1,6 +1,6 @@
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import { ModelConfig } from "@nextcli/config-yaml";
 import { toolSchemaText } from "@nextcli/context";
-import type { ChatHistoryItem } from "core/index.js";
 import { encode } from "gpt-tokenizer";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 

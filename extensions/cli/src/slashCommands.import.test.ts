@@ -2,7 +2,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 
-import { getSessionsFolderPath } from "core/util/paths.js";
+import { getSessionsFolderPath } from "@nextcli/local-state";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AssistantConfig } from "./services/types.js";

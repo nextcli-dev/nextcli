@@ -1,12 +1,12 @@
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import type { ModelConfig } from "@nextcli/config-yaml";
-import type { ChatHistoryItem } from "core/index.js";
-import { convertFromUnifiedHistoryWithSystemMessage } from "core/util/messageConversion.js";
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions.mjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const session = vi.hoisted(() => ({ sessionId: "" }));
 vi.mock("../session.js", () => ({ getCurrentSession: () => session }));
 
+import { convertFromUnifiedHistoryWithSystemMessage } from "../conversion/messageConversion.js";
 import { getCompletionOptions } from "../stream/streamChatResponse.types.js";
 import { withTraceChain } from "../trace/trace.js";
 
@@ -28,8 +28,9 @@ const user = (content: string): ChatHistoryItem => ({
   message: { role: "user", content },
   contextItems: [],
 });
-// A tool round. Reasoning is left out: whether core keeps it after the turn
-// is core's rule, tested in messageConversion.reasoning.test.ts
+// A tool round. Reasoning is left out: whether it is kept after the turn is
+// conversion/messageConversion.ts's rule, tested in
+// messageConversion.reasoning.test.ts
 const toolRound: ChatHistoryItem[] = [
   {
     message: {

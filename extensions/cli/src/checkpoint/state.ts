@@ -1,3 +1,4 @@
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import type { ModelConfig } from "@nextcli/config-yaml";
 import {
   anchoredTokens,
@@ -12,7 +13,6 @@ import {
   onUserTurn,
   type UsageAnchor,
 } from "@nextcli/context";
-import type { ChatHistoryItem } from "core/index.js";
 import type { ChatCompletionTool } from "openai/resources/chat/completions.mjs";
 
 import {

@@ -1,8 +1,8 @@
 import * as fs from "fs";
 import * as path from "path";
 
+import { setConfigFilePermissions } from "@nextcli/local-state";
 import chalk from "chalk";
-import { setConfigFilePermissions } from "core/util/paths.js";
 import { parse } from "yaml";
 
 import type { AuthConfig } from "./auth/workos.js";

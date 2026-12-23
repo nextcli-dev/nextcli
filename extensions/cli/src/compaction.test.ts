@@ -1,7 +1,6 @@
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import { ModelConfig } from "@nextcli/config-yaml";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
-import type { ChatHistoryItem } from "core/index.js";
-import { convertToUnifiedHistory } from "core/util/messageConversion.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -11,6 +10,7 @@ import {
   getHistoryForLLM,
   isCompactionAborted,
 } from "./compaction.js";
+import { convertToUnifiedHistory } from "./conversion/messageConversion.js";
 import { PRUNED_HISTORY_NOTE_PREFIX } from "./fitHistory.js";
 import { AgentLoopBudget } from "./stream/agentLoopLimits.js";
 import { streamChatResponse } from "./stream/streamChatResponse.js";

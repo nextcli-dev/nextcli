@@ -1,11 +1,11 @@
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import { ModelConfig } from "@nextcli/config-yaml";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
-import type { ChatHistoryItem } from "core/index.js";
-import { convertToUnifiedHistory } from "core/util/messageConversion.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetCompactionMode } from "../checkpoint/mode.js";
 import { compactChatHistory } from "../compaction.js";
+import { convertToUnifiedHistory } from "../conversion/messageConversion.js";
 import { ChatHistoryService } from "../services/ChatHistoryService.js";
 import { updateSessionHistory } from "../session.js";
 import { ToolCall } from "../tools/index.js";

@@ -1,5 +1,5 @@
 // IMPORTANT: This file must run BEFORE any module that imports
-// `core/util/paths.ts`, because that module resolves `CONTINUE_GLOBAL_DIR`
+// `@nextcli/local-state`, because its paths resolve `CONTINUE_GLOBAL_DIR`
 // into a constant at import time. If multiple test files (which run in
 // parallel worker processes) all share the same global dir, they race on the
 // same `globalContext.json` file on disk, causing flaky failures in the

@@ -1,8 +1,8 @@
+import type { ChatHistoryItem, ToolStatus } from "@nextcli/chat-contracts";
 import type { AssistantUnrolled, ModelConfig } from "@nextcli/config-yaml";
 import { Box, Static, Text, useStdout } from "ink";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
-import type { ChatHistoryItem, ToolStatus } from "../../../../../core/index.js";
 import type { MCPService } from "../../services/MCPService.js";
 import type { QueuedMessage } from "../../stream/messageQueue.js";
 import { useTerminalSize } from "../hooks/useTerminalSize.js";

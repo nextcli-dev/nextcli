@@ -1,9 +1,9 @@
 import { ModelConfig } from "@nextcli/config-yaml";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
-import { convertToUnifiedHistory } from "core/util/messageConversion.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { RequestPrefix } from "../context/snapshot.js";
+import { convertToUnifiedHistory } from "../conversion/messageConversion.js";
 import { withTraceChain } from "../trace/trace.js";
 
 import { streamChatResponse } from "./streamChatResponse.js";

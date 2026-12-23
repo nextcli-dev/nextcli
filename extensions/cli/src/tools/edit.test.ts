@@ -1,6 +1,6 @@
 import * as fs from "fs";
 
-import { ContinueError, ContinueErrorReason } from "core/util/errors.js";
+import { ContinueError, ContinueErrorReason } from "@nextcli/tool-logic";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {

@@ -4,7 +4,7 @@ import * as path from "path";
 import * as util from "util";
 
 import { isGitInternalPath } from "@continuedev/terminal-security";
-import { ContinueError, ContinueErrorReason } from "core/util/errors.js";
+import { ContinueError, ContinueErrorReason } from "@nextcli/tool-logic";
 import { findUp } from "find-up";
 
 import { parseEnvNumber } from "../util/truncateOutput.js";

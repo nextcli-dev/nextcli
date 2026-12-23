@@ -23,7 +23,9 @@ describe.skipIf(process.platform === "win32")("E2E: workspace trust", () => {
   let globalDir: string;
 
   beforeEach(async () => {
-    context = await createTestContext();
+    context = await createTestContext(
+      process.env.CN_TEST_BIN ?? path.resolve("dist/cn.js"),
+    );
     mockServer = await setupMockLLMTest(context, { response: "Hello" });
     marker = path.join(context.testDir, "marker");
     globalDir = path.join(context.testDir, ".continue-home");

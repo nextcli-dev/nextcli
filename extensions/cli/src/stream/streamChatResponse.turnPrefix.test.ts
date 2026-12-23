@@ -1,9 +1,9 @@
 import { ModelConfig } from "@nextcli/config-yaml";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
-import { convertToUnifiedHistory } from "core/util/messageConversion.js";
 import type { ChatCompletionChunk } from "openai/resources/chat/completions.mjs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { convertToUnifiedHistory } from "../conversion/messageConversion.js";
 import { services } from "../services/index.js";
 
 import {

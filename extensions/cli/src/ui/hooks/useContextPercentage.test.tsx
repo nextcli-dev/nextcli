@@ -1,5 +1,5 @@
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import type { ModelConfig } from "@nextcli/config-yaml";
-import type { ChatHistoryItem } from "core/index.js";
 import { render } from "ink-testing-library";
 import React, { useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";

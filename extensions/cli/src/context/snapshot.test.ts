@@ -1,5 +1,5 @@
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import type { ModelConfig } from "@nextcli/config-yaml";
-import type { ChatHistoryItem } from "core/index.js";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { countTotalInputTokens } from "../util/tokenizer.js";

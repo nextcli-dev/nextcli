@@ -6,7 +6,7 @@ const { find, remove, question } = vi.hoisted(() => ({
   question: vi.fn(),
 }));
 
-vi.mock("core/indexing/legacyEmbeddingsData.js", () => ({
+vi.mock("@nextcli/local-state/legacy-cleanup", () => ({
   findLegacyEmbeddingsData: find,
   removeLegacyEmbeddingsData: remove,
   formatBytes: (bytes: number) => `${bytes} B`,

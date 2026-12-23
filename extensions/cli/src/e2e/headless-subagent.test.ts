@@ -166,7 +166,9 @@ describe("E2E: headless subagent", () => {
   let mockServer: MockLLMServer;
 
   beforeEach(async () => {
-    context = await createTestContext();
+    context = await createTestContext(
+      process.env.CN_TEST_BIN ?? path.resolve("dist/cn.js"),
+    );
     await fs.writeFile(path.join(context.testDir, "a.txt"), "CONTENT-OF-A");
     await fs.writeFile(path.join(context.testDir, "b.txt"), "CONTENT-OF-B");
     await fs.writeFile(path.join(context.testDir, "c.txt"), "CONTENT-OF-C");

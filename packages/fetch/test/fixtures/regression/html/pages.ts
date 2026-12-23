@@ -1,8 +1,8 @@
 /**
  * The pages the HTML extraction regression runs through the @url context
- * provider (test/regression/htmlExtraction.vitest.ts). The CLI runs the same
- * pages through its jsdom stub (extensions/cli/stubs/jsdom.js) against the
- * same golden output.
+ * provider (core/test/regression/htmlExtraction.vitest.ts, real jsdom). The
+ * CLI runs the same pages through its jsdom stub
+ * (extensions/cli/stubs/jsdom.js) against the same golden output.
  */
 const page = (body: string, head = "<title>Fixture page</title>") =>
   `<!doctype html><html><head><meta charset="utf-8">${head}</head><body>${body}</body></html>`;

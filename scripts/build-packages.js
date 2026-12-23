@@ -2,7 +2,6 @@ const { spawn } = require("child_process");
 const crypto = require("crypto");
 const path = require("path");
 const fs = require("fs");
-const fsPromises = require("fs/promises");
 
 const ci = process.env.CI === "true";
 const npmInstallCmd = ci ? "npm ci" : "npm install";
@@ -98,52 +97,138 @@ function install(packagePath, packageName) {
   return run;
 }
 
-// Helper function to build a package (install + build)
-async function buildPackage(packageName, cleanNodeModules = false) {
-  const packagePath = path.join(__dirname, "..", "packages", packageName);
-
-  if (!fs.existsSync(packagePath)) {
-    throw new Error(`Package directory not found: ${packagePath}`);
-  }
-
-  if (cleanNodeModules) {
-    const nodeModulesPath = path.join(packagePath, "node_modules");
-    if (fs.existsSync(nodeModulesPath)) {
-      console.log(`🧹 Cleaning node_modules for ${packageName}`);
-      await fsPromises.rm(nodeModulesPath, { recursive: true, force: true });
-    }
-  }
-
-  await install(packagePath, packageName);
-
-  return runCommand("npm run build", packagePath, `${packageName} (build)`);
+function packageDir(name) {
+  return path.join(__dirname, "..", "packages", name);
 }
 
-async function buildPackagesInParallel(packages, cleanNodeModules = false) {
-  const buildPromises = packages.map((pkg) =>
-    buildPackage(pkg, cleanNodeModules),
+function localPackageDirs() {
+  const byName = new Map();
+  const root = path.join(__dirname, "../packages");
+  for (const entry of fs.readdirSync(root)) {
+    const manifestPath = path.join(root, entry, "package.json");
+    if (!fs.existsSync(manifestPath)) continue;
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    byName.set(manifest.name, entry);
+    byName.set(entry, entry);
+  }
+  return byName;
+}
+
+function linkedPackages(manifestPath, local) {
+  if (!fs.existsSync(manifestPath)) return [];
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  const specs = {
+    ...manifest.dependencies,
+    ...manifest.devDependencies,
+    ...manifest.optionalDependencies,
+  };
+  const names = [];
+  for (const [name, spec] of Object.entries(specs)) {
+    if (local.has(name)) names.push(local.get(name));
+    if (typeof spec !== "string" || !spec.startsWith("file:")) continue;
+    const base = path.basename(
+      path.resolve(path.dirname(manifestPath), spec.slice("file:".length)),
+    );
+    if (local.has(base)) names.push(local.get(base));
+  }
+  return names;
+}
+
+/** Packages a CLI build needs. core is not one of them. */
+function cliPackageClosure() {
+  const local = localPackageDirs();
+  const needed = new Set();
+  const pending = linkedPackages(
+    path.join(__dirname, "../extensions/cli/package.json"),
+    local,
   );
-  return Promise.all(buildPromises);
+  while (pending.length) {
+    const name = pending.pop();
+    if (name === "core" || needed.has(name)) continue;
+    needed.add(name);
+    pending.push(
+      ...linkedPackages(
+        path.join(__dirname, "../packages", name, "package.json"),
+        local,
+      ),
+    );
+  }
+  return needed;
+}
+
+/** Each package's local dependencies among `names`. Throws on a cycle. */
+function dependencyGraph(names, local) {
+  const graph = new Map();
+  for (const name of names) {
+    const deps = linkedPackages(
+      path.join(packageDir(name), "package.json"),
+      local,
+    );
+    graph.set(
+      name,
+      [...new Set(deps)].filter((dep) => dep !== name && names.includes(dep)),
+    );
+  }
+  const visiting = new Set();
+  const done = new Set();
+  const visit = (name, trail) => {
+    if (done.has(name)) return;
+    if (visiting.has(name)) {
+      throw new Error(
+        `Packages depend on each other: ${[...trail, name].join(" -> ")}`,
+      );
+    }
+    visiting.add(name);
+    for (const dep of graph.get(name)) visit(dep, [...trail, name]);
+    done.add(name);
+  };
+  for (const name of names) visit(name, []);
+  return graph;
+}
+
+/**
+ * Starts every install at once (one at a time on Windows), and builds each
+ * package once its install and its local dependencies' builds are done.
+ */
+async function buildInDependencyOrder(graph) {
+  const names = [...graph.keys()];
+  const installs = new Map(
+    names.map((name) => [name, install(packageDir(name), name)]),
+  );
+  const builds = new Map();
+  const build = (name) => {
+    if (!builds.has(name)) {
+      const ready = [installs.get(name), ...graph.get(name).map(build)];
+      builds.set(
+        name,
+        Promise.all(ready).then(() =>
+          runCommand("npm run build", packageDir(name), `${name} (build)`),
+        ),
+      );
+    }
+    return builds.get(name);
+  };
+  await Promise.all(names.map(build));
 }
 
 async function main() {
   try {
-    console.log("🚀 Starting package builds...\n");
+    const targetIndex = process.argv.indexOf("--target");
+    const target = targetIndex === -1 ? "all" : process.argv[targetIndex + 1];
+    if (target !== "all" && target !== "cli") {
+      throw new Error(`Unknown --target "${target}": use all or cli`);
+    }
+    const local = localPackageDirs();
+    const names =
+      target === "cli"
+        ? [...cliPackageClosure()]
+        : [...new Set(local.values())];
+    const graph = dependencyGraph(names.sort(), local);
+    console.log(
+      `🚀 Building ${target === "cli" ? "CLI packages" : "packages"}: ${names.join(", ")}\n`,
+    );
 
-    // Phase 1: Build foundation packages (no local dependencies)
-    await buildPackagesInParallel([
-      "config-types",
-      "terminal-security",
-      "ask-question",
-      "context",
-      "snapshot",
-    ]);
-
-    // Phase 2: Build packages that depend on config-types
-    await buildPackagesInParallel(["fetch", "config-yaml", "llm-info"]);
-
-    // Phase 3: Build packages that depend on other local packages
-    await buildPackagesInParallel(["openai-adapters", "continue-sdk"]);
+    await buildInDependencyOrder(graph);
 
     console.log("🎉 All packages built successfully!");
   } catch (error) {

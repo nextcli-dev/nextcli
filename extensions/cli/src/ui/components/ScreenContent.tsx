@@ -1,9 +1,9 @@
 import type { AnswerSet } from "@nextcli/ask-question";
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import React from "react";
 
 import { UpdateServiceState } from "src/services/types.js";
 
-import type { ChatHistoryItem } from "../../../../../core/index.js";
 import { services as serviceInstances } from "../../services/index.js";
 import { RestoreSelector } from "../../undo/RestoreSelector.js";
 import type { UndoPlan } from "../../undo/SnapshotService.js";

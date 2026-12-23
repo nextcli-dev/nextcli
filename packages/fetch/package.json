@@ -5,6 +5,16 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./page": {
+      "types": "./dist/page.d.ts",
+      "default": "./dist/page.js"
+    }
+  },
   "scripts": {
     "test": "vitest run",
     "build": "tsc"
@@ -17,8 +27,10 @@
     "directory": "packages/fetch"
   },
   "dependencies": {
+    "@mozilla/readability": "^0.6.0",
     "@nextcli/config-types": "^1.0.14",
     "follow-redirects": "^1.15.6",
+    "node-html-markdown": "^1.3.0",
     "http-proxy-agent": "^7.0.2",
     "https-proxy-agent": "^7.0.5",
     "node-fetch": "^3.3.2"

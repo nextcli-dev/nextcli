@@ -1,10 +1,10 @@
+import type { ChatHistoryItem, Session } from "@nextcli/chat-contracts";
 import { ModelConfig } from "@nextcli/config-yaml";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
 import chalk from "chalk";
-import { ChatHistoryItem, Session } from "core";
-import { ChatDescriber } from "core/util/chatDescriber.js";
 
 import { compactChatHistory, findCompactionIndex } from "../compaction.js";
+import { describeChatTitle } from "../conversion/chatTitle.js";
 import { processCommandFlags } from "../flags/flagProcessor.js";
 import { safeStderr, safeStdout } from "../init.js";
 import { configureLogger } from "../logger.js";
@@ -319,7 +319,7 @@ async function handleTitleGeneration(
   try {
     if (!assistantResponse) return;
 
-    const generatedTitle = await ChatDescriber.describeWithBaseLlmApi(
+    const generatedTitle = await describeChatTitle(
       llmApi,
       model,
       assistantResponse,

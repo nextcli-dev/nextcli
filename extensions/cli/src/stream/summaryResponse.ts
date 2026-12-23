@@ -1,5 +1,5 @@
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import { ModelConfig } from "@nextcli/config-yaml";
-import type { ChatHistoryItem } from "core/index.js";
 
 import { ToolCall } from "../tools/index.js";
 import { countTotalInputTokens, getModelMaxTokens } from "../util/tokenizer.js";

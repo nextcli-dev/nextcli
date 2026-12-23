@@ -15,12 +15,12 @@ vi.mock("../version.js", async () => ({
   getLatestVersion,
 }));
 
-vi.mock("core/util/GlobalContext.js", () => ({
-  GlobalContext: class {
+vi.mock("../util/globalContext.js", () => ({
+  globalContext: {
     get() {
       return undefined;
-    }
-    update() {}
+    },
+    update() {},
   },
 }));
 

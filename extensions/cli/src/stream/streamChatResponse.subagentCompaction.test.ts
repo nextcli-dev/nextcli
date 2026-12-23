@@ -1,9 +1,9 @@
 import fs from "fs";
 import path from "path";
 
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import { ModelConfig } from "@nextcli/config-yaml";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
-import type { ChatHistoryItem } from "core/index.js";
 import { describe, expect, it, vi } from "vitest";
 
 import { ChatHistoryService } from "../services/ChatHistoryService.js";
@@ -71,7 +71,7 @@ describe("auto-compaction during a turn", () => {
     historyService.current = service;
     try {
       // vitest.global-dir-setup.ts gives each test file its own
-      // CONTINUE_GLOBAL_DIR, which cn and core's HistoryManager share
+      // CONTINUE_GLOBAL_DIR, where cn's HistoryManager saves sessions
       const parent = getCurrentSession().sessionId;
       const mainSession = [
         item("user", "the main task"),

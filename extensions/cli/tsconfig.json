@@ -22,9 +22,7 @@
     "inlineSources": true,
     "jsx": "react",
     "paths": {
-      "src/*": ["./src/*"],
-      "core/*": ["../../core/dist/*"],
-      "core": ["../../core/dist/index.js"]
+      "src/*": ["./src/*"]
     }
   },
   "include": ["src/**/*", "vitest.setup.ts", "vitest.global-dir-setup.ts"]

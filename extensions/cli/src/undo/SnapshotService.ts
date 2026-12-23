@@ -1,5 +1,6 @@
 import * as path from "path";
 
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import {
   openSnapshotter,
   RestoreError,
@@ -10,7 +11,6 @@ import {
   type TurnCheckpoint,
   type TurnSnapshot,
 } from "@nextcli/snapshot";
-import type { ChatHistoryItem } from "core/index.js";
 
 import { env } from "../env.js";
 import { BaseService } from "../services/BaseService.js";

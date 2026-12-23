@@ -7,7 +7,6 @@ import {
   Preparation,
 } from "@nextcli/context";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
-import { convertToUnifiedHistory } from "core/util/messageConversion.js";
 import type { ChatCompletionChunk } from "openai/resources/chat/completions.mjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -17,6 +16,7 @@ import {
   clearSessionCheckpointState,
   sessionCheckpointState,
 } from "../checkpoint/state.js";
+import { convertToUnifiedHistory } from "../conversion/messageConversion.js";
 
 import {
   configureAgentLoopLimits,

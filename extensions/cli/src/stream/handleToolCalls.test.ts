@@ -1,7 +1,7 @@
-import type { ChatHistoryItem, ToolStatus } from "core/index.js";
-import { convertFromUnifiedHistory } from "core/util/messageConversion.js";
+import type { ChatHistoryItem, ToolStatus } from "@nextcli/chat-contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { convertFromUnifiedHistory } from "../conversion/messageConversion.js";
 import { services } from "../services/index.js";
 
 import { AgentLoopBudget } from "./agentLoopLimits.js";

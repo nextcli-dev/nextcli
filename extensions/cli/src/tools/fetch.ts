@@ -1,7 +1,7 @@
-import type { ContextItem } from "core/index.js";
-import { fetchUrlContentImpl } from "core/tools/implementations/fetchUrlContent.js";
-import { ContinueError, ContinueErrorReason } from "core/util/errors.js";
+import { fetchUrlContent } from "@nextcli/fetch/page";
+import { ContinueError, ContinueErrorReason } from "@nextcli/tool-logic";
 
+import { JSDOM } from "../../stubs/jsdom.js";
 import {
   parseEnvNumber,
   truncateOutputFromEnd,
@@ -64,14 +64,13 @@ export const fetchTool: Tool = {
       // redirects and the favicon included, goes through the guard: public
       // addresses only unless --allow-private-fetch, never cloud metadata.
       // It stops when the turn is interrupted.
-      const contextItems = await fetchUrlContentImpl(
-        { url },
-        {
-          fetch: createGuardedFetch({
-            allowPrivate: getRunSafetyOptions().allowPrivateFetch,
-            signal: context?.signal,
-          }),
-        },
+      const contextItems = await fetchUrlContent(
+        url,
+        createGuardedFetch({
+          allowPrivate: getRunSafetyOptions().allowPrivateFetch,
+          signal: context?.signal,
+        }),
+        (html) => new JSDOM(html).window.document,
       );
 
       // Restore console.error
@@ -86,8 +85,8 @@ export const fetchTool: Tool = {
 
       // Format the results for CLI display
       const combinedContent = contextItems
-        .filter((item: ContextItem) => item.name !== "Truncation warning")
-        .map((item: ContextItem) => item.content)
+        .filter((item) => item.name !== "Truncation warning")
+        .map((item) => item.content)
         .join("\n\n");
 
       // Apply CLI-level truncation

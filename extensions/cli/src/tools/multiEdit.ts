@@ -1,8 +1,12 @@
 import * as fs from "fs";
 
-import { validateMultiEdit } from "core/edit/searchAndReplace/multiEditValidation.js";
-import { executeMultiFindAndReplace } from "core/edit/searchAndReplace/performReplace.js";
-import { ContinueError, ContinueErrorReason } from "core/util/errors.js";
+import {
+  ContinueError,
+  ContinueErrorReason,
+  executeMultiFindAndReplace,
+  validateMultiEdit,
+  type EditOperation as SharedEditOperation,
+} from "@nextcli/tool-logic";
 
 import { telemetryService } from "../telemetry/telemetryService.js";
 import {
@@ -16,11 +20,7 @@ import { readFileTool } from "./readFile.js";
 import { Tool } from "./types.js";
 import { generateDiff } from "./writeFile.js";
 
-export interface EditOperation {
-  old_string: string;
-  new_string: string;
-  replace_all?: boolean;
-}
+export interface EditOperation extends SharedEditOperation {}
 
 export interface MultiEditArgs {
   file_path: string;

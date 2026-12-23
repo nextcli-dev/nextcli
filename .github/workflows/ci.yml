@@ -425,14 +425,8 @@ jobs:
       - uses: actions/checkout@v7
       - name: Setup packages
         uses: ./.github/actions/setup-packages
-      - name: Setup core component
-        uses: ./.github/actions/setup-component
         with:
-          component: core
-          include-root: true
-      - name: Build core
-        working-directory: core
-        run: npm run build
+          target: cli
       - name: Install CLI dependencies
         working-directory: extensions/cli
         run: npm ci --include=optional
@@ -495,14 +489,8 @@ jobs:
       - uses: actions/checkout@v7
       - name: Setup packages
         uses: ./.github/actions/setup-packages
-      - name: Setup core component
-        uses: ./.github/actions/setup-component
         with:
-          component: core
-          include-root: true
-      - name: Build core
-        working-directory: core
-        run: npm run build
+          target: cli
       - name: Build CLI
         working-directory: extensions/cli
         run: |

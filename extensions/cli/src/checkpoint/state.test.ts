@@ -1,6 +1,6 @@
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import { ModelConfig } from "@nextcli/config-yaml";
 import { FAILURE_COOLDOWN_CALLS, onFailed } from "@nextcli/context";
-import type { ChatHistoryItem } from "core/index.js";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { resetCompactionMode } from "./mode.js";

@@ -1,9 +1,9 @@
 import path from "path";
 import { pathToFileURL } from "url";
 
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import { syncJournal } from "@nextcli/context/archive";
 import { SqliteDatabase, sqliteHasFts5 } from "@nextcli/context/sqlite";
-import type { ChatHistoryItem } from "core/index.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { resetCompactionMode } from "../checkpoint/mode.js";
@@ -27,7 +27,7 @@ import { Tool } from "./types.js";
 import { validateToolCallArgsPresent } from "./index.js";
 
 // vitest.global-dir-setup.ts gives each test file its own CONTINUE_GLOBAL_DIR:
-// cn saves sessions there, and core's HistoryManager writes their transcripts
+// cn saves sessions there, and HistoryManager writes their transcripts
 
 const user = (content: string): ChatHistoryItem => ({
   message: { role: "user", content },

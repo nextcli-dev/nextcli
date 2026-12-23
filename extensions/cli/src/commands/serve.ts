@@ -1,6 +1,6 @@
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import { isValidSessionId, SESSION_ID_RULE } from "@nextcli/context";
 import chalk from "chalk";
-import type { ChatHistoryItem } from "core/index.js";
 import express, { Request, Response } from "express";
 
 import { ToolPermissionServiceState } from "src/services/ToolPermissionService.js";

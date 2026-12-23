@@ -1,5 +1,6 @@
 import * as http from "http";
 import type { AddressInfo } from "net";
+import path from "path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -25,7 +26,9 @@ describe("E2E: Fetch reads a page into markdown", () => {
   let pageUrl: string;
 
   beforeEach(async () => {
-    context = await createTestContext();
+    context = await createTestContext(
+      process.env.CN_TEST_BIN ?? path.resolve("dist/cn.js"),
+    );
     site = http.createServer((_req, res) => {
       res.writeHead(200, { "Content-Type": "text/html" });
       res.end(PAGE);

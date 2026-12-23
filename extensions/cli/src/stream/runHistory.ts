@@ -1,4 +1,4 @@
-import type { ToolCallState, ToolStatus } from "core/index.js";
+import type { ToolCallState, ToolStatus } from "@nextcli/chat-contracts";
 
 import { services } from "../services/index.js";
 

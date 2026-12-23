@@ -2,7 +2,7 @@
 
 import * as esbuild from "esbuild";
 import { chmodSync, readFileSync, writeFileSync } from "fs";
-import { dirname, resolve } from "path";
+import { dirname, resolve, sep } from "path";
 import { fileURLToPath } from "url";
 
 // Parse command line arguments
@@ -73,10 +73,13 @@ try {
         __dirname,
         "../../packages/config-types/dist/index.js",
       ),
-      core: resolve(__dirname, "../../core"),
       "@nextcli/fetch": resolve(
         __dirname,
         "../../packages/fetch/dist/index.js",
+      ),
+      "@nextcli/fetch/page": resolve(
+        __dirname,
+        "../../packages/fetch/dist/page.js",
       ),
       "@nextcli/llm-info": resolve(
         __dirname,
@@ -89,6 +92,22 @@ try {
       "@nextcli/ask-question": resolve(
         __dirname,
         "../../packages/ask-question/dist/index.js",
+      ),
+      "@nextcli/chat-contracts": resolve(
+        __dirname,
+        "../../packages/chat-contracts/dist/index.js",
+      ),
+      "@nextcli/chat-contracts/saved-session": resolve(
+        __dirname,
+        "../../packages/chat-contracts/dist/savedSession.js",
+      ),
+      "@nextcli/tool-logic": resolve(
+        __dirname,
+        "../../packages/tool-logic/dist/index.js",
+      ),
+      "@nextcli/tool-logic/protected-paths": resolve(
+        __dirname,
+        "../../packages/tool-logic/dist/protectedPaths.js",
       ),
       "@nextcli/context": resolve(
         __dirname,
@@ -107,11 +126,23 @@ try {
         __dirname,
         "../../packages/context/dist/historyStore/index.js",
       ),
+      "@nextcli/context/sessions": resolve(
+        __dirname,
+        "../../packages/context/dist/sessions.js",
+      ),
+      "@nextcli/local-state": resolve(
+        __dirname,
+        "../../packages/local-state/dist/index.js",
+      ),
+      "@nextcli/local-state/legacy-cleanup": resolve(
+        __dirname,
+        "../../packages/local-state/dist/legacyCleanup.js",
+      ),
       "@nextcli/snapshot": resolve(
         __dirname,
         "../../packages/snapshot/dist/index.js",
       ),
-      // Core's page reading needs a parsed document, not jsdom (see the stub)
+      // Page reading needs a parsed document, not jsdom (see the stub)
       jsdom: resolve(__dirname, "stubs/jsdom.js"),
       "node-domexception": resolve(
         __dirname,
@@ -136,6 +167,17 @@ const require = __createRequire(import.meta.url);`,
   if (jsdomInputs.length > 0) {
     throw new Error(
       `The CLI bundle includes jsdom (${jsdomInputs[0]}). Import it through the "jsdom" alias in build.mjs instead.`,
+    );
+  }
+
+  // cn builds without IDE core; check-core-boundary.mjs (in lint) names the import
+  const coreRoot = resolve(__dirname, "../../core");
+  const coreInputs = Object.keys(result.metafile.inputs).filter((input) =>
+    resolve(input).startsWith(coreRoot + sep),
+  );
+  if (coreInputs.length > 0) {
+    throw new Error(
+      `The CLI bundle includes IDE core (${coreInputs[0]}). Move the code it needs to packages/.`,
     );
   }
 

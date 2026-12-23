@@ -1,6 +1,6 @@
 export const EXTENSION_NAME = "continue";
 
-export const NEW_SESSION_TITLE = "New Session";
+export { NEW_SESSION_TITLE } from "@nextcli/context";
 
 export const GITHUB_LINK =
   "https://github.com/nextcli-dev/nextcli/issues/new/choose";
