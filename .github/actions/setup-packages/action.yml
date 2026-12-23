@@ -20,11 +20,15 @@ runs:
         path: ~/.npm
         key: ${{ runner.os }}-npm-cache-packages-${{ hashFiles('packages/*/package-lock.json') }}
 
+    # build-packages.js keeps a restored package's node_modules while its
+    # manifest, lockfile and Node ABI match the install. They are in the key
+    # too, so a change saves a new cache instead of reinstalling on every run.
+    # setup-component, build-vscode-extension and ci.yml use the same key.
     - uses: actions/cache@v6
       with:
         path: |
           packages/*/node_modules
-        key: ${{ runner.os }}-packages-node-modules-${{ hashFiles('packages/*/package-lock.json') }}
+        key: ${{ runner.os }}-${{ runner.arch }}-packages-node-modules-${{ hashFiles('.nvmrc', 'packages/*/package.json', 'packages/*/package-lock.json') }}
 
     - name: Build packages
       shell: bash

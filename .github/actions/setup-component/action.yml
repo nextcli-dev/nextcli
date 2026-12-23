@@ -37,7 +37,7 @@ runs:
       with:
         path: |
           packages/*/node_modules
-        key: ${{ runner.os }}-packages-node-modules-${{ hashFiles('packages/*/package-lock.json') }}
+        key: ${{ runner.os }}-${{ runner.arch }}-packages-node-modules-${{ hashFiles('.nvmrc', 'packages/*/package.json', 'packages/*/package-lock.json') }}
 
     - uses: actions/cache@v6
       if: inputs.include-root == 'true'
