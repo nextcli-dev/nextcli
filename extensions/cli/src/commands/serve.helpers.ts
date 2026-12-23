@@ -6,7 +6,10 @@ import type {
 
 import { services } from "../services/index.js";
 import { streamChatResponse } from "../stream/streamChatResponse.js";
-import { StreamCallbacks } from "../stream/streamChatResponse.types.js";
+import {
+  StreamCallbacks,
+  type SubagentAsk,
+} from "../stream/streamChatResponse.types.js";
 import { logger } from "../util/logger.js";
 
 /**
@@ -80,6 +83,7 @@ export async function streamChatResponseWithInterruption(
       toolArgs: any,
       requestId: string,
       toolCallPreview?: any[],
+      subagent?: SubagentAsk,
     ) => {
       // Set pending permission state
       state.pendingPermission = {
@@ -88,12 +92,15 @@ export async function streamChatResponseWithInterruption(
         requestId,
         timestamp: Date.now(),
         toolCallPreview,
+        ...(subagent && { subagent }),
       };
 
       // Add a system message indicating permission is needed via service
       try {
         services.chatHistory.addSystemMessage(
-          `WARNING: Tool ${toolName} requires permission`,
+          subagent
+            ? `WARNING: Tool ${toolName} of subagent ${subagent.name} requires permission`
+            : `WARNING: Tool ${toolName} requires permission`,
         );
       } catch (err) {
         // Do not mutate session history; ChatHistoryService is the source of truth
@@ -140,6 +147,8 @@ export interface PendingPermission {
   requestId: string;
   timestamp: number;
   toolCallPreview?: any[];
+  /** The subagent that asks, when it isn't the main session */
+  subagent?: SubagentAsk;
 }
 
 export interface ServerState {

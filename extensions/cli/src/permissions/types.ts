@@ -31,7 +31,7 @@ export interface ToolPermissions {
    * strictly, whatever the policies say.
    */
   readonly?: boolean;
-  /** Nobody can approve a call (cn -p, cn review) */
+  /** Nobody can approve a call (cn -p, cn review, a subagent of either) */
   unattended?: boolean;
   /**
    * --confine-reads, and always in a cn review worker: Read, List, Diff and

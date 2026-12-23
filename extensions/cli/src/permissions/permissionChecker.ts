@@ -286,8 +286,9 @@ const WRITE_TOOLS = new Set(["Edit", "MultiEdit", "Write"]);
  * or someone is present to approve it. A tool allowed only for some
  * arguments, such as `Bash(git log*)` or `Write(src/*)`, is offered unless a
  * rule for the whole tool comes first; each real call is still checked.
- * Nobody can approve a call in a headless run or a subagent's (unattended),
- * but Bash under its default ask still runs the commands that only read.
+ * Nobody can approve a call in a headless run, or in a subagent's that has
+ * no prompt to ask through (unattended), but Bash under its default ask
+ * still runs the commands that only read.
  */
 export function isToolOffered(
   toolName: string,

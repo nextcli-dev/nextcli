@@ -175,4 +175,29 @@ describe("useChat streaming", () => {
     expect(chatHistory).toHaveLength(5);
     expect(chatHistory[4].message.content).toBe("All operations completed");
   });
+
+  // A subagent of the turn asks through the same prompt
+  it("shows which subagent asks for a tool call", () => {
+    const setActivePermissionRequest = vi.fn();
+    const callbacks = createStreamCallbacks({
+      setChatHistory: vi.fn(),
+      setActivePermissionRequest,
+    });
+
+    callbacks.onToolPermissionRequest(
+      "Write",
+      { filepath: "notes.txt" },
+      "tool-request-1",
+      undefined,
+      { name: "reader", toolCallId: "call_1" },
+    );
+
+    expect(setActivePermissionRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toolName: "Write",
+        requestId: "tool-request-1",
+        subagent: "reader",
+      }),
+    );
+  });
 });

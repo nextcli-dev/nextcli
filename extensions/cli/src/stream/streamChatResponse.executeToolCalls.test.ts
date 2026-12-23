@@ -715,4 +715,20 @@ describe("executeStreamedToolCalls and the run's limits", () => {
       budget,
     });
   });
+
+  // A subagent the call starts asks through it
+  it("gives each tool the run's permission prompt in its run context", async () => {
+    vi.mocked(executeToolCall).mockResolvedValue("ok");
+    const onToolPermissionRequest = vi.fn();
+
+    await executeStreamedToolCalls(
+      [readCall("call_1")],
+      { onToolPermissionRequest },
+      false,
+    );
+
+    expect(vi.mocked(executeToolCall).mock.calls[0][1]).toMatchObject({
+      onPermissionRequest: onToolPermissionRequest,
+    });
+  });
 });

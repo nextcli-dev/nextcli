@@ -43,6 +43,8 @@ export interface ActivePermissionRequest {
   requestId: string;
   toolCallPreview?: ToolCallPreview[];
   hasDynamicEvaluation?: boolean;
+  /** The subagent that asks, when it isn't the main session */
+  subagent?: string;
 }
 
 export type ActiveQuizQuestion = QuestionRequestedEvent;

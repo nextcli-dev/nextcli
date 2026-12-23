@@ -1,6 +1,7 @@
 import type { ToolPolicy } from "@continuedev/terminal-security";
 
 import type { AgentLoopBudget } from "../stream/agentLoopLimits.js";
+import type { StreamCallbacks } from "../stream/streamChatResponse.types.js";
 
 // JSON Schema compatible parameter definition. Nested nodes (array items, the
 // properties of an item) often have no description, as in MCP tool schemas.
@@ -52,6 +53,11 @@ export interface ToolRunContext {
   showOutput?: (output: string) => void;
   /** The run's limits: a subagent the call starts counts against them */
   budget?: AgentLoopBudget;
+  /**
+   * Shows a permission request in the run's prompt, when someone can answer
+   * it: a subagent the call starts asks through it
+   */
+  onPermissionRequest?: StreamCallbacks["onToolPermissionRequest"];
 }
 
 export interface Tool {
