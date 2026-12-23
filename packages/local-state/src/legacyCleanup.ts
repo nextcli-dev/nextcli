@@ -16,6 +16,10 @@ import {
 } from "./paths.js";
 
 const LEGACY_ARTIFACT_PREFIX = "vectordb::";
+// The IDE's indexer may hold index.sqlite's write lock. Wait for it as the
+// indexer itself does (SqliteDb in core/indexing/refreshIndex.ts) instead of
+// failing at once with SQLITE_BUSY.
+const BUSY_TIMEOUT_MS = 3000;
 const LEGACY_FILES = [
   "lancedb",
   "docs.sqlite",
@@ -57,7 +61,21 @@ async function openExisting(): Promise<SqliteDatabase | undefined> {
   if (!filepath) {
     return undefined;
   }
-  return SqliteDatabase.open(filepath);
+  const db = await SqliteDatabase.open(filepath);
+  await db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS};`);
+  return db;
+}
+
+/**
+ * Which of the tables that can hold legacy data exist. The indexer creates
+ * tag_catalog and global_cache; an index.sqlite it never set up has neither.
+ * Any other failure, such as a lock held past the timeout, is thrown.
+ */
+async function legacyTables(db: SqliteDatabase): Promise<Set<string>> {
+  const rows = await db.all<{ name: string }[]>(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('lance_db_cache', 'tag_catalog', 'global_cache')",
+  );
+  return new Set(rows.map((row) => row.name));
 }
 
 async function countLegacyRows(db: SqliteDatabase): Promise<{
@@ -66,29 +84,21 @@ async function countLegacyRows(db: SqliteDatabase): Promise<{
 }> {
   let indexRows = 0;
   let indexBytes = 0;
-  try {
-    const table = await db.get<{ name: string }>(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'lance_db_cache'",
+  const tables = await legacyTables(db);
+  if (tables.has("lance_db_cache")) {
+    const cache = await db.get<{ rows: number; bytes: number }>(
+      "SELECT count(*) AS rows, coalesce(sum(length(vector) + length(contents) + length(path)), 0) AS bytes FROM lance_db_cache",
     );
-    if (table) {
-      const cache = await db.get<{ rows: number; bytes: number }>(
-        "SELECT count(*) AS rows, coalesce(sum(length(vector) + length(contents) + length(path)), 0) AS bytes FROM lance_db_cache",
-      );
-      indexRows += cache?.rows ?? 0;
-      indexBytes += cache?.bytes ?? 0;
-    }
-  } catch {
-    // A database without this table has no cached vectors.
+    indexRows += cache?.rows ?? 0;
+    indexBytes += cache?.bytes ?? 0;
   }
   for (const table of ["tag_catalog", "global_cache"]) {
-    try {
+    if (tables.has(table)) {
       const row = await db.get<{ rows: number }>(
         `SELECT count(*) AS rows FROM ${table} WHERE artifactId LIKE ?`,
         `${LEGACY_ARTIFACT_PREFIX}%`,
       );
       indexRows += row?.rows ?? 0;
-    } catch {
-      // The table is absent. Nothing of this index is stored there.
     }
   }
   return { indexRows, indexBytes };
@@ -133,34 +143,38 @@ export async function removeLegacyEmbeddingsData(): Promise<
   if (!found) {
     return undefined;
   }
-  const indexFolder = getIndexFolderPathUnchecked();
-  for (const { name } of found.files) {
-    await fs.rm(path.join(indexFolder, name), { recursive: true, force: true });
-  }
+  // The rows go first, in one transaction: if index.sqlite stays locked,
+  // this throws before anything is deleted, and a later run finds it all.
   if (found.indexRows > 0) {
     const db = await openExisting();
     if (db) {
       try {
-        const table = await db.get<{ name: string }>(
-          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'lance_db_cache'",
+        const tables = await legacyTables(db);
+        await db.transaction(
+          (tx) => {
+            // The freed pages stay in index.sqlite and are reused by later
+            // writes; VACUUM would block the extension host while it
+            // rewrites the file
+            tx.run("DROP TABLE IF EXISTS lance_db_cache");
+            for (const table of ["tag_catalog", "global_cache"]) {
+              if (tables.has(table)) {
+                tx.run(
+                  `DELETE FROM ${table} WHERE artifactId LIKE ?`,
+                  `${LEGACY_ARTIFACT_PREFIX}%`,
+                );
+              }
+            }
+          },
+          { immediate: true },
         );
-        if (table) {
-          await db.exec("DROP TABLE lance_db_cache");
-        }
-        for (const name of ["tag_catalog", "global_cache"]) {
-          try {
-            await db.run(
-              `DELETE FROM ${name} WHERE artifactId LIKE ?`,
-              `${LEGACY_ARTIFACT_PREFIX}%`,
-            );
-          } catch {
-            // The table is absent.
-          }
-        }
       } finally {
         await db.close();
       }
     }
+  }
+  const indexFolder = getIndexFolderPathUnchecked();
+  for (const { name } of found.files) {
+    await fs.rm(path.join(indexFolder, name), { recursive: true, force: true });
   }
   return found;
 }

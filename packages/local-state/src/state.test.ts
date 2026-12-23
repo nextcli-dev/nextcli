@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { Worker } from "node:worker_threads";
 
+import { SqliteDatabase } from "@nextcli/context/sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { JsonFile } from "./jsonFile.js";
@@ -14,6 +16,79 @@ async function loadCleanup() {
 }
 
 const dirs: string[] = [];
+
+/** A home whose index folder is returned, with a leftover docs.sqlite */
+function legacyHome(): string {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "home-"));
+  dirs.push(home);
+  process.env.CONTINUE_GLOBAL_DIR = home;
+  const index = path.join(home, "index");
+  fs.mkdirSync(index);
+  fs.writeFileSync(path.join(index, "docs.sqlite"), "old");
+  return index;
+}
+
+/** index.sqlite in WAL mode, as the indexer keeps it, with one embeddings
+ * row in each table and an FTS row the cleanup must keep */
+async function writeLegacyIndex(index: string): Promise<string> {
+  const file = path.join(index, "index.sqlite");
+  const db = await SqliteDatabase.open(file);
+  await db.exec(`PRAGMA journal_mode=WAL;
+    CREATE TABLE tag_catalog (artifactId TEXT);
+    CREATE TABLE global_cache (artifactId TEXT);
+    CREATE TABLE lance_db_cache (vector TEXT, contents TEXT, path TEXT);
+    INSERT INTO lance_db_cache VALUES ('[0.1]', 'a', '/a.ts');`);
+  for (const table of ["tag_catalog", "global_cache"]) {
+    for (const artifactId of ["vectordb::model", "chunks"]) {
+      await db.run(`INSERT INTO ${table} VALUES (?)`, artifactId);
+    }
+  }
+  await db.close();
+  return file;
+}
+
+async function rowsLeft(file: string): Promise<string[]> {
+  const db = await SqliteDatabase.open(file);
+  try {
+    const rows = await db.all<{ artifactId: string }[]>(
+      "SELECT artifactId FROM tag_catalog UNION ALL SELECT artifactId FROM global_cache",
+    );
+    return rows.map((row) => row.artifactId);
+  } finally {
+    await db.close();
+  }
+}
+
+/**
+ * Takes index.sqlite's write lock on another thread, as the IDE's indexer
+ * would. It is released after `holdMs`, or when `release` is called.
+ */
+async function holdWriteLock(file: string, holdMs?: number) {
+  const worker = new Worker(
+    `const { parentPort, workerData } = require("node:worker_threads");
+    const { DatabaseSync } = require("node:sqlite");
+    const db = new DatabaseSync(workerData.file);
+    db.exec("BEGIN IMMEDIATE");
+    parentPort.postMessage("locked");
+    const release = () => {
+      db.exec("COMMIT");
+      db.close();
+      process.exit(0);
+    };
+    if (workerData.holdMs) setTimeout(release, workerData.holdMs);
+    else parentPort.once("message", release);`,
+    { eval: true, workerData: { file, holdMs }, stderr: true },
+  );
+  const released = new Promise<void>((resolve, reject) => {
+    worker.once("exit", () => resolve());
+    worker.once("error", reject);
+  });
+  await new Promise<void>((resolve, reject) => {
+    worker.once("message", () => resolve());
+    worker.once("error", reject);
+  });
+  return { released, release: () => worker.postMessage("release") };
+}
 
 afterEach(() => {
   delete process.env.CONTINUE_GLOBAL_DIR;
@@ -86,6 +161,53 @@ describe("local state", () => {
     await removeLegacyEmbeddingsData();
     expect(await findLegacyEmbeddingsData()).toBeUndefined();
   });
+
+  it("counts no rows in an index.sqlite without the indexer's tables", async () => {
+    const index = legacyHome();
+    const db = await SqliteDatabase.open(path.join(index, "index.sqlite"));
+    await db.exec("CREATE TABLE other (x TEXT)");
+    await db.close();
+    const { findLegacyEmbeddingsData, removeLegacyEmbeddingsData } =
+      await loadCleanup();
+    expect(await findLegacyEmbeddingsData()).toMatchObject({
+      files: [{ name: "docs.sqlite" }],
+      indexRows: 0,
+    });
+    await removeLegacyEmbeddingsData();
+    expect(await findLegacyEmbeddingsData()).toBeUndefined();
+  });
+
+  it("waits for the indexer's write lock, then deletes the rows and files", async () => {
+    const index = legacyHome();
+    const file = await writeLegacyIndex(index);
+    const { findLegacyEmbeddingsData, removeLegacyEmbeddingsData } =
+      await loadCleanup();
+    // Far under the 3 s busy timeout, so a slow runner still gets the lock
+    const lock = await holdWriteLock(file, 300);
+    expect(await removeLegacyEmbeddingsData()).toMatchObject({ indexRows: 3 });
+    await lock.released;
+    expect(await findLegacyEmbeddingsData()).toBeUndefined();
+    expect(await rowsLeft(file)).toEqual(["chunks", "chunks"]);
+    expect(fs.existsSync(path.join(index, "docs.sqlite"))).toBe(false);
+  });
+
+  it("deletes nothing while index.sqlite stays locked", async () => {
+    const index = legacyHome();
+    const file = await writeLegacyIndex(index);
+    const { findLegacyEmbeddingsData, removeLegacyEmbeddingsData } =
+      await loadCleanup();
+    const lock = await holdWriteLock(file);
+    try {
+      await expect(removeLegacyEmbeddingsData()).rejects.toMatchObject({
+        code: "SQLITE_BUSY",
+      });
+    } finally {
+      lock.release();
+      await lock.released;
+    }
+    expect(fs.existsSync(path.join(index, "docs.sqlite"))).toBe(true);
+    expect(await findLegacyEmbeddingsData()).toMatchObject({ indexRows: 3 });
+  }, 20_000);
 
   it("limits a config file to the owner", () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "home-"));
