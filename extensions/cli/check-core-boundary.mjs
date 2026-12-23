@@ -1,4 +1,5 @@
-#!/usr/bin/env node
+// Run with node (npm run lint). No hashbang: with CRLF line endings (a
+// Windows checkout) vitest can't strip it when a test imports this.
 // Fails when the CLI, or a package it links, depends on IDE core: an import,
 // a vi.mock or fixture path into core/, or a file: dependency on it. Module
 // specifiers are read from the TypeScript AST. Only the repo's core/ counts:
