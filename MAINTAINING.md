@@ -84,6 +84,8 @@ Use `code-review` for a read-only local review, `precheck` to fix a diff before 
 
 `CHECKS_ENABLED` overrides the workflow fallback. Start with `anti-slop,review,security-review,setup-scripts,stale-comments`. After comparing the new prompts on known regressions and corrected diffs, append `architect,automation-review` to enable both specialists. Remove those two names to roll back. At `$2` per check the ceiling goes from `$10` to `$14` if every path filter matches. `documentation-freshness`, `dependency-audit` and `migration-safety` remain opt-in in CI. Local discovery does not use this allowlist.
 
+A large pull request can use up a check's model calls before the check finishes, and the comment then marks it partial. On #304, 60 calls took 8–12 minutes of a check's 25. `CHECKS_MAX_TURNS` raises the calls, and `CHECKS_TIMEOUT_PER_CHECK` the minutes, up to 35. More calls cost more, and `CHECKS_MAX_COST` still caps each check. The Action also gives a check only the first 100 KB of the diff, which these variables don't change.
+
 Change providers separately. Verify `CHECKS_PROVIDER`, `CHECKS_BASE_URL`, `CHECKS_MODEL`, the provider key and the pinned CLI's pricing support with one capped run before switching. Restore the previous provider settings together if verdicts are invalid or costs are unknown.
 
 ## Releasing
