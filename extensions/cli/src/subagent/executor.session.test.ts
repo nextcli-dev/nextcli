@@ -81,10 +81,56 @@ describe("a subagent's run beside the main session", () => {
 
     expect(child).toEqual({
       systemMessage: "SUBAGENT-BASE\n\nYou read files.",
+      // Its calls are tagged with the Subagent call and add up on it
+      call: {
+        name: "reader",
+        toolCallId: "call_1",
+        usage: { calls: 0, promptTokens: 0, completionTokens: 0, cost: 0 },
+      },
     });
     expect(during).toEqual({ prompt: "MAIN-SYSTEM", ready: true });
     expect(services.chatHistory.isReady).toBe(isReady);
     expect(services.systemMessage.getSystemMessage).toBe(getSystemMessage);
+  });
+
+  it("keeps every item of the child's conversation for its transcript, across a compaction", async () => {
+    const { executeSubAgent } = await import("./executor.js");
+    const summary = {
+      message: { role: "assistant", content: "SUMMARY" },
+      contextItems: [],
+    };
+    const after = {
+      message: { role: "assistant", content: "CHILD-ANSWER" },
+      contextItems: [],
+    };
+    childStream.mockImplementationOnce(async (...streamArgs: unknown[]) => {
+      const given = streamArgs[0] as unknown[];
+      const child = streamArgs[8] as ChildRun;
+      // Before the compaction, in place; then on the compacted history
+      given.push({
+        message: { role: "assistant", content: "READ-A" },
+        contextItems: [],
+      });
+      child.history = [summary, after] as ChildRun["history"];
+      child.answer = "CHILD-ANSWER";
+      return "CHILD-ANSWER";
+    });
+
+    const result = await executeSubAgent({
+      agent: {
+        model: { name: "reader", chatOptions: { baseSystemMessage: "Read." } },
+        llmApi: {},
+      } as never,
+      prompt: "Read b.txt",
+      parentSessionId: "parent-session",
+      abortController: new AbortController(),
+      toolCallId: "call_1",
+    });
+
+    expect(result.transcript.systemMessage).toBe("SUBAGENT-BASE\n\nRead.");
+    expect(
+      result.transcript.history.map((item) => item.message.content),
+    ).toEqual(["Read b.txt", "READ-A", "SUMMARY", "CHILD-ANSWER"]);
   });
 
   // The child's calls count against the run that started it (PR 6)

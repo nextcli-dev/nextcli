@@ -375,6 +375,19 @@ describe("SessionManager", () => {
       );
     });
 
+    it("deletes the session's subagent transcripts with it", () => {
+      createSession();
+      mockFs.existsSync.mockReturnValue(true);
+      mockFs.rmSync.mockClear();
+
+      clearSession();
+
+      expect(mockFs.rmSync).toHaveBeenCalledWith(
+        expect.stringMatching(/[\\/]test-uuid-123\.subagents$/),
+        { recursive: true, force: true },
+      );
+    });
+
     it("should not delete file if it doesn't exist", () => {
       createSession();
       mockFs.existsSync.mockReturnValue(false);

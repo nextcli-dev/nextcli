@@ -14,6 +14,7 @@ import {
   recordStreamTelemetry,
   reportsUsage,
 } from "./streamChatResponse.helpers.js";
+import type { SubagentCall } from "./streamChatResponse.types.js";
 import { readCallEnd } from "./turnContinuation.js";
 
 /**
@@ -83,6 +84,8 @@ export function trackStreamAttempts(options: {
   summary?: boolean;
   /** A checkpoint preparation's summary call: its id */
   preparation?: string;
+  /** A subagent's call: tagged, and its retries added to its usage */
+  subagent?: SubagentCall;
 }): StreamAttemptHooks<ChatCompletionChunk> & {
   firstTokenAt: () => number | undefined;
   /**
@@ -116,12 +119,20 @@ export function trackStreamAttempts(options: {
       if (typeof error === "object" && error && recordedErrors.has(error)) {
         return;
       }
-      const { model, requestStartTime, summary, preparation } = options;
+      const { model, requestStartTime, summary, preparation, subagent } =
+        options;
       const failure = { model, requestStartTime, ...traced() };
       if (aborted && preparation) {
         priceAbortedPreparation({ ...failure, inputTokens, preparation });
       } else {
-        recordFailedCall({ ...failure, error, aborted, summary, preparation });
+        recordFailedCall({
+          ...failure,
+          error,
+          aborted,
+          summary,
+          preparation,
+          subagent,
+        });
       }
     },
     onChunk: (chunk) => {
@@ -154,6 +165,7 @@ export function trackStreamAttempts(options: {
         fullUsage: usage,
         ...record,
         skipLastUsage: options.summary,
+        subagent: options.subagent,
         call: {
           ...attempt.call,
           ttftMs,

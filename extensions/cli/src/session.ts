@@ -371,6 +371,11 @@ export function clearSession(): void {
       if (fs.existsSync(sessionFilePath)) {
         fs.unlinkSync(sessionFilePath);
       }
+      // Its subagents' transcripts, next to it
+      fs.rmSync(
+        path.join(getSessionDir(), `${manager.getSessionId()}.subagents`),
+        { recursive: true, force: true },
+      );
       manager.clear();
     }
   } catch (error) {

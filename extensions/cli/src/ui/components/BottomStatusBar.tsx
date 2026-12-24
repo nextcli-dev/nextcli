@@ -24,6 +24,8 @@ export interface BottomStatusBarProps {
   hasImageInClipboard?: boolean;
   isVerboseMode?: boolean;
   totalCost?: number;
+  /** The part of totalCost the session's subagents spent */
+  subagentCost?: number;
 }
 
 export const BottomStatusBar: React.FC<BottomStatusBarProps> = ({
@@ -38,6 +40,7 @@ export const BottomStatusBar: React.FC<BottomStatusBarProps> = ({
   hasImageInClipboard,
   isVerboseMode,
   totalCost,
+  subagentCost,
 }) => {
   const [_refreshTrigger, setRefreshTrigger] = useState(0);
 
@@ -98,6 +101,7 @@ export const BottomStatusBar: React.FC<BottomStatusBarProps> = ({
             </Text>
             <Text key="cost-display" color="dim">
               Cost: ${totalCost.toFixed(4)}
+              {subagentCost ? ` (subagents $${subagentCost.toFixed(4)})` : ""}
             </Text>
           </React.Fragment>
         )}

@@ -12,6 +12,7 @@ import {
   outputCapMessage,
   requireFinalAnswer,
 } from "../stream/turnContinuation.js";
+import { subagentRuns } from "../subagent/usage.js";
 import { gracefulExit } from "../util/exit.js";
 
 type UsageSnapshot = {
@@ -161,5 +162,17 @@ function runUsage(usageAtStart: UsageSnapshot) {
     // Part of promptTokens: read from, and written to, the provider's cache
     cachedTokens: usage.cachedTokens - usageAtStart.cachedTokens,
     cacheWriteTokens: usage.cacheWriteTokens - usageAtStart.cacheWriteTokens,
+    // Part of the above: each subagent this run started
+    ...(subagentRuns().length > 0 && {
+      subagents: subagentRuns().map((run) => ({
+        name: run.name,
+        toolCallId: run.toolCallId,
+        status: run.status,
+        calls: run.calls,
+        promptTokens: run.promptTokens,
+        completionTokens: run.completionTokens,
+        cost: Number(run.cost.toFixed(6)),
+      })),
+    }),
   };
 }

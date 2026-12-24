@@ -1,4 +1,5 @@
 import type { AgentLoopLimitKind } from "../stream/agentLoopLimits.js";
+import type { SubagentUsage } from "../stream/streamChatResponse.types.js";
 import { truncateOutputFromEnd } from "../util/truncateOutput.js";
 
 /** How a subagent's run ended */
@@ -29,6 +30,16 @@ export interface SubagentOutcome {
   report: string;
   error?: string;
   limit?: AgentLoopLimitKind;
+  /** What its model calls used */
+  usage?: SubagentUsage;
+  /** Where its whole conversation was saved */
+  transcript?: string;
+}
+
+/** "3 calls, 1200 input tokens, 340 output tokens, $0.0123" */
+export function describeSubagentUsage(usage: SubagentUsage): string {
+  const calls = `${usage.calls} ${usage.calls === 1 ? "call" : "calls"}`;
+  return `${calls}, ${usage.promptTokens} input tokens, ${usage.completionTokens} output tokens, $${usage.cost.toFixed(4)}`;
 }
 
 /** The most of an error's text the metadata keeps */
@@ -67,6 +78,8 @@ export function formatSubagentResult(outcome: SubagentOutcome): string {
     outcome.limit && `limit: ${outcome.limit}`,
     outcome.error && `error: ${errorLine(outcome.error)}`,
     capped.wasTruncated && "truncated: true",
+    outcome.usage && `usage: ${describeSubagentUsage(outcome.usage)}`,
+    outcome.transcript && `transcript: ${outcome.transcript}`,
   ]
     .filter((line): line is string => !!line)
     .map(escapeTags);

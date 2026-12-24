@@ -123,7 +123,7 @@ describe("interrupting a turn while its subagent runs", () => {
 
     // The main session's model learns why
     expect(output).toContain(
-      "<task_metadata>\nstatus: failed\nerror: Model not found\n</task_metadata>",
+      "<task_metadata>\nstatus: failed\nerror: Model not found\n",
     );
   });
 
