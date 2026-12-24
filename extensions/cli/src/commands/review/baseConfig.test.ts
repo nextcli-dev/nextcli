@@ -29,6 +29,10 @@ describe("snapshotBaseConfig", () => {
     git("init", "-q", "-b", "main");
     git("config", "user.email", "test@example.com");
     git("config", "user.name", "test");
+    // Otherwise each commit starts a detached `git maintenance run`, whose
+    // .git/objects/maintenance.lock can appear while afterEach deletes the
+    // repository (ENOTEMPTY)
+    git("config", "maintenance.auto", "false");
     write("AGENTS.md", "BASE instructions\n");
     write(".claude/rules/style.md", "Base rule\n");
     write(".continue/rules/shared.md", "Shared rule\n");
@@ -194,6 +198,8 @@ describe("ruleFromBase", () => {
     git("init", "-q", "-b", "main");
     git("config", "user.email", "test@example.com");
     git("config", "user.name", "test");
+    // No detached maintenance to race the cleanup (see snapshotBaseConfig)
+    git("config", "maintenance.auto", "false");
     write("docs/rule.md", "BASE rule\n");
     git("add", "-A");
     git("commit", "-qm", "base");
