@@ -47,6 +47,38 @@ describe("TUIChat - Tool Permission Tests", () => {
     expect(frame).not.toContain("Cancel");
   });
 
+  it("names the subagent that asks", async () => {
+    const { lastFrame } = render(
+      <ToolPermissionSelector
+        toolName="Write"
+        toolArgs={{ filepath: "notes.txt", content: "hello" }}
+        requestId="test-request-123"
+        subagent="reader"
+        onResponse={vi.fn()}
+      />,
+    );
+
+    await vi.advanceTimersByTimeAsync(50);
+
+    expect(lastFrame()).toContain("Subagent reader asks:");
+    expect(lastFrame()).toContain("Would you like to continue?");
+  });
+
+  it("names no subagent when the main session asks", async () => {
+    const { lastFrame } = render(
+      <ToolPermissionSelector
+        toolName="Write"
+        toolArgs={{ filepath: "notes.txt", content: "hello" }}
+        requestId="test-request-123"
+        onResponse={vi.fn()}
+      />,
+    );
+
+    await vi.advanceTimersByTimeAsync(50);
+
+    expect(lastFrame()).not.toContain("Subagent");
+  });
+
   it("handles keyboard shortcuts for permission approval and rejection", async () => {
     const handleResponse = vi.fn();
 

@@ -333,4 +333,35 @@ describe("TUIChat live area", () => {
       expect(stdout.screenClearsSince(0)).toBe(0);
     },
   );
+
+  // A subagent's ask takes one more row for its name
+  it("names the subagent that asks and keeps every choice on screen", async () => {
+    const rows = 20;
+    setChat({
+      chatHistory: [user("take notes"), toolStep("calling")],
+      isWaitingForResponse: true,
+      responseStartTime: Date.now(),
+      activePermissionRequest: {
+        toolName: "Edit",
+        toolArgs: { filepath: "src/a.ts" },
+        requestId: "req-1",
+        toolCallPreview: [{ type: "diff", content: wrappingDiff }],
+        subagent: "reader",
+      },
+    });
+    const { stdout } = renderApp({ rows });
+
+    await vi.waitFor(
+      () =>
+        expect(
+          stdout.writes.filter((w) => w.includes(STATUS_LINE)).length,
+        ).toBeGreaterThanOrEqual(3),
+      { timeout: 10_000 },
+    );
+    const frame = stdout.lastWriteWith(STATUS_LINE);
+    expect(frame).toContain("Subagent reader asks:");
+    expect(frame).toContain("Would you like to continue?");
+    expect(frame).toContain("No, and tell NextCLI what to do differently");
+    expect(stdout.tallestWriteWith(STATUS_LINE)).toBeLessThan(rows);
+  });
 });

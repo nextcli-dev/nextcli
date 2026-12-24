@@ -75,6 +75,7 @@ export const ChatScreenContent: React.FC<ChatScreenContentProps> = ({
         requestId={activePermissionRequest.requestId}
         toolCallPreview={activePermissionRequest.toolCallPreview}
         hasDynamicEvaluation={activePermissionRequest.hasDynamicEvaluation}
+        subagent={activePermissionRequest.subagent}
         onResponse={handleToolPermissionResponse}
       />
     );

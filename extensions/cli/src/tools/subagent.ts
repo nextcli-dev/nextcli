@@ -91,6 +91,8 @@ export const subagentTool = async (): Promise<Tool> => {
         abortController,
         onOutputUpdate: context?.showOutput,
         parentBudget: context?.budget,
+        onPermissionRequest: context?.onPermissionRequest,
+        toolCallId: context?.toolCallId,
       });
       // It never throws: a failure comes back as its result
       context?.signal?.removeEventListener("abort", stop);

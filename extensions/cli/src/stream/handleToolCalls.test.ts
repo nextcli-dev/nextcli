@@ -740,7 +740,9 @@ describe("handleToolCalls - a subagent's own history", () => {
     expectSessionUntouched();
   });
 
-  it("keeps the results when a headless refusal ends the step", async () => {
+  // The refusal is in the child's history: it goes on, and reports to the
+  // run that started it. A main run still ends there (below).
+  it("keeps the results and goes on after a headless refusal", async () => {
     executesWith(
       [
         result("call-a", "contents of a.ts", "done"),
@@ -758,7 +760,7 @@ describe("handleToolCalls - a subagent's own history", () => {
       ownHistory: true,
     });
 
-    expect(endsEarly).toBe(true);
+    expect(endsEarly).toBe(false);
     expect(
       chatHistory[1].toolCallStates!.map((ts) => ts.output?.[0]?.content),
     ).toEqual(["contents of a.ts", "Permission denied"]);

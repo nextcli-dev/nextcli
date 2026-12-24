@@ -9,6 +9,7 @@ import { logger } from "src/util/logger.js";
 
 import { services } from "../../services/index.js";
 import { getCurrentSession, updateSessionTitle } from "../../session.js";
+import type { SubagentAsk } from "../../stream/streamChatResponse.types.js";
 
 import { generateSessionTitle } from "./useChat.helpers.js";
 
@@ -207,6 +208,7 @@ export function createStreamCallbacks(
       toolArgs: any,
       requestId: string,
       toolCallPreview?: any[],
+      subagent?: SubagentAsk,
     ) => {
       // Check if this tool has dynamic evaluation
       const tool = ALL_BUILT_IN_TOOLS.find((t: any) => t.name === toolName);
@@ -218,6 +220,7 @@ export function createStreamCallbacks(
         requestId,
         toolCallPreview,
         hasDynamicEvaluation,
+        subagent: subagent?.name,
       });
     },
 

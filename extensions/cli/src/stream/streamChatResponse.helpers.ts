@@ -185,8 +185,9 @@ export async function checkToolPermissionApproval(
   if (permissionCheck.permission === "allow") {
     return { approved: true };
   } else if (permissionCheck.permission === "ask") {
-    // Nobody can approve a call in a headless run or a subagent's. "ask"
-    // tools aren't offered there, so it can only get here by policy evaluation
+    // Nobody can approve a call in a headless run, or in a subagent's with no
+    // prompt to ask through. "ask" tools aren't offered there, so it can only
+    // get here by policy evaluation
     if (isHeadless || permissions.unattended) {
       return { approved: false, denialReason: "policy" };
     }
@@ -1144,6 +1145,7 @@ export async function executeStreamedToolCalls(
               signal,
               showOutput: (output) => writeResult(call.id, "calling", output),
               budget,
+              onPermissionRequest: callbacks?.onToolPermissionRequest,
             }),
           );
           const entry: ToolResultWithStatus = {

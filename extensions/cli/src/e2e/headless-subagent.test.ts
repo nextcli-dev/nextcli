@@ -375,6 +375,42 @@ describe("E2E: headless subagent", () => {
     expect(result.exitCode).toBe(0);
   }, 40000);
 
+  // Nobody can approve a call in -p. A refused call is in the child's
+  // history, and the child goes on to answer instead of stopping there.
+  it("hands a subagent its refused call and lets it go on", async () => {
+    const parentBodies: RequestBody[] = [];
+    const childBodies: RequestBody[] = [];
+
+    mockServer = await startMockModel(context, (body) => {
+      if (firstUserText(body).includes(CHILD_TASK)) {
+        childBodies.push(body);
+        return childBodies.length === 1
+          ? toolCallChunk("call_c", "Bash", {
+              command: "curl https://example.com",
+            })
+          : contentChunk("CHILD-ANSWER");
+      }
+      parentBodies.push(body);
+      return parentBodies.length === 1
+        ? toolCallChunk("call_1", "Subagent", subagentArgs(CHILD_TASK))
+        : contentChunk("PARENT-ANSWER");
+    });
+
+    const result = await runWithSubagents(context);
+
+    expect(childBodies).toHaveLength(2);
+    const refusal = toolMessages(childBodies[1]);
+    expect(refusal).toHaveLength(1);
+    expect(text(refusal[0].content)).toContain(
+      "isn't allowed in an unattended run",
+    );
+    expect(text(toolMessages(parentBodies[1])[0].content)).toContain(
+      "CHILD-ANSWER",
+    );
+    expect(result.stdout).toContain("PARENT-ANSWER");
+    expect(result.exitCode).toBe(0);
+  }, 40000);
+
   // A subagent's calls count with the run's: it stops one call early, so
   // the last call --max-turns allows is the parent's answer
   it("ends the subagent at the run's turn limit and leaves the parent its answer", async () => {

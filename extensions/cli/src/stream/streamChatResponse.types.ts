@@ -47,6 +47,14 @@ export interface ProcessStreamingResponseOptions {
   preparation?: string;
 }
 
+/** A subagent's ask, shown in the prompt of the run that started it */
+export interface SubagentAsk {
+  /** The subagent's name */
+  name: string;
+  /** The run's Subagent call that started it */
+  toolCallId: string;
+}
+
 export interface StreamCallbacks {
   onContent?: (content: string) => void;
   onContentComplete?: (content: string) => void;
@@ -58,6 +66,8 @@ export interface StreamCallbacks {
     toolArgs: any,
     requestId: string,
     preview?: ToolCallPreview[],
+    /** Set when a subagent of this run asks */
+    subagent?: SubagentAsk,
   ) => void;
   onSystemMessage?: (message: string) => void;
 }

@@ -295,8 +295,10 @@ export async function handleToolCalls(
     pending = deferredCalls;
   }
 
-  // A headless run ends at a refused call, unless it must still answer
-  if (endsAtRefusal(isHeadless && hasRejection)) {
+  // A headless run ends at a refused call, unless it must still answer. A
+  // subagent goes on: the refusal is in its history, and it reports to the
+  // run that started it.
+  if (endsAtRefusal(isHeadless && hasRejection && !ownHistory)) {
     logger.debug(
       "Tool call rejected in headless mode - returning current content",
     );

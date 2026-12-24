@@ -12,6 +12,10 @@ import {
 import type { ChildRun } from "../stream/runHistory.js";
 import { readSessionPermissions } from "../stream/streamChatResponse.helpers.js";
 import { streamChatResponse } from "../stream/streamChatResponse.js";
+import type {
+  StreamCallbacks,
+  SubagentAsk,
+} from "../stream/streamChatResponse.types.js";
 import { logger } from "../util/logger.js";
 
 /**
@@ -26,6 +30,13 @@ export interface SubAgentExecutionOptions {
   onOutputUpdate?: (output: string) => void;
   /** The run that starts the child: its calls count against its limits */
   parentBudget?: AgentLoopBudget;
+  /**
+   * Shows a request in the prompt of the run that starts the child. Without
+   * it, nobody can approve the child's calls.
+   */
+  onPermissionRequest?: StreamCallbacks["onToolPermissionRequest"];
+  /** The run's Subagent call that starts the child */
+  toolCallId?: string;
 }
 
 /**
@@ -77,6 +88,8 @@ export async function executeSubAgent(
     abortController,
     onOutputUpdate,
     parentBudget,
+    onPermissionRequest,
+    toolCallId,
   } = options;
 
   try {
@@ -98,9 +111,10 @@ export async function executeSubAgent(
       const parent = await readSessionPermissions();
       return {
         ...parent,
-        // Nobody can approve a child's call: its stream has no way to ask, so
-        // a call that needs approval is refused as in an unattended run
-        unattended: true,
+        // A child of an attended run asks through the run's prompt. With no
+        // prompt, as in an unattended run, a call that needs approval is
+        // refused.
+        unattended: !!parent.unattended || !onPermissionRequest,
         policies: [
           { tool: "Subagent", permission: "exclude" },
           { tool: CLI_ASK_QUESTION_TOOL_NAME, permission: "exclude" },
@@ -137,6 +151,16 @@ export async function executeSubAgent(
 
     let accumulatedOutput = "";
 
+    // The prompt says which subagent asks
+    const subagent: SubagentAsk = {
+      name: model.name,
+      toolCallId: toolCallId ?? "",
+    };
+    const askUser: StreamCallbacks["onToolPermissionRequest"] =
+      onPermissionRequest &&
+      ((toolName, toolArgs, requestId, preview) =>
+        onPermissionRequest(toolName, toolArgs, requestId, preview, subagent));
+
     // Execute the chat stream with child session
     const answer = await streamChatResponse(
       chatHistory,
@@ -157,6 +181,7 @@ export async function executeSubAgent(
             onOutputUpdate(accumulatedOutput);
           }
         },
+        onToolPermissionRequest: askUser,
       },
       false, // Not compacting
       childPermissions,
