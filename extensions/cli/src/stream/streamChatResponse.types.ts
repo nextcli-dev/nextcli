@@ -45,6 +45,8 @@ export interface ProcessStreamingResponseOptions {
   checkpoint?: CheckpointState;
   /** The background preparation this summary call makes, for the trace */
   preparation?: string;
+  /** A subagent's call: its usage is not the main session's last response */
+  subagent?: boolean;
 }
 
 /** A subagent's ask, shown in the prompt of the run that started it */

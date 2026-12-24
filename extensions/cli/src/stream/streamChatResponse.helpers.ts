@@ -717,6 +717,11 @@ export function recordStreamTelemetry(options: {
    * A compaction summary. Its usage is not the conversation's last response.
    */
   skipLastUsage?: boolean;
+  /**
+   * A subagent's call. Its usage is not the main session's last response,
+   * which the status bar and /context read.
+   */
+  subagent?: boolean;
   /** What only the caller knows, for the "Model call" log line and trace */
   call: {
     finishReason?: string;
@@ -751,7 +756,12 @@ export function recordStreamTelemetry(options: {
   // Kept responses only. An estimate, a discarded retry, an interrupt that
   // never received usage, and the compaction summary are not "Measured".
   const measured = providerMeasuredUsage(fullUsage);
-  if (measured && !options.call.discarded && !options.skipLastUsage) {
+  if (
+    measured &&
+    !options.call.discarded &&
+    !options.skipLastUsage &&
+    !options.subagent
+  ) {
     rememberResponseUsage(measured);
   }
 
@@ -1143,7 +1153,8 @@ export async function executeStreamedToolCalls(
             await executeToolCall(call, {
               parallelToolCallCount,
               signal,
-              showOutput: (output) => writeResult(call.id, "calling", output),
+              showOutput: (output) =>
+                writeResult(call.id, "calling", output, true),
               budget,
               onPermissionRequest: callbacks?.onToolPermissionRequest,
             }),

@@ -12,6 +12,26 @@ import type { SubagentRun } from "./agentLoopLimits.js";
 export interface ChildRun extends SubagentRun {
   /** The child's system prompt, sent in place of the session's */
   systemMessage: string;
+  /**
+   * The text of the child's latest model response, set by its loop. When the
+   * loop ends without an interrupt, it is the child's answer.
+   */
+  answer?: string;
+}
+
+/**
+ * Notes a model response on the child's run and returns it. A child's loop
+ * ends at an answer, a limit's final call or an interrupt, so its last
+ * response is its answer.
+ */
+export function recordChildAnswer<T extends { content: string }>(
+  response: T,
+  child?: ChildRun,
+): T {
+  if (child) {
+    child.answer = response.content;
+  }
+  return response;
 }
 
 /**
@@ -27,11 +47,15 @@ export function sessionHistory(ownHistory = false) {
     : undefined;
 }
 
-/** Records a tool call's status, and its output when given */
+/**
+ * Records a tool call's status, and its output when given. `progress` marks
+ * output a running tool streams (Bash, Subagent): it is shown, not stored.
+ */
 export type ToolResultWriter = (
   toolCallId: string,
   status: ToolStatus,
   output?: string,
+  progress?: boolean,
 ) => void;
 
 /** The main session's history service, which the UI shows */
@@ -39,10 +63,13 @@ export const writeToSession: ToolResultWriter = (
   toolCallId,
   status,
   output,
+  progress,
 ) => {
   try {
     if (output === undefined) {
       services.chatHistory.updateToolStatus(toolCallId, status);
+    } else if (progress) {
+      services.chatHistory.showToolProgress(toolCallId, output);
     } else {
       services.chatHistory.addToolResult(toolCallId, output, status);
     }

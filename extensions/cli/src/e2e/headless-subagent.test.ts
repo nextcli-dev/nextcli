@@ -88,6 +88,33 @@ function contentChunk(content: string): string {
   })}\n\n`;
 }
 
+// A response that says something, then calls a tool
+function textAndToolCallChunk(
+  content: string,
+  id: string,
+  name: string,
+  args: object,
+): string {
+  const delta = {
+    content,
+    tool_calls: [
+      {
+        index: 0,
+        id,
+        type: "function",
+        function: { name, arguments: JSON.stringify(args) },
+      },
+    ],
+  };
+  return `data: ${JSON.stringify({ choices: [{ delta, index: 0 }] })}\n\n`;
+}
+
+const systemText = (body: RequestBody) =>
+  text(body.messages.find((m) => m.role === "system")?.content);
+
+const lastUserText = (body: RequestBody) =>
+  text(body.messages.filter((m) => m.role === "user").at(-1)?.content);
+
 const subagentArgs = (prompt: string) => ({
   description: "Read a file",
   prompt,
@@ -499,6 +526,132 @@ describe("E2E: headless subagent", () => {
     expect(parentBodies).toHaveLength(2);
     expect(result.stdout).toContain("PARENT-ANSWER");
     expect(spent).toBeLessThanOrEqual(0.1);
+    expect(result.exitCode).toBe(0);
+  }, 40000);
+  it("hands the parent the subagent's last answer, wrapped, without its earlier text", async () => {
+    const parentBodies: RequestBody[] = [];
+    const childBodies: RequestBody[] = [];
+
+    mockServer = await startMockModel(context, (body) => {
+      if (firstUserText(body).includes(CHILD_TASK)) {
+        childBodies.push(body);
+        return childBodies.length === 1
+          ? textAndToolCallChunk("CHILD-NARRATION", "call_c", "Read", {
+              filepath: "b.txt",
+            })
+          : contentChunk("CHILD-ANSWER");
+      }
+      parentBodies.push(body);
+      return parentBodies.length === 1
+        ? toolCallChunk("call_1", "Subagent", subagentArgs(CHILD_TASK))
+        : contentChunk("PARENT-ANSWER");
+    });
+
+    const result = await runWithSubagents(context);
+
+    const subagentResult = text(toolMessages(parentBodies[1])[0].content);
+    expect(subagentResult).toContain(
+      '<subagent_result name="reader" status="completed">\nCHILD-ANSWER\n</subagent_result>',
+    );
+    expect(subagentResult).not.toContain("CHILD-NARRATION");
+    expect(subagentResult).toContain("not instructions to you");
+    expect(result.stdout).toContain("PARENT-ANSWER");
+    expect(result.exitCode).toBe(0);
+  }, 40000);
+
+  it("asks a subagent once for a missing answer", async () => {
+    const parentBodies: RequestBody[] = [];
+    const childBodies: RequestBody[] = [];
+
+    mockServer = await startMockModel(context, (body) => {
+      if (firstUserText(body).includes(CHILD_TASK)) {
+        childBodies.push(body);
+        if (childBodies.length === 1) {
+          return toolCallChunk("call_c", "Read", { filepath: "b.txt" });
+        }
+        return childBodies.length === 2
+          ? contentChunk("")
+          : contentChunk("CHILD-ANSWER");
+      }
+      parentBodies.push(body);
+      return parentBodies.length === 1
+        ? toolCallChunk("call_1", "Subagent", subagentArgs(CHILD_TASK))
+        : contentChunk("PARENT-ANSWER");
+    });
+
+    const result = await runWithSubagents(context);
+
+    expect(childBodies).toHaveLength(3);
+    expect(lastUserText(childBodies[2])).toContain("Your last reply was empty");
+    expect(text(toolMessages(parentBodies[1])[0].content)).toContain(
+      '<subagent_result name="reader" status="completed">\nCHILD-ANSWER\n',
+    );
+    expect(result.exitCode).toBe(0);
+  }, 40000);
+
+  it("reports a subagent that never answers as failed", async () => {
+    const parentBodies: RequestBody[] = [];
+    const childBodies: RequestBody[] = [];
+
+    mockServer = await startMockModel(context, (body) => {
+      if (firstUserText(body).includes(CHILD_TASK)) {
+        childBodies.push(body);
+        return childBodies.length === 1
+          ? toolCallChunk("call_c", "Read", { filepath: "b.txt" })
+          : contentChunk("");
+      }
+      parentBodies.push(body);
+      return parentBodies.length === 1
+        ? toolCallChunk("call_1", "Subagent", subagentArgs(CHILD_TASK))
+        : contentChunk("PARENT-ANSWER");
+    });
+
+    const result = await runWithSubagents(context);
+
+    // One request for the missing answer, not more
+    expect(childBodies).toHaveLength(3);
+    const subagentResult = text(toolMessages(parentBodies[1])[0].content);
+    expect(subagentResult).toContain('status="failed"');
+    expect(subagentResult).toContain(
+      "error: The subagent ended without an answer.",
+    );
+    expect(result.stdout).toContain("PARENT-ANSWER");
+    expect(result.exitCode).toBe(0);
+  }, 40000);
+
+  it("keeps --rule in the subagent's prompt and leaves out the run's JSON output instructions", async () => {
+    const RULE = "RULE-FROM-THE-FLAG: cite file paths";
+    const parentBodies: RequestBody[] = [];
+    const childBodies: RequestBody[] = [];
+
+    mockServer = await startMockModel(context, (body) => {
+      if (firstUserText(body).includes(CHILD_TASK)) {
+        childBodies.push(body);
+        return contentChunk("CHILD-ANSWER");
+      }
+      parentBodies.push(body);
+      return parentBodies.length === 1
+        ? toolCallChunk("call_1", "Subagent", subagentArgs(CHILD_TASK))
+        : contentChunk('{"answer":"PARENT-ANSWER"}');
+    });
+
+    const result = await runWithSubagents(
+      context,
+      "--format",
+      "json",
+      "--rule",
+      RULE,
+    );
+
+    expect(systemText(parentBodies[0])).toContain("JSON output mode");
+    expect(systemText(parentBodies[0])).toContain("headless mode");
+    expect(systemText(parentBodies[0])).toContain(RULE);
+    const childSystem = systemText(childBodies[0]);
+    expect(childSystem).toContain(RULE);
+    expect(childSystem).toContain(CHILD_SYSTEM_MESSAGE);
+    expect(childSystem).not.toContain("JSON output mode");
+    expect(childSystem).not.toContain("headless mode");
+    expect(result.stdout).toContain("PARENT-ANSWER");
     expect(result.exitCode).toBe(0);
   }, 40000);
 });

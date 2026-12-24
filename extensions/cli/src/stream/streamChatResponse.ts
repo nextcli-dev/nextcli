@@ -36,7 +36,7 @@ import {
 import { handleContentDisplay, saveFinalAnswer } from "./finalAnswer.js";
 import { handleToolCalls } from "./handleToolCalls.js";
 import { ReasoningAccumulator } from "./reasoning.js";
-import type { ChildRun } from "./runHistory.js";
+import { type ChildRun, recordChildAnswer } from "./runHistory.js";
 import { trackStreamAttempts } from "./streamAttempts.js";
 import { processChunk } from "./streamChatResponse.chunk.js";
 import {
@@ -245,6 +245,7 @@ export async function processStreamingResponse(
       fullUsage,
       ...attempts.traced(),
       skipLastUsage: options.isCompacting,
+      subagent: options.subagent,
       call: {
         finishReason: callEnd.finishReason,
         ttftMs: firstTokenTime ? firstTokenTime - requestStartTime : undefined,
@@ -457,6 +458,7 @@ async function runAgentLoop(
             isCompacting,
             checkpoint: checkpointRun.state,
             preparation: summary?.preparation,
+            subagent: !!child,
           }),
         );
       // A run's last call has no tools and no thinking: it is the last call
@@ -499,7 +501,8 @@ async function runAgentLoop(
           signal: abortController.signal,
         });
       }
-      const { content, toolCalls, shouldContinue, usage, reasoning } = response;
+      const { content, toolCalls, shouldContinue, usage, reasoning } =
+        recordChildAnswer(response, child);
 
       if (abortController?.signal.aborted) {
         return finalResponse || content || fullResponse;
@@ -586,6 +589,8 @@ async function runAgentLoop(
         turn,
         { shouldContinue, content, chatHistory },
         ownHistory,
+        // A subagent's answer is its report: the main session waits for it
+        !!child,
       );
       chatHistory = next.chatHistory;
       if (!next.continue) {

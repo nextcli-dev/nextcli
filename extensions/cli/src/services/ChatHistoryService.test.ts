@@ -442,6 +442,46 @@ describe("ChatHistoryService", () => {
     });
   });
 
+  describe("showToolProgress", () => {
+    beforeEach(async () => {
+      await service.initialize();
+    });
+
+    it("shows a running tool's output without a session write or an undo step, then stores the result", async () => {
+      const { updateSessionHistory } = await import("../session.js");
+      service.addAssistantMessage("Using tool", [
+        { id: "t1", name: "Bash", arguments: { command: "npm test" } },
+      ]);
+      vi.mocked(updateSessionHistory).mockClear();
+      const changes = vi.fn();
+      service.on("stateChanged", changes);
+
+      service.showToolProgress("t1", "1 passed");
+      service.showToolProgress("t1", "2 passed");
+
+      // The terminal UI re-renders on stateChanged; cn serve reads getHistory
+      expect(changes).toHaveBeenCalledTimes(2);
+      expect(service.getHistory()[0].toolCallStates?.[0]).toMatchObject({
+        status: "calling",
+        output: [{ content: "2 passed" }],
+      });
+      expect(updateSessionHistory).not.toHaveBeenCalled();
+
+      service.addToolResult("t1", "3 passed", "done");
+
+      expect(updateSessionHistory).toHaveBeenCalledTimes(1);
+      expect(
+        vi.mocked(updateSessionHistory).mock.calls[0][0][0].toolCallStates?.[0],
+      ).toMatchObject({ status: "done", output: [{ content: "3 passed" }] });
+
+      // Two undo steps: the result and the message. The progress added none.
+      service.undo();
+      service.undo();
+      expect(service.getHistory()).toEqual([]);
+      expect(service.canUndo()).toBe(false);
+    });
+  });
+
   describe("undo/redo", () => {
     beforeEach(async () => {
       await service.initialize();

@@ -8,6 +8,25 @@ import { BaseService, ServiceWithDependencies } from "./BaseService.js";
 import { AgentFileServiceState, ModelServiceState } from "./types.js";
 
 /**
+ * Subagent clients by model: the tool listing, its description and each
+ * Subagent call look them up, and a client is built once per model and auth
+ */
+const subagentClients = new WeakMap<
+  ModelConfig,
+  { authConfig: AuthConfig; llmApi: ReturnType<typeof createLlmApi> }
+>();
+
+function subagentClient(model: ModelConfig, authConfig: AuthConfig) {
+  const cached = subagentClients.get(model);
+  if (cached && cached.authConfig === authConfig) {
+    return cached.llmApi;
+  }
+  const llmApi = createLlmApi(model, authConfig);
+  subagentClients.set(model, { authConfig, llmApi });
+  return llmApi;
+}
+
+/**
  * Service for managing LLM and model state
  * Depends on auth config and assistant config
  */
@@ -320,7 +339,7 @@ export class ModelService
       return [];
     }
     return subagentModels?.map((model) => ({
-      llmApi: createLlmApi(model, modelState.authConfig),
+      llmApi: subagentClient(model, modelState.authConfig),
       model,
       assistant: modelState.assistant,
       authConfig: modelState.authConfig,

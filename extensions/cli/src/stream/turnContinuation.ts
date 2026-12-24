@@ -114,6 +114,9 @@ export interface TurnState {
  * Decides whether the loop runs again after a model response with no tool
  * calls left to run. It runs again once when an answer is required and the
  * model wrote nothing.
+ *
+ * @param mustAnswer this run must answer whatever the process requires: a
+ * subagent, whose answer is its report to the main session
  */
 export function continueAfterResponse(
   turn: TurnState,
@@ -123,12 +126,17 @@ export function continueAfterResponse(
     chatHistory: ChatHistoryItem[];
   },
   ownHistory = false,
+  mustAnswer = false,
 ): { continue: boolean; chatHistory: ChatHistoryItem[] } {
   const { shouldContinue, content, chatHistory } = response;
   if (shouldContinue) {
     return { continue: true, chatHistory };
   }
-  if (answerRequired && !content.trim() && !turn.askedForAnswer) {
+  if (
+    (answerRequired || mustAnswer) &&
+    !content.trim() &&
+    !turn.askedForAnswer
+  ) {
     turn.askedForAnswer = true;
     logger.debug("Empty final turn, asking for the answer");
     return {

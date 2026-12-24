@@ -6,6 +6,7 @@ import type {
   ToolPermissions,
   ToolPermissionsSource,
 } from "../permissions/types.js";
+import type { ChildRun } from "../stream/runHistory.js";
 import type { ToolResultWithStatus } from "../stream/streamChatResponse.helpers.js";
 import type {
   StreamCallbacks,
@@ -27,7 +28,7 @@ vi.mock("../services/ServiceContainer.js", () => ({
 vi.mock("../services/index.js", () => ({
   services: {
     chatHistory: { isReady: () => true },
-    systemMessage: { getSystemMessage: async () => "MAIN-SYSTEM" },
+    systemMessage: { getSubagentSystemMessage: async () => "MAIN-SYSTEM" },
     toolPermissions: { getState: () => ({ currentMode: "normal" }) },
   },
   serviceContainer: { get: vi.fn(async () => parent) },
@@ -112,11 +113,8 @@ beforeEach(() => {
       permissions: await getPermissions(),
       results: chatHistoryEntries,
     };
-    // Its loop stores the answer, as the real one does
-    (streamArgs[0] as unknown[]).push({
-      message: { role: "assistant", content: "CHILD-ANSWER" },
-      contextItems: [],
-    });
+    // Its loop records the answer, as the real one does
+    (streamArgs[8] as ChildRun).answer = "CHILD-ANSWER";
     return "CHILD-ANSWER";
   });
 });
@@ -157,9 +155,42 @@ describe("a subagent's call that needs approval", () => {
     // Someone can answer, so the child is offered the tools that ask
     expect(childRun.permissions.unattended).toBe(false);
     expect(isToolOffered("Write", childRun.permissions, false)).toBe(true);
-    expect(output).toBe(
-      "CHILD-ANSWER\n<task_metadata>\nstatus: completed\n</task_metadata>",
+    expect(output).toContain(
+      '<subagent_result name="reader" status="completed">\nCHILD-ANSWER\n</subagent_result>',
     );
+  });
+
+  it("shows each of the child's calls under the Subagent call, without their output", async () => {
+    const shown: string[] = [];
+    const tool = await subagentTool();
+
+    await tool.run(args, {
+      toolCallId: "call_1",
+      parallelToolCallCount: 1,
+      onPermissionRequest: (_name, _toolArgs, requestId) => {
+        toolPermissionManager.approveRequest(requestId);
+      },
+      showOutput: (output) => shown.push(output),
+    });
+
+    expect(shown).toEqual(["● Write(notes.txt)", "● Write(notes.txt) ✓"]);
+    expect(shown.join("\n")).not.toContain("written");
+  });
+
+  it("marks a refused call of the child in its progress", async () => {
+    const shown: string[] = [];
+    const tool = await subagentTool();
+
+    await tool.run(args, {
+      toolCallId: "call_1",
+      parallelToolCallCount: 1,
+      onPermissionRequest: (_name, _toolArgs, requestId) => {
+        toolPermissionManager.rejectRequest(requestId);
+      },
+      showOutput: (output) => shown.push(output),
+    });
+
+    expect(shown.at(-1)).toBe("● Write(notes.txt) ✗ refused");
   });
 
   it("hands the child the user's refusal", async () => {
