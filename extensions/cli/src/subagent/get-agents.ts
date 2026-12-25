@@ -1,3 +1,5 @@
+import { subagentToolDescription } from "@nextcli/subagent";
+
 import { ModelService } from "../services/ModelService.js";
 import type { ModelServiceState } from "../services/types.js";
 
@@ -18,19 +20,12 @@ export function getSubagent(modelState: ModelServiceState, name: string) {
 export function generateSubagentToolDescription(
   modelState: ModelServiceState,
 ): string {
-  const agentList = ModelService.getSubagentModels(modelState)
-    .map(
-      (subagentModel) =>
-        `  - ${subagentModel.model.name}: ${subagentModel.model.chatOptions?.baseSystemMessage}`,
-    )
-    .join("\n");
-
-  // todo: refine this prompt later
-  return `Launch a specialized subagent to handle a specific task.
-
-Here are the available subagents:
-${agentList}
-`;
+  return subagentToolDescription(
+    ModelService.getSubagentModels(modelState).map(({ model }) => ({
+      name: model.name,
+      description: model.chatOptions?.baseSystemMessage ?? "",
+    })),
+  );
 }
 
 export function getAgentNames(modelState: ModelServiceState): string[] {

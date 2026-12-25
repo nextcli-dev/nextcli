@@ -5,6 +5,7 @@ import {
   type BaseLlmApi,
   buildModelControlFields,
 } from "@nextcli/openai-adapters";
+import type { SubagentUsage } from "@nextcli/subagent";
 import type {
   ChatCompletionCreateParamsStreaming,
   ChatCompletionTool,
@@ -58,16 +59,6 @@ export interface SubagentAsk {
   name: string;
   /** The run's Subagent call that started it */
   toolCallId: string;
-}
-
-/** What a subagent's model calls used */
-export interface SubagentUsage {
-  /** Model calls kept; a retry that was discarded isn't one */
-  calls: number;
-  promptTokens: number;
-  completionTokens: number;
-  /** US dollars, retries included */
-  cost: number;
 }
 
 /**

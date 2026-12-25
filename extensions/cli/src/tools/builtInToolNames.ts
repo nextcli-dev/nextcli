@@ -1,4 +1,5 @@
 import { CLI_ASK_QUESTION_TOOL_NAME } from "@nextcli/ask-question";
+import { CLI_SUBAGENT_TOOL_NAME } from "@nextcli/subagent";
 
 /**
  * Static list of built-in tool names.
@@ -21,7 +22,7 @@ export const BUILT_IN_TOOL_NAMES = [
   "Search",
   "SearchHistory",
   "Status",
-  "Subagent",
+  CLI_SUBAGENT_TOOL_NAME,
   "Skills",
   "UploadArtifact",
   "Diff",

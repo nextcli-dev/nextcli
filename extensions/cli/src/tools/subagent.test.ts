@@ -3,17 +3,17 @@ import * as os from "os";
 import * as path from "path";
 
 import type { Session } from "@nextcli/chat-contracts";
+import {
+  parseSubagentResult,
+  SUBAGENT_REPORT_MAX_CHARS,
+  SubagentStatus,
+} from "@nextcli/subagent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { serviceContainer } from "../services/ServiceContainer.js";
 import { getCurrentSession } from "../session.js";
 import { executeSubAgent, type SubAgentResult } from "../subagent/executor.js";
 import { getAgentNames, getSubagent } from "../subagent/get-agents.js";
-import {
-  parseSubagentResult,
-  SUBAGENT_REPORT_MAX_CHARS,
-  SubagentStatus,
-} from "../subagent/result.js";
 import { forgetSubagentRuns, subagentRuns } from "../subagent/usage.js";
 
 import { subagentTool } from "./subagent.js";

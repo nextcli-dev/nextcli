@@ -3,12 +3,10 @@ import * as path from "path";
 
 import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import { isValidSessionId, SESSION_ID_RULE } from "@nextcli/context";
+import type { SubagentStatus, SubagentUsage } from "@nextcli/subagent";
 
 import { getSessionDir } from "../session.js";
-import type { SubagentUsage } from "../stream/streamChatResponse.types.js";
 import { logger } from "../util/logger.js";
-
-import type { SubagentStatus } from "./result.js";
 
 /** What a subagent's transcript file holds */
 export interface SubagentTranscript {

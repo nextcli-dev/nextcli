@@ -62,6 +62,7 @@
     "@nextcli/local-state": "file:../../packages/local-state",
     "@nextcli/context": "file:../../packages/context",
     "@nextcli/snapshot": "file:../../packages/snapshot",
+    "@nextcli/subagent": "file:../../packages/subagent",
     "@nextcli/config-yaml": "file:../../packages/config-yaml",
     "@nextcli/fetch": "file:../../packages/fetch",
     "@nextcli/openai-adapters": "file:../../packages/openai-adapters",

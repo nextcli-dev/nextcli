@@ -1,6 +1,4 @@
-import type { SubagentUsage } from "../stream/streamChatResponse.types.js";
-
-import type { SubagentStatus } from "./result.js";
+import type { SubagentStatus, SubagentUsage } from "@nextcli/subagent";
 
 /** One finished subagent run, for the cost line and the run's usage */
 export interface SubagentRunUsage extends SubagentUsage {

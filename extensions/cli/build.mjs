@@ -93,6 +93,10 @@ try {
         __dirname,
         "../../packages/ask-question/dist/index.js",
       ),
+      "@nextcli/subagent": resolve(
+        __dirname,
+        "../../packages/subagent/dist/index.js",
+      ),
       "@nextcli/chat-contracts": resolve(
         __dirname,
         "../../packages/chat-contracts/dist/index.js",

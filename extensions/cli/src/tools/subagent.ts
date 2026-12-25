@@ -1,3 +1,9 @@
+import {
+  formatSubagentResult,
+  subagentNameDescription,
+  SubagentStatus,
+} from "@nextcli/subagent";
+
 import { serviceContainer } from "../services/ServiceContainer.js";
 import { ModelServiceState, SERVICE_NAMES } from "../services/types.js";
 import { getCurrentSession } from "../session.js";
@@ -8,7 +14,6 @@ import {
   getAgentNames as getSubagentNames,
 } from "../subagent/get-agents.js";
 import { SUBAGENT_TOOL_META } from "../subagent/index.js";
-import { formatSubagentResult, SubagentStatus } from "../subagent/result.js";
 import { writeSubagentTranscript } from "../subagent/transcript.js";
 import { recordSubagentRun } from "../subagent/usage.js";
 import { logger } from "../util/logger.js";
@@ -31,11 +36,9 @@ export const subagentTool = async (): Promise<Tool> => {
         ...SUBAGENT_TOOL_META.parameters.properties,
         subagent_name: {
           type: "string",
-          description: `The type of specialized agent to use for this task. Available agents: ${
-            modelServiceState
-              ? getSubagentNames(modelServiceState).join(", ")
-              : ""
-          }`,
+          description: subagentNameDescription(
+            modelServiceState ? getSubagentNames(modelServiceState) : [],
+          ),
         },
       },
     },

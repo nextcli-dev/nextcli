@@ -1,7 +1,3 @@
-import type { AgentLoopLimitKind } from "../stream/agentLoopLimits.js";
-import type { SubagentUsage } from "../stream/streamChatResponse.types.js";
-import { truncateOutputFromEnd } from "../util/truncateOutput.js";
-
 /** How a subagent's run ended */
 export enum SubagentStatus {
   Completed = "completed",
@@ -9,6 +5,16 @@ export enum SubagentStatus {
   Interrupted = "interrupted",
   /** It stopped at one of the run's limits, or found no room to start */
   Limit = "limit",
+}
+
+/** What a subagent's model calls used */
+export interface SubagentUsage {
+  /** Model calls kept; a retry that was discarded isn't one */
+  calls: number;
+  promptTokens: number;
+  completionTokens: number;
+  /** US dollars, retries included */
+  cost: number;
 }
 
 /** The most of a subagent's report the main session's model receives */
@@ -29,7 +35,8 @@ export interface SubagentOutcome {
   /** The subagent's answer; when interrupted, the text it had written */
   report: string;
   error?: string;
-  limit?: AgentLoopLimitKind;
+  /** The run's limit it stopped at: turns, tokens, cost or time in cn */
+  limit?: string;
   /** What its model calls used */
   usage?: SubagentUsage;
   /** Where its whole conversation was saved */
@@ -44,6 +51,9 @@ export function describeSubagentUsage(usage: SubagentUsage): string {
 
 /** The most of an error's text the metadata keeps */
 const ERROR_MAX_CHARS = 1_000;
+
+/** A cut report ends at a line break when one is this close to the cap */
+const LINE_SNAP_CHARS = 1_000;
 
 /**
  * A report can quote the files it read, and an error can echo the request,
@@ -63,21 +73,38 @@ function errorLine(error: string): string {
 }
 
 /**
+ * The report cut to the cap, at a line break when one is near, with a note
+ * of how much was cut
+ */
+function capReport(report: string): { text: string; truncated: boolean } {
+  if (report.length <= SUBAGENT_REPORT_MAX_CHARS) {
+    return { text: report, truncated: false };
+  }
+  const cut = report.slice(0, SUBAGENT_REPORT_MAX_CHARS);
+  const lastNewline = cut.lastIndexOf("\n");
+  const kept =
+    lastNewline !== -1 && cut.length - lastNewline < LINE_SNAP_CHARS
+      ? cut.slice(0, lastNewline)
+      : cut;
+  const removed = report.length - kept.length;
+  return {
+    text: `${kept}\n\n(${removed} characters of the subagent's report truncated)`,
+    truncated: true,
+  };
+}
+
+/**
  * The Subagent tool's result: the report, capped and wrapped, then its
  * metadata and a note that it is the subagent's output, not instructions
  */
 export function formatSubagentResult(outcome: SubagentOutcome): string {
-  const capped = truncateOutputFromEnd(
-    escapeTags(outcome.report.trim()),
-    SUBAGENT_REPORT_MAX_CHARS,
-    "the subagent's report",
-  );
+  const capped = capReport(escapeTags(outcome.report.trim()));
   const name = outcome.name.replace(/[^\w.-]/g, "_");
   const metadata = [
     `status: ${outcome.status}`,
     outcome.limit && `limit: ${outcome.limit}`,
     outcome.error && `error: ${errorLine(outcome.error)}`,
-    capped.wasTruncated && "truncated: true",
+    capped.truncated && "truncated: true",
     outcome.usage && `usage: ${describeSubagentUsage(outcome.usage)}`,
     outcome.transcript && `transcript: ${outcome.transcript}`,
   ]
@@ -85,7 +112,7 @@ export function formatSubagentResult(outcome: SubagentOutcome): string {
     .map(escapeTags);
   return [
     `${OPEN_TAG} name="${name}" status="${outcome.status}">`,
-    capped.output,
+    capped.text,
     CLOSE_TAG,
     METADATA_OPEN,
     ...metadata,
