@@ -654,4 +654,90 @@ describe("E2E: headless subagent", () => {
     expect(result.stdout).toContain("PARENT-ANSWER");
     expect(result.exitCode).toBe(0);
   }, 40000);
+  it("saves the subagent's transcript, tags its calls on the trace and reports what it used", async () => {
+    const parentBodies: RequestBody[] = [];
+    const childBodies: RequestBody[] = [];
+    const traceDir = path.join(context.testDir, "traces");
+
+    mockServer = await startMockModel(context, (body) => {
+      if (firstUserText(body).includes(CHILD_TASK)) {
+        childBodies.push(body);
+        return childBodies.length === 1
+          ? toolCallChunk("call_c", "Read", { filepath: "b.txt" })
+          : contentChunk("CHILD-ANSWER");
+      }
+      parentBodies.push(body);
+      return parentBodies.length === 1
+        ? toolCallChunk("call_1", "Subagent", subagentArgs(CHILD_TASK))
+        : contentChunk('{"answer":"PARENT-ANSWER"}');
+    });
+
+    const result = await runCLI(context, {
+      args: [
+        "-p",
+        "--beta-subagent-tool",
+        "--allow",
+        "Subagent",
+        "--format",
+        "json",
+        "--config",
+        context.configPath!,
+        PARENT_PROMPT,
+      ],
+      timeout: 30000,
+      env: { NEXTCLI_TRACE: "basic", NEXTCLI_TRACE_DIR: traceDir },
+    });
+
+    expect(result.exitCode).toBe(0);
+    // Each request used 10 input and 20 output tokens; the child made two
+    const subagentResult = text(toolMessages(parentBodies[1])[0].content);
+    expect(subagentResult).toContain(
+      "usage: 2 calls, 20 input tokens, 40 output tokens",
+    );
+    const summary = JSON.parse(result.stderr.trim().split("\n").pop()!);
+    expect(summary.usage.subagents).toEqual([
+      {
+        name: "reader",
+        toolCallId: "call_1",
+        status: "completed",
+        calls: 2,
+        promptTokens: 20,
+        completionTokens: 40,
+        cost: expect.any(Number),
+      },
+    ]);
+
+    // The whole conversation, next to the session, out of the session list
+    const transcriptPath = /transcript: (.+)/.exec(subagentResult)?.[1];
+    const sessions = path.join(context.testDir, ".continue", "sessions");
+    expect(path.dirname(path.dirname(transcriptPath!))).toBe(sessions);
+    expect(path.basename(transcriptPath!)).toBe("call_1.json");
+    const saved = JSON.parse(await fs.readFile(transcriptPath!, "utf-8"));
+    expect(saved).toMatchObject({ name: "reader", status: "completed" });
+    expect(saved.systemMessage).toContain(CHILD_SYSTEM_MESSAGE);
+    expect(JSON.stringify(saved.history)).toContain("CONTENT-OF-B");
+    expect(JSON.stringify(saved.history)).toContain("CHILD-ANSWER");
+    const listed = JSON.parse(
+      await fs.readFile(path.join(sessions, "sessions.json"), "utf-8"),
+    );
+    expect(JSON.stringify(listed)).not.toContain("call_1");
+
+    // The child's two calls name it on the trace; the parent's two don't
+    const [traceFile] = (await fs.readdir(traceDir)).filter((name) =>
+      name.endsWith(".jsonl"),
+    );
+    const requests = (
+      await fs.readFile(path.join(traceDir, traceFile!), "utf-8")
+    )
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line))
+      .filter((event) => event.name === "llm.request");
+    expect(requests.map((event) => event.attrs.subagent)).toEqual([
+      undefined,
+      { name: "reader", toolCallId: "call_1" },
+      { name: "reader", toolCallId: "call_1" },
+      undefined,
+    ]);
+  }, 40000);
 });

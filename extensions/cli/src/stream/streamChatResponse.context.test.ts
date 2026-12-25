@@ -101,7 +101,7 @@ describe("request context on the trace", () => {
     );
   });
 
-  it("keeps the main session's last response through a subagent's call", () => {
+  it("tags a subagent's calls, adds them up for it, and keeps the main session's last response", () => {
     clearLastResponseUsage();
     const base = {
       requestStartTime: 0,
@@ -116,22 +116,41 @@ describe("request context on the trace", () => {
       fullUsage: { prompt_tokens: 12, completion_tokens: 4 },
     });
     traceEvent.mockClear();
+    const subagent = {
+      name: "reader",
+      toolCallId: "call_1",
+      usage: { calls: 0, promptTokens: 0, completionTokens: 0, cost: 0 },
+    };
 
+    // A retry that was discarded, then the kept call
     recordStreamTelemetry({
       ...base,
+      fullUsage: { prompt_tokens: 100, completion_tokens: 5 },
+      subagent,
+      call: { discarded: true },
+    });
+    const cost = recordStreamTelemetry({
+      ...base,
       fullUsage: { prompt_tokens: 900, completion_tokens: 50 },
-      subagent: true,
+      subagent,
     });
 
     // The status bar and /context show the main session's request
     expect(getLastResponseUsage()).toEqual(
       expect.objectContaining({ promptTokens: 12, completionTokens: 4 }),
     );
-    // Not traced as a compaction summary
-    expect(traceEvent).toHaveBeenCalledWith(
-      "llm.request",
-      expect.not.objectContaining({ purpose: "summary" }),
-      expect.any(Object),
-    );
+    // One call kept; both priced
+    expect(subagent.usage).toMatchObject({
+      calls: 1,
+      promptTokens: 1000,
+      completionTokens: 55,
+    });
+    expect(subagent.usage.cost).toBeGreaterThan(cost);
+    // Both trace records name the subagent; neither is a compaction summary
+    for (const [, attrs] of traceEvent.mock.calls) {
+      expect(attrs.subagent).toEqual({ name: "reader", toolCallId: "call_1" });
+      expect(attrs.purpose).toBeUndefined();
+    }
+    expect(traceEvent).toHaveBeenCalledTimes(2);
   });
 });

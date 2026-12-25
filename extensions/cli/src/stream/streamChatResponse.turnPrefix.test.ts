@@ -14,6 +14,7 @@ import {
   resetAgentLoopLimits,
 } from "./agentLoopLimits.js";
 import { getRequestTools, handleToolCalls } from "./handleToolCalls.js";
+import type { ChildRun } from "./runHistory.js";
 import { streamChatResponse } from "./streamChatResponse.js";
 
 vi.mock("../compaction.js", () => ({
@@ -355,6 +356,42 @@ describe("streamChatResponse - the request prefix of a turn", () => {
     expect(last?.role).toBe("user");
     expect(isWrapUpMessage(String(last?.content))).toBe(true);
     expect(JSON.stringify(sent[0])).toContain("Summarize");
+  });
+
+  it("records a subagent's answer and the history it went on with after a compaction", async () => {
+    const given = convertToUnifiedHistory([
+      { role: "user", content: "CHILD-TASK" },
+    ]);
+    const compacted = convertToUnifiedHistory([
+      { role: "assistant", content: "SUMMARY" },
+    ]);
+    const { handlePreApiCompaction } = await import(
+      "./streamChatResponse.compactionHelpers.js"
+    );
+    vi.mocked(handlePreApiCompaction).mockImplementationOnce(async () => ({
+      chatHistory: compacted,
+      wasCompacted: true,
+    }));
+    const child: ChildRun = { systemMessage: "Child system" };
+
+    await streamChatResponse(
+      given,
+      model,
+      llmApi,
+      {
+        signal: { aborted: false },
+        abort: vi.fn(),
+      } as unknown as AbortController,
+      undefined,
+      false,
+      undefined,
+      undefined,
+      child,
+    );
+
+    // Three tool rounds, then the answer
+    expect(child.answer).toBe("Done");
+    expect(child.history).toBe(compacted);
   });
 
   // Its calls count with the run's: here the run made three, so the

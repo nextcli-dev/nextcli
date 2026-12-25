@@ -1,5 +1,7 @@
 import { getSessionUsage } from "../session.js";
 
+import type { SubagentCall } from "./streamChatResponse.types.js";
+
 /**
  * Limits that stop a runaway agent loop (#12702, #12853).
  * Configured once from CLI flags; streamChatResponse and handleToolCalls read them.
@@ -329,6 +331,11 @@ export interface SubagentRun {
   parentBudget?: AgentLoopBudget;
   /** Set when the subagent's run ended at one of the limits */
   limitReached?: AgentLoopLimitKind;
+  /**
+   * The Subagent call it runs for: its calls, and the summaries that compact
+   * its history, are tagged and summed on it
+   */
+  call?: SubagentCall;
 }
 
 /** Tracks one streamChatResponse run against the configured limits */
@@ -354,6 +361,11 @@ export class AgentLoopBudget {
       this.parent?.usageAtStart ??
       (this.tracksUsage ? takeUsageSnapshot() : undefined);
     this.calls = this.parent?.calls ?? { count: 0 };
+  }
+
+  /** The Subagent call this run is for, when it is a subagent's */
+  get subagentCall(): SubagentCall | undefined {
+    return this.subagent?.call;
   }
 
   private readonly limits = getAgentLoopLimits();

@@ -9,6 +9,8 @@ import {
 } from "../subagent/get-agents.js";
 import { SUBAGENT_TOOL_META } from "../subagent/index.js";
 import { formatSubagentResult, SubagentStatus } from "../subagent/result.js";
+import { writeSubagentTranscript } from "../subagent/transcript.js";
+import { recordSubagentRun } from "../subagent/usage.js";
 import { logger } from "../util/logger.js";
 
 import { Tool, ToolRunContext } from "./types.js";
@@ -84,7 +86,7 @@ export const subagentTool = async (): Promise<Tool> => {
         stop();
       }
 
-      // Execute subagent with output streaming
+      const startedAt = new Date().toISOString();
       const result = await executeSubAgent({
         agent,
         prompt,
@@ -107,13 +109,37 @@ export const subagentTool = async (): Promise<Tool> => {
           : result.success
             ? SubagentStatus.Completed
             : SubagentStatus.Failed;
+      const name = agent.model.name;
+      const toolCallId = context?.toolCallId ?? "";
+
+      // Saved in every mode, after an interrupt or a failure too
+      const transcript = writeSubagentTranscript({
+        name,
+        toolCallId,
+        parentSessionId,
+        status,
+        error: result.error,
+        startedAt,
+        endedAt: new Date().toISOString(),
+        usage: result.usage,
+        ...result.transcript,
+      });
+      recordSubagentRun({
+        name,
+        toolCallId,
+        parentSessionId,
+        status,
+        ...result.usage,
+      });
 
       return formatSubagentResult({
-        name: agent.model.name,
+        name,
         status,
         report: result.response,
         error: result.error,
         limit: result.limitReached,
+        usage: result.usage,
+        transcript,
       });
     },
   };

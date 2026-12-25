@@ -64,3 +64,42 @@ describe("session files", () => {
     expect(withoutPrompts("not-an-array" as any)).toEqual([]);
   });
 });
+
+describe("deleting a session", () => {
+  it("removes its file, its journal and its subagent transcripts, and leaves other sessions", () => {
+    const folder = tempHome();
+    const paths = {
+      folder: () => folder,
+      file: (id: string) => path.join(folder, `${id}.json`),
+      journal: (id: string) => path.join(folder, `${id}.jsonl`),
+      listFile: () => {
+        const list = path.join(folder, "sessions.json");
+        if (!fs.existsSync(list)) {
+          fs.writeFileSync(list, "[]");
+        }
+        return list;
+      },
+    };
+    const manager = new HistoryManager(paths);
+    for (const sessionId of ["gone", "kept"]) {
+      manager.save({
+        sessionId,
+        title: sessionId,
+        workspaceDirectory: "/workspace",
+        history: [{ message: { role: "user", content: "hello" } }],
+      });
+      const transcripts = path.join(folder, `${sessionId}.subagents`);
+      fs.mkdirSync(transcripts);
+      fs.writeFileSync(path.join(transcripts, "call_1.json"), "{}");
+    }
+
+    manager.delete("gone");
+
+    expect(fs.readdirSync(folder).sort()).toEqual([
+      "kept.json",
+      "kept.jsonl",
+      "kept.subagents",
+      "sessions.json",
+    ]);
+  });
+});

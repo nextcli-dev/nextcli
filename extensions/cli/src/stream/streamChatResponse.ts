@@ -180,6 +180,7 @@ export async function processStreamingResponse(
     estimateInputTokens: () => validation.inputTokens ?? 0,
     summary: options.isCompacting,
     preparation: options.preparation,
+    subagent: options.subagent,
   });
 
   let callEnd: CallEnd = {};
@@ -461,7 +462,8 @@ async function runAgentLoop(
             isCompacting,
             checkpoint: checkpointRun.state,
             preparation: summary?.preparation,
-            subagent: !!child,
+            // A summary of a subagent's history counts as the subagent's
+            subagent: child?.call ?? summary?.runBudget?.subagentCall,
           }),
         );
       // A run's last call has no tools and no thinking: it is the last call
@@ -505,7 +507,7 @@ async function runAgentLoop(
         });
       }
       const { content, toolCalls, shouldContinue, usage, reasoning } =
-        recordChildResponse(response, child);
+        recordChildResponse(response, child, chatHistory);
 
       if (abortController?.signal.aborted) {
         return finalResponse || content || fullResponse;

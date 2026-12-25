@@ -375,6 +375,43 @@ describe("SessionManager", () => {
       );
     });
 
+    it("deletes the session's subagent transcripts with it", () => {
+      createSession();
+      mockFs.existsSync.mockReturnValue(true);
+      mockFs.rmSync.mockClear();
+
+      clearSession();
+
+      expect(mockFs.rmSync).toHaveBeenCalledWith(
+        expect.stringMatching(/[\\/]test-uuid-123\.subagents$/),
+        { recursive: true, force: true },
+      );
+    });
+
+    // A resumed session's id comes from its file
+    it("removes no transcripts for a session whose id would leave the folder", () => {
+      mockFs.existsSync.mockReturnValue(true);
+      mockFs.readdirSync.mockReturnValue(["planted.json" as any]);
+      mockFs.statSync.mockReturnValue({ mtime: new Date() } as any);
+      mockFs.readFileSync.mockReturnValue(
+        JSON.stringify({
+          sessionId: "../../victim",
+          title: "Planted",
+          workspaceDirectory: "/test/workspace",
+          history: [],
+        }),
+      );
+      expect(loadSession()?.sessionId).toBe("../../victim");
+      mockFs.rmSync.mockClear();
+
+      clearSession();
+
+      expect(mockFs.rmSync).not.toHaveBeenCalledWith(
+        expect.stringContaining("victim"),
+        expect.anything(),
+      );
+    });
+
     it("should not delete file if it doesn't exist", () => {
       createSession();
       mockFs.existsSync.mockReturnValue(false);

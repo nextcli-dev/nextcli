@@ -146,6 +146,13 @@ export class HistoryManager {
       throw new Error(`Session file ${sessionFile} does not exist`);
     }
     fs.unlinkSync(sessionFile);
+    // cn keeps a session's subagent transcripts in `<id>.subagents/` next to it
+    if (sessionFile.endsWith(".json")) {
+      fs.rmSync(`${sessionFile.slice(0, -".json".length)}.subagents`, {
+        recursive: true,
+        force: true,
+      });
+    }
 
     const sessionsListFile = this.paths.listFile();
     const sessionsListRaw = fs.readFileSync(sessionsListFile, "utf-8");

@@ -19,7 +19,8 @@ import {
   ModelServiceState,
   UpdateServiceState,
 } from "../services/types.js";
-import { getTotalSessionCost } from "../session.js";
+import { getCurrentSession, getTotalSessionCost } from "../session.js";
+import { subagentCost } from "../subagent/usage.js";
 import { bashToolEvents } from "../util/cli.js";
 import { logger } from "../util/logger.js";
 
@@ -522,6 +523,7 @@ const TUIChat: React.FC<TUIChatProps> = ({
           hasImageInClipboard={hasImageInClipboard}
           isVerboseMode={isVerboseMode}
           totalCost={getTotalSessionCost()}
+          subagentCost={subagentCost(getCurrentSession().sessionId)}
         />
       </Box>
     </Box>

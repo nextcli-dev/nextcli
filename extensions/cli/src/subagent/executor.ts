@@ -15,6 +15,8 @@ import { streamChatResponse } from "../stream/streamChatResponse.js";
 import type {
   StreamCallbacks,
   SubagentAsk,
+  SubagentCall,
+  SubagentUsage,
 } from "../stream/streamChatResponse.types.js";
 import { outputCapMessage } from "../stream/turnContinuation.js";
 import { logger } from "../util/logger.js";
@@ -54,6 +56,10 @@ export interface SubAgentResult {
   interrupted?: boolean;
   /** The child's run ended at the run's limit, or found no room to start */
   limitReached?: AgentLoopLimitKind;
+  /** What the child's model calls used */
+  usage: SubagentUsage;
+  /** The child's prompt and conversation, for its transcript */
+  transcript: { systemMessage: string; history: ChatHistoryItem[] };
 }
 
 /**
@@ -80,6 +86,22 @@ async function buildAgentSystemMessage(
 }
 
 /**
+ * Every item of the child's conversation. Its loop adds to the history it is
+ * given in place, until a compaction replaces it: the items from then on, the
+ * summary first, are in the loop's latest history.
+ */
+function wholeHistory(
+  given: ChatHistoryItem[],
+  latest: ChatHistoryItem[] | undefined,
+): ChatHistoryItem[] {
+  if (!latest || latest === given) {
+    return given;
+  }
+  const kept = new Set(given);
+  return [...given, ...latest.filter((item) => !kept.has(item))];
+}
+
+/**
  * Execute a subagent in a child session
  */
 export async function executeSubAgent(
@@ -94,6 +116,33 @@ export async function executeSubAgent(
     onPermissionRequest,
     toolCallId,
   } = options;
+
+  // Its model calls are tagged with the Subagent call and add up on it
+  const call: SubagentCall = {
+    name: subAgent.model?.name ?? "",
+    toolCallId: toolCallId ?? "",
+    usage: { calls: 0, promptTokens: 0, completionTokens: 0, cost: 0 },
+  };
+  const chatHistory = [
+    {
+      message: {
+        role: "user",
+        content: prompt,
+      },
+      contextItems: [],
+    },
+  ] as ChatHistoryItem[];
+  let child: ChildRun | undefined;
+  const ended = (
+    result: Omit<SubAgentResult, "usage" | "transcript">,
+  ): SubAgentResult => ({
+    ...result,
+    usage: call.usage,
+    transcript: {
+      systemMessage: child?.systemMessage ?? "",
+      history: wholeHistory(chatHistory, child?.history),
+    },
+  });
 
   try {
     logger.debug("Starting subagent execution", {
@@ -137,20 +186,11 @@ export async function executeSubAgent(
 
     // The child runs on its own history and system prompt: nothing it does
     // reaches the main session's history service
-    const child: ChildRun = {
+    child = {
       systemMessage: await buildAgentSystemMessage(subAgent),
       parentBudget,
+      call,
     };
-
-    const chatHistory = [
-      {
-        message: {
-          role: "user",
-          content: prompt,
-        },
-        contextItems: [],
-      },
-    ] as ChatHistoryItem[];
 
     // Shown under the Subagent call while the child runs
     const progress = new SubagentProgress();
@@ -200,7 +240,11 @@ export async function executeSubAgent(
     // An interrupted stream returns what the child had written so far
     if (abortController.signal.aborted) {
       logger.debug("Subagent execution interrupted", { agent: model?.name });
-      return { success: false, response: answer ?? "", interrupted: true };
+      return ended({
+        success: false,
+        response: answer ?? "",
+        interrupted: true,
+      });
     }
 
     // Its loop asked once more when the answer was empty
@@ -212,28 +256,28 @@ export async function executeSubAgent(
     });
 
     if (!response.trim() && !child.limitReached) {
-      return {
+      return ended({
         success: false,
         response: "",
         // Its own calls: a summary may have run since it was cut off
         error:
           outputCapMessage(child.callEnds ?? []) ??
           "The subagent ended without an answer.",
-      };
+      });
     }
 
-    return {
+    return ended({
       success: true,
       response,
       limitReached: child.limitReached,
-    };
+    });
   } catch (error: any) {
     logger.error("Subagent execution failed", {
       agent: subAgent.model?.name,
       error: error.message,
     });
 
-    return {
+    return ended({
       success: false,
       response: "",
       error: error.message,
@@ -241,6 +285,6 @@ export async function executeSubAgent(
       // The run was past its limit: no call was left for the child
       limitReached:
         error instanceof AgentLoopLimitError ? error.limit : undefined,
-    };
+    });
   }
 }

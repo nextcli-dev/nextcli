@@ -1,4 +1,8 @@
-import type { ToolCallState, ToolStatus } from "@nextcli/chat-contracts";
+import type {
+  ChatHistoryItem,
+  ToolCallState,
+  ToolStatus,
+} from "@nextcli/chat-contracts";
 
 import { services } from "../services/index.js";
 
@@ -23,18 +27,22 @@ export interface ChildRun extends SubagentRun {
    * and the main session's calls are not among them.
    */
   callEnds?: CallEnd[];
+  /** The child's conversation as of its latest response, for its transcript */
+  history?: ChatHistoryItem[];
 }
 
 /**
- * Notes a model response on the child's run and returns it. A child's loop
- * ends at an answer, a limit's final call or an interrupt, so its last
- * response is its answer.
+ * Notes a model response on the child's run, with the conversation it
+ * continues, and returns it. A child's loop ends at an answer, a limit's
+ * final call or an interrupt, so its last response is its answer. The loop
+ * adds that response and its tool results to the same history in place.
  */
 export function recordChildResponse<
   T extends { content: string; finishReason?: string; outputTokens?: number },
->(response: T, child?: ChildRun): T {
+>(response: T, child: ChildRun | undefined, chatHistory: ChatHistoryItem[]): T {
   if (child) {
     child.answer = response.content;
+    child.history = chatHistory;
     const { finishReason, outputTokens } = response;
     child.callEnds = [
       { finishReason, outputTokens },

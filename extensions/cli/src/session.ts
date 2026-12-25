@@ -9,6 +9,7 @@ import type {
   SessionUsage,
   Usage,
 } from "@nextcli/chat-contracts";
+import { isValidSessionId } from "@nextcli/context";
 import { v4 as uuidv4 } from "uuid";
 
 import { DEFAULT_SESSION_TITLE } from "./constants/session.js";
@@ -370,6 +371,14 @@ export function clearSession(): void {
       );
       if (fs.existsSync(sessionFilePath)) {
         fs.unlinkSync(sessionFilePath);
+      }
+      // Its subagents' transcripts, next to it. The id can come from a
+      // resumed session's file: `../x` must not leave the folder.
+      if (isValidSessionId(manager.getSessionId())) {
+        fs.rmSync(
+          path.join(getSessionDir(), `${manager.getSessionId()}.subagents`),
+          { recursive: true, force: true },
+        );
       }
       manager.clear();
     }

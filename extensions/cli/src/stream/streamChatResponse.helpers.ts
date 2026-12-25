@@ -72,6 +72,7 @@ import {
 import {
   getCompletionOptions,
   StreamCallbacks,
+  type SubagentCall,
 } from "./streamChatResponse.types.js";
 
 export interface ToolResultWithStatus extends ChatCompletionToolMessageParam {
@@ -723,10 +724,11 @@ export function recordStreamTelemetry(options: {
    */
   skipLastUsage?: boolean;
   /**
-   * A subagent's call. Its usage is not the main session's last response,
-   * which the status bar and /context read.
+   * A subagent's call: tagged on the trace and added to its usage. Its usage
+   * is not the main session's last response, which the status bar and
+   * /context read.
    */
-  subagent?: boolean;
+  subagent?: SubagentCall;
   /** What only the caller knows, for the "Model call" log line and trace */
   call: {
     finishReason?: string;
@@ -807,6 +809,9 @@ export function recordStreamTelemetry(options: {
 
   telemetryService.recordCost(cost, model.model);
   trackSessionUsage(cost, usage);
+  if (options.subagent) {
+    addSubagentUsage(options.subagent, usage, cost, !options.call.discarded);
+  }
   if (options.call.preparation) {
     recordBackgroundUsage({
       tokens: usage.promptTokens + usage.completionTokens,
@@ -843,6 +848,7 @@ export function recordStreamTelemetry(options: {
     prefix: options.prefix,
     // A compaction's summary call, told apart from the conversation's own
     purpose: options.skipLastUsage ? "summary" : undefined,
+    subagent: subagentTag(options.subagent),
     ...options.call,
   };
   writeCallRecord(
@@ -880,6 +886,24 @@ export function priceAbortedPreparation(options: {
   });
 }
 
+/** Which subagent made a call, on its log line and trace record */
+function subagentTag(subagent: SubagentCall | undefined) {
+  return subagent && { name: subagent.name, toolCallId: subagent.toolCallId };
+}
+
+/** Adds a subagent's call to what its run used */
+function addSubagentUsage(
+  subagent: SubagentCall,
+  usage: Usage,
+  cost: number,
+  kept: boolean,
+): void {
+  subagent.usage.calls += kept ? 1 : 0;
+  subagent.usage.promptTokens += usage.promptTokens;
+  subagent.usage.completionTokens += usage.completionTokens;
+  subagent.usage.cost += cost;
+}
+
 /** One record per model call attempt: a cn.log line at verbose, and the trace */
 function writeCallRecord(
   attrs: Record<string, unknown>,
@@ -909,6 +933,8 @@ export function recordFailedCall(options: {
   summary?: boolean;
   /** A checkpoint preparation's summary call: its id */
   preparation?: string;
+  /** A subagent's call, tagged with it */
+  subagent?: SubagentCall;
 }): void {
   const { model, requestStartTime, aborted } = options;
   const durationMs = Date.now() - requestStartTime;
@@ -927,6 +953,7 @@ export function recordFailedCall(options: {
       prefix: options.prefix,
       purpose: options.summary ? "summary" : undefined,
       preparation: options.preparation,
+      subagent: subagentTag(options.subagent),
     },
     { ts: requestStartTime, dur: durationMs },
     options.context,

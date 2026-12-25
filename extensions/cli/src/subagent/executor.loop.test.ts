@@ -249,4 +249,46 @@ describe("a subagent through the agent loop", () => {
     // The status bar and /context show the main session's request
     expect(getLastResponseUsage()).toEqual(parent);
   });
+
+  // Children compact: the summary is part of what the child spent
+  it("counts a summary of the child's history in the child's usage", async () => {
+    replies = [
+      // The summary
+      {
+        delta: { content: "a summary" },
+        finishReason: "stop",
+        usage: { prompt_tokens: 500, completion_tokens: 60 },
+      },
+      {
+        delta: { content: "CHILD-ANSWER" },
+        finishReason: "stop",
+        usage: { prompt_tokens: 100, completion_tokens: 20 },
+      },
+    ];
+    // As the compaction request sends it: with the compacting run's budget
+    vi.mocked(handlePreApiCompaction).mockImplementationOnce(
+      async (chatHistory, compaction) => {
+        await streamChatResponse(
+          chatHistory,
+          model,
+          llmApi,
+          new AbortController(),
+          { onContent: () => {} },
+          true,
+          undefined,
+          { systemMessage: "BASE", tools: [], runBudget: compaction.budget },
+        );
+        return { chatHistory, wasCompacted: false };
+      },
+    );
+
+    const result = await runChild();
+
+    expect(replies).toEqual([]);
+    expect(result).toMatchObject({
+      success: true,
+      response: "CHILD-ANSWER",
+      usage: { calls: 2, promptTokens: 600, completionTokens: 80 },
+    });
+  });
 });
