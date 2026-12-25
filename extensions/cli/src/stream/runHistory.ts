@@ -7,7 +7,6 @@ import type {
 import { services } from "../services/index.js";
 
 import type { SubagentRun } from "./agentLoopLimits.js";
-import type { SubagentCall } from "./streamChatResponse.types.js";
 import type { CallEnd } from "./turnContinuation.js";
 
 /**
@@ -30,8 +29,6 @@ export interface ChildRun extends SubagentRun {
   callEnds?: CallEnd[];
   /** The child's conversation as of its latest response, for its transcript */
   history?: ChatHistoryItem[];
-  /** The Subagent call it runs for: its calls are tagged and summed on it */
-  call?: SubagentCall;
 }
 
 /**

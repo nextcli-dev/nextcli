@@ -30,9 +30,24 @@ describe("BottomStatusBar cost", () => {
     totalCost: 0.5,
   };
 
+  // Outside a git repository the bar shows the working directory
   it("shows what the session's subagents spent of the cost", () => {
     const { lastFrame } = render(
-      <BottomStatusBar {...props} subagentCost={0.2} />,
+      <BottomStatusBar {...props} remoteUrl="/a/b" subagentCost={0.2} />,
+    );
+
+    expect(lastFrame()).toContain("Cost: $0.5000 (subagents $0.2000)");
+  });
+
+  // As on the macOS runner, whose working directory takes half the row: the
+  // cost line wrapped
+  it("keeps the cost on one line when the row is full", () => {
+    const { lastFrame } = render(
+      <BottomStatusBar
+        {...props}
+        remoteUrl="/Users/runner/work/nextcli/nextcli/extensions/cli"
+        subagentCost={0.2}
+      />,
     );
 
     expect(lastFrame()).toContain("Cost: $0.5000 (subagents $0.2000)");
@@ -40,7 +55,7 @@ describe("BottomStatusBar cost", () => {
 
   it("shows the cost alone when no subagent ran", () => {
     const { lastFrame } = render(
-      <BottomStatusBar {...props} subagentCost={0} />,
+      <BottomStatusBar {...props} remoteUrl="/a/b" subagentCost={0} />,
     );
 
     expect(lastFrame()).toContain("Cost: $0.5000");

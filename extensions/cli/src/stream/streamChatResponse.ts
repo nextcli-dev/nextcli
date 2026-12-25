@@ -462,7 +462,8 @@ async function runAgentLoop(
             isCompacting,
             checkpoint: checkpointRun.state,
             preparation: summary?.preparation,
-            subagent: child?.call,
+            // A summary of a subagent's history counts as the subagent's
+            subagent: child?.call ?? summary?.runBudget?.subagentCall,
           }),
         );
       // A run's last call has no tools and no thinking: it is the last call

@@ -2,9 +2,11 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 
+import type { Session } from "@nextcli/chat-contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { serviceContainer } from "../services/ServiceContainer.js";
+import { getCurrentSession } from "../session.js";
 import { executeSubAgent, type SubAgentResult } from "../subagent/executor.js";
 import { getAgentNames, getSubagent } from "../subagent/get-agents.js";
 import {
@@ -333,6 +335,31 @@ describe("subagentTool", () => {
       expect(fs.readdirSync(sessionDir.path)).toEqual([
         "parent-session-id.subagents",
       ]);
+    });
+
+    // A resumed session's id comes from its file
+    it("saves no transcript for a session whose id would leave the folder", async () => {
+      const escaped = `${path.basename(sessionDir.path)}-escaped`;
+      const outside = path.join(
+        path.dirname(sessionDir.path),
+        `${escaped}.subagents`,
+      );
+      vi.mocked(getCurrentSession).mockReturnValueOnce({
+        sessionId: `../${escaped}`,
+      } as Session);
+      try {
+        const output = await run(childResult());
+
+        expect(fs.existsSync(outside)).toBe(false);
+        expect(fs.readdirSync(sessionDir.path)).toEqual([]);
+        expect(parseSubagentResult(output)).toMatchObject({
+          status: SubagentStatus.Completed,
+          text: "subagent-output",
+        });
+        expect(output).not.toContain("transcript:");
+      } finally {
+        fs.rmSync(outside, { recursive: true, force: true });
+      }
     });
 
     it("returns the result without a transcript when it can't be saved", async () => {

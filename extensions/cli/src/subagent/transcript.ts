@@ -2,6 +2,7 @@ import * as fs from "fs";
 import * as path from "path";
 
 import type { ChatHistoryItem } from "@nextcli/chat-contracts";
+import { isValidSessionId, SESSION_ID_RULE } from "@nextcli/context";
 
 import { getSessionDir } from "../session.js";
 import type { SubagentUsage } from "../stream/streamChatResponse.types.js";
@@ -30,6 +31,13 @@ export interface SubagentTranscript {
  * the session folder's own `.json` and `.jsonl` files.
  */
 export function subagentTranscriptsDir(sessionId: string): string {
+  // A resumed session's id comes from its file: `../x` must not leave the
+  // folder
+  if (!isValidSessionId(sessionId)) {
+    throw new Error(
+      `Invalid session id ${JSON.stringify(sessionId)}: ${SESSION_ID_RULE}`,
+    );
+  }
   return path.join(getSessionDir(), `${sessionId}.subagents`);
 }
 
