@@ -157,8 +157,9 @@ export async function executeSubAgent(
     }
 
     // The child runs under the main session's permissions, read for each
-    // request so a mode switch applies, minus the tools a child never gets
-    // (SUBAGENT_CHILD_EXCLUDED_TOOLS says why for each).
+    // request so a mode switch applies, without the tools a child never gets
+    // (SUBAGENT_CHILD_EXCLUDED_TOOLS says why for each). The checker excludes
+    // those whatever the policies say.
     // They are passed down its stream, not written over the main session's.
     const childPermissions = async (): Promise<ToolPermissions> => {
       const parent = await readSessionPermissions();
@@ -168,13 +169,7 @@ export async function executeSubAgent(
         // prompt, as in an unattended run, a call that needs approval is
         // refused.
         unattended: !!parent.unattended || !onPermissionRequest,
-        policies: [
-          ...SUBAGENT_CHILD_EXCLUDED_TOOLS.map((tool) => ({
-            tool,
-            permission: "exclude" as const,
-          })),
-          ...parent.policies,
-        ],
+        childTools: { never: SUBAGENT_CHILD_EXCLUDED_TOOLS },
       };
     };
 

@@ -10,6 +10,7 @@ import { setProjectConfigDir } from "../projectConfigDir.js";
 
 import {
   checkToolPermission,
+  isToolOffered,
   matchesArguments,
   matchesToolPattern,
 } from "./permissionChecker.js";
@@ -1175,5 +1176,51 @@ describe("confineReads", () => {
     expect(
       check("Write", { filepath: key, content: "x" }).outsideWorkingDirectory,
     ).toBeUndefined();
+  });
+});
+
+describe("a subagent's ceiling", () => {
+  // Every tool allowed first, as auto mode or an --allow could
+  const child: ToolPermissions = {
+    policies: [{ tool: "*", permission: "allow" }],
+    childTools: { never: ["Exit", "Subagent"] },
+  };
+
+  it("excludes a tool it never gets, whatever the policies allow first", () => {
+    for (const name of ["Exit", "Subagent"]) {
+      expect(checkToolPermission({ name, arguments: {} }, child)).toEqual({
+        permission: "exclude",
+        matchedPolicy: child.policies[0],
+      });
+      expect(isToolOffered(name, child, false)).toBe(false);
+    }
+    // An allow for some arguments offers a tool before its whole check
+    const scoped: ToolPermissions = {
+      ...child,
+      policies: [
+        {
+          tool: "Subagent",
+          permission: "allow",
+          argumentMatches: { subagent_name: "reader" },
+        },
+      ],
+    };
+    expect(isToolOffered("Subagent", scoped, false)).toBe(false);
+  });
+
+  it("leaves the other tools to the policies", () => {
+    expect(
+      checkToolPermission(
+        { name: "Read", arguments: { filepath: "a.ts" } },
+        child,
+      ).permission,
+    ).toBe("allow");
+    expect(isToolOffered("Read", child, false)).toBe(true);
+    expect(
+      checkToolPermission(
+        { name: "Read", arguments: {} },
+        { ...child, policies: [{ tool: "Read", permission: "exclude" }] },
+      ).permission,
+    ).toBe("exclude");
   });
 });

@@ -39,6 +39,11 @@ export interface ToolPermissions {
    * the policies say (see readsOutsideWorkingDirectory).
    */
   confineReads?: boolean;
+  /**
+   * A subagent's tools: one in `never` is excluded whatever the policies say
+   * (SUBAGENT_CHILD_EXCLUDED_TOOLS)
+   */
+  childTools?: { never: readonly string[] };
 }
 
 /**
