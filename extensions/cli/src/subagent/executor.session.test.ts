@@ -17,7 +17,10 @@ vi.mock("../services/ServiceContainer.js", () => ({
 vi.mock("../services/index.js", () => ({
   services: {
     chatHistory: { isReady: () => true },
-    systemMessage: { getSystemMessage: async () => "MAIN-SYSTEM" },
+    systemMessage: {
+      getSystemMessage: async () => "MAIN-SYSTEM",
+      getSubagentSystemMessage: async () => "SUBAGENT-BASE",
+    },
     toolPermissions: { getState: () => ({ currentMode: "normal" }) },
   },
 }));
@@ -77,7 +80,7 @@ describe("a subagent's run beside the main session", () => {
     );
 
     expect(child).toEqual({
-      systemMessage: "MAIN-SYSTEM\n\nYou read files.",
+      systemMessage: "SUBAGENT-BASE\n\nYou read files.",
     });
     expect(during).toEqual({ prompt: "MAIN-SYSTEM", ready: true });
     expect(services.chatHistory.isReady).toBe(isReady);
@@ -98,10 +101,7 @@ describe("a subagent's run beside the main session", () => {
       childStream.mockImplementationOnce(async (...streamArgs: unknown[]) => {
         child = streamArgs[8] as ChildRun;
         // Its loop wrapped up at the limit and answered from what it had
-        (streamArgs[0] as unknown[]).push({
-          message: { role: "assistant", content: "Read a.ts only" },
-          contextItems: [],
-        });
+        child.answer = "Read a.ts only";
         child.limitReached = "turns";
         return "Read a.ts only";
       });
@@ -114,8 +114,11 @@ describe("a subagent's run beside the main session", () => {
       });
 
       expect(child?.parentBudget).toBe(budget);
-      expect(output).toBe(
-        "Read a.ts only\n<task_metadata>\nstatus: limit\nlimit: turns\n</task_metadata>",
+      expect(output).toContain(
+        '<subagent_result name="reader" status="limit">\nRead a.ts only\n</subagent_result>',
+      );
+      expect(output).toContain(
+        "<task_metadata>\nstatus: limit\nlimit: turns\n",
       );
     });
 
@@ -135,9 +138,10 @@ describe("a subagent's run beside the main session", () => {
         budget: new AgentLoopBudget(),
       });
 
-      expect(output).toBe(
-        "<task_metadata>\nstatus: limit\nlimit: cost\n</task_metadata>",
+      expect(output).toContain(
+        '<subagent_result name="reader" status="limit">\n\n</subagent_result>',
       );
+      expect(output).toContain("<task_metadata>\nstatus: limit\nlimit: cost\n");
     });
   });
 });

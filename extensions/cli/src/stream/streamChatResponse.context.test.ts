@@ -100,4 +100,38 @@ describe("request context on the trace", () => {
       expect.objectContaining({ promptTokens: 12, completionTokens: 4 }),
     );
   });
+
+  it("keeps the main session's last response through a subagent's call", () => {
+    clearLastResponseUsage();
+    const base = {
+      requestStartTime: 0,
+      responseEndTime: 1,
+      model: { provider: "openai", model: "gpt-6.1-sol" },
+      inputTokens: 0,
+      outputTokens: 0,
+      call: {},
+    };
+    recordStreamTelemetry({
+      ...base,
+      fullUsage: { prompt_tokens: 12, completion_tokens: 4 },
+    });
+    traceEvent.mockClear();
+
+    recordStreamTelemetry({
+      ...base,
+      fullUsage: { prompt_tokens: 900, completion_tokens: 50 },
+      subagent: true,
+    });
+
+    // The status bar and /context show the main session's request
+    expect(getLastResponseUsage()).toEqual(
+      expect.objectContaining({ promptTokens: 12, completionTokens: 4 }),
+    );
+    // Not traced as a compaction summary
+    expect(traceEvent).toHaveBeenCalledWith(
+      "llm.request",
+      expect.not.objectContaining({ purpose: "summary" }),
+      expect.any(Object),
+    );
+  });
 });

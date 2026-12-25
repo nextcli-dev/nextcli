@@ -102,7 +102,12 @@ export function handlePermissionDenied(
     content: deniedMessage,
   });
 
-  callbacks?.onToolResult?.(deniedMessage, toolCall.name, "canceled");
+  callbacks?.onToolResult?.(
+    deniedMessage,
+    toolCall.name,
+    "canceled",
+    toolCall.id,
+  );
   logger.debug(`Tool call rejected (${reason}) - stopping stream`);
 }
 
@@ -717,6 +722,11 @@ export function recordStreamTelemetry(options: {
    * A compaction summary. Its usage is not the conversation's last response.
    */
   skipLastUsage?: boolean;
+  /**
+   * A subagent's call. Its usage is not the main session's last response,
+   * which the status bar and /context read.
+   */
+  subagent?: boolean;
   /** What only the caller knows, for the "Model call" log line and trace */
   call: {
     finishReason?: string;
@@ -751,7 +761,12 @@ export function recordStreamTelemetry(options: {
   // Kept responses only. An estimate, a discarded retry, an interrupt that
   // never received usage, and the compaction summary are not "Measured".
   const measured = providerMeasuredUsage(fullUsage);
-  if (measured && !options.call.discarded && !options.skipLastUsage) {
+  if (
+    measured &&
+    !options.call.discarded &&
+    !options.skipLastUsage &&
+    !options.subagent
+  ) {
     rememberResponseUsage(measured);
   }
 
@@ -975,7 +990,7 @@ export async function preprocessStreamedToolCalls(
       }
     } catch (error) {
       // Notify the UI about the tool start, even though it failed
-      callbacks?.onToolStart?.(toolCall.name, toolCall.arguments);
+      callbacks?.onToolStart?.(toolCall.name, toolCall.arguments, toolCall.id);
 
       const errorReason =
         error instanceof ContinueError
@@ -1007,7 +1022,7 @@ export async function preprocessStreamedToolCalls(
       });
 
       // Notify about the error
-      callbacks?.onToolError?.(errorMessage, toolCall.name);
+      callbacks?.onToolError?.(errorMessage, toolCall.name, toolCall.id);
     }
   }
 
@@ -1070,7 +1085,7 @@ export async function executeStreamedToolCalls(
       content: message,
       status: "canceled",
     });
-    callbacks?.onToolResult?.(message, call.name, "canceled");
+    callbacks?.onToolResult?.(message, call.name, "canceled", call.id);
     writeResult(call.id, "canceled", message);
     hasRejection = true;
   };
@@ -1092,7 +1107,7 @@ export async function executeStreamedToolCalls(
       });
 
       // Notify tool start before permission check to display in UI fallbacks
-      callbacks?.onToolStart?.(call.name, call.arguments);
+      callbacks?.onToolStart?.(call.name, call.arguments, call.id);
 
       // Check tool permissions using helper
       const permissions = await getPermissions();
@@ -1143,7 +1158,8 @@ export async function executeStreamedToolCalls(
             await executeToolCall(call, {
               parallelToolCallCount,
               signal,
-              showOutput: (output) => writeResult(call.id, "calling", output),
+              showOutput: (output) =>
+                writeResult(call.id, "calling", output, true),
               budget,
               onPermissionRequest: callbacks?.onToolPermissionRequest,
             }),
@@ -1155,7 +1171,7 @@ export async function executeStreamedToolCalls(
             status: "done",
           };
           entriesByIndex.set(index, entry);
-          callbacks?.onToolResult?.(toolResult, call.name, "done");
+          callbacks?.onToolResult?.(toolResult, call.name, "done", call.id);
           writeResult(call.id, "done", toolResult);
         } catch (error) {
           // Interrupted between approval and the tool starting
@@ -1178,7 +1194,7 @@ export async function executeStreamedToolCalls(
             content: errorMessage,
             status: "errored",
           });
-          callbacks?.onToolError?.(errorMessage, call.name);
+          callbacks?.onToolError?.(errorMessage, call.name, call.id);
           writeResult(call.id, "errored", errorMessage);
         }
       })();
@@ -1203,7 +1219,7 @@ export async function executeStreamedToolCalls(
         content: errorMessage,
         status: "errored",
       });
-      callbacks?.onToolError?.(errorMessage, call.name);
+      callbacks?.onToolError?.(errorMessage, call.name, call.id);
       // Treat permission errors like execution errors but do not stop the batch
       writeResult(call.id, "errored", errorMessage);
     }

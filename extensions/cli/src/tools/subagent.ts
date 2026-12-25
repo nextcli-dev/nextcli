@@ -8,6 +8,7 @@ import {
   getAgentNames as getSubagentNames,
 } from "../subagent/get-agents.js";
 import { SUBAGENT_TOOL_META } from "../subagent/index.js";
+import { formatSubagentResult, SubagentStatus } from "../subagent/result.js";
 import { logger } from "../util/logger.js";
 
 import { Tool, ToolRunContext } from "./types.js";
@@ -100,23 +101,20 @@ export const subagentTool = async (): Promise<Tool> => {
       logger.debug("subagent result", { result });
 
       const status = result.interrupted
-        ? "interrupted"
+        ? SubagentStatus.Interrupted
         : result.limitReached
-          ? "limit"
+          ? SubagentStatus.Limit
           : result.success
-            ? "completed"
-            : "failed";
-      const output = [
-        result.response,
-        "<task_metadata>",
-        `status: ${status}`,
-        result.limitReached && `limit: ${result.limitReached}`,
-        "</task_metadata>",
-      ]
-        .filter(Boolean)
-        .join("\n");
+            ? SubagentStatus.Completed
+            : SubagentStatus.Failed;
 
-      return output;
+      return formatSubagentResult({
+        name: agent.model.name,
+        status,
+        report: result.response,
+        error: result.error,
+        limit: result.limitReached,
+      });
     },
   };
 };

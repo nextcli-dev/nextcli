@@ -16,7 +16,10 @@ import type {
   StreamCallbacks,
   SubagentAsk,
 } from "../stream/streamChatResponse.types.js";
+import { outputCapMessage } from "../stream/turnContinuation.js";
 import { logger } from "../util/logger.js";
+
+import { SubagentProgress } from "./progress.js";
 
 /**
  * Options for executing a subagent
@@ -54,14 +57,14 @@ export interface SubAgentResult {
 }
 
 /**
- * Build system message for the agent
+ * The child's system prompt: the session's, without the instructions for the
+ * run's own output, then the subagent's own prompt
  */
 async function buildAgentSystemMessage(
   agent: ModelServiceState,
-  services: any,
 ): Promise<string> {
   const baseMessage = services.systemMessage
-    ? await services.systemMessage.getSystemMessage(
+    ? await services.systemMessage.getSubagentSystemMessage(
         services.toolPermissions.getState().currentMode,
       )
     : "";
@@ -135,7 +138,7 @@ export async function executeSubAgent(
     // The child runs on its own history and system prompt: nothing it does
     // reaches the main session's history service
     const child: ChildRun = {
-      systemMessage: await buildAgentSystemMessage(subAgent, services),
+      systemMessage: await buildAgentSystemMessage(subAgent),
       parentBudget,
     };
 
@@ -149,7 +152,9 @@ export async function executeSubAgent(
       },
     ] as ChatHistoryItem[];
 
-    let accumulatedOutput = "";
+    // Shown under the Subagent call while the child runs
+    const progress = new SubagentProgress();
+    const showProgress = () => onOutputUpdate?.(progress.render());
 
     // The prompt says which subagent asks
     const subagent: SubagentAsk = {
@@ -169,17 +174,20 @@ export async function executeSubAgent(
       abortController,
       {
         onContent: (content: string) => {
-          accumulatedOutput += content;
-          if (onOutputUpdate) {
-            onOutputUpdate(accumulatedOutput);
-          }
+          progress.text(content);
+          showProgress();
         },
-        onToolResult: (result: string) => {
-          // todo: skip tool outputs - show tool names and params
-          accumulatedOutput += `\n\n${result}`;
-          if (onOutputUpdate) {
-            onOutputUpdate(accumulatedOutput);
-          }
+        onToolStart: (toolName, toolArgs, toolCallId) => {
+          progress.toolStarted(toolCallId, toolName, toolArgs);
+          showProgress();
+        },
+        onToolResult: (_result, _toolName, status, toolCallId) => {
+          progress.toolEnded(toolCallId, status);
+          showProgress();
+        },
+        onToolError: (_error, _toolName, toolCallId) => {
+          progress.toolEnded(toolCallId, "errored");
+          showProgress();
         },
         onToolPermissionRequest: askUser,
       },
@@ -195,17 +203,24 @@ export async function executeSubAgent(
       return { success: false, response: answer ?? "", interrupted: true };
     }
 
-    // The last message (mostly) contains the important output to be submitted back to the main agent
-    const lastMessage = chatHistory.at(-1);
-    const response =
-      typeof lastMessage?.message?.content === "string"
-        ? lastMessage.message.content
-        : "";
+    // Its loop asked once more when the answer was empty
+    const response = child.answer ?? "";
 
     logger.debug("Subagent execution completed", {
       agent: model?.name,
       responseLength: response.length,
     });
+
+    if (!response.trim() && !child.limitReached) {
+      return {
+        success: false,
+        response: "",
+        // Its own calls: a summary may have run since it was cut off
+        error:
+          outputCapMessage(child.callEnds ?? []) ??
+          "The subagent ended without an answer.",
+      };
+    }
 
     return {
       success: true,

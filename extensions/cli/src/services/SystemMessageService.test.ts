@@ -90,6 +90,26 @@ describe("SystemMessageService", () => {
     });
   });
 
+  describe("getSubagentSystemMessage", () => {
+    it("keeps the rules, drops the run's output instructions, and leaves the session's last message", async () => {
+      await service.initialize({
+        additionalRules: ["Use tabs"],
+        format: "json",
+        headless: true,
+      });
+      await service.getSystemMessage("normal");
+      const sessions = service.lastBuilt;
+
+      await service.getSubagentSystemMessage("plan");
+
+      expect(constructSystemMessageMock).toHaveBeenLastCalledWith("plan", [
+        "Use tabs",
+      ]);
+      // /context and the trace still show the main session's prompt
+      expect(service.lastBuilt).toBe(sessions);
+    });
+  });
+
   describe("updateConfig", () => {
     it("should update configuration partially", async () => {
       await service.initialize({

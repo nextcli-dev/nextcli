@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { ChildRun } from "../stream/runHistory.js";
 import type { ToolRunContext } from "../tools/types.js";
 
 // The real Subagent tool and executor; the child's stream is scripted
@@ -12,7 +13,7 @@ vi.mock("../services/ServiceContainer.js", () => ({
 vi.mock("../services/index.js", () => ({
   services: {
     chatHistory: { isReady: () => true, addToolResult: vi.fn() },
-    systemMessage: { getSystemMessage: async () => "MAIN-SYSTEM" },
+    systemMessage: { getSubagentSystemMessage: async () => "MAIN-SYSTEM" },
     toolPermissions: { getState: () => ({ currentMode: "normal" }) },
   },
 }));
@@ -88,9 +89,11 @@ describe("interrupting a turn while its subagent runs", () => {
       child.abort();
     }
 
-    await expect(run).resolves.toBe(
-      "Found two files so far\n<task_metadata>\nstatus: interrupted\n</task_metadata>",
+    const output = await run;
+    expect(output).toContain(
+      '<subagent_result name="reader" status="interrupted">\nFound two files so far\n</subagent_result>',
     );
+    expect(output).toContain("<task_metadata>\nstatus: interrupted\n");
   });
 
   it("reports an interrupted child whose stream throws as interrupted", async () => {
@@ -107,8 +110,8 @@ describe("interrupting a turn while its subagent runs", () => {
     const output = await tool.run(args, context);
 
     expect(child.signal.aborted).toBe(true);
-    expect(output).toBe(
-      "<task_metadata>\nstatus: interrupted\n</task_metadata>",
+    expect(output).toContain(
+      '<subagent_result name="reader" status="interrupted">\n\n</subagent_result>',
     );
   });
 
@@ -118,29 +121,27 @@ describe("interrupting a turn while its subagent runs", () => {
 
     const output = await tool.run(args, context);
 
-    expect(output).toBe("<task_metadata>\nstatus: failed\n</task_metadata>");
+    // The main session's model learns why
+    expect(output).toContain(
+      "<task_metadata>\nstatus: failed\nerror: Model not found\n</task_metadata>",
+    );
   });
 
   it("leaves a child that has ended alone, and reports it completed", async () => {
     let child!: AbortController;
-    childStream.mockImplementationOnce(
-      async (history, _model, _llmApi, controller: AbortController) => {
-        child = controller;
-        history.push({
-          message: { role: "assistant", content: "Two files" },
-          contextItems: [],
-        });
-        return "Two files";
-      },
-    );
+    childStream.mockImplementationOnce(async (...streamArgs: unknown[]) => {
+      child = streamArgs[3] as AbortController;
+      (streamArgs[8] as ChildRun).answer = "Two files";
+      return "Two files";
+    });
     const tool = await subagentTool();
 
     const output = await tool.run(args, context);
     turn.abort();
 
     expect(child.signal.aborted).toBe(false);
-    expect(output).toBe(
-      "Two files\n<task_metadata>\nstatus: completed\n</task_metadata>",
+    expect(output).toContain(
+      '<subagent_result name="reader" status="completed">\nTwo files\n</subagent_result>',
     );
   });
 });

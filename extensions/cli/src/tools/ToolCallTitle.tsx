@@ -1,7 +1,7 @@
 import { Text } from "ink";
 import React from "react";
 
-import { formatToolArgument } from "./formatters.js";
+import { formatFirstToolArgument } from "./formatters.js";
 
 import { getToolDisplayName } from "./index.js";
 
@@ -20,27 +20,8 @@ export function ToolCallTitle(props: { toolName: string; args?: any }) {
     return <Text bold>{displayName}</Text>;
   }
 
-  // Get the first argument value if it's a simple one
-  let formattedValue = "";
-  const [key, value] = Object.entries(args)[0];
-  if (
-    key.toLowerCase().includes("path") ||
-    typeof value === "number" ||
-    typeof value === "boolean"
-  ) {
-    formattedValue = formatToolArgument(value);
-  } else if (typeof value === "string") {
-    const valueLines = value.split("\n");
-    if (valueLines.length === 1) {
-      formattedValue = formatToolArgument(value);
-    } else {
-      // For multi-line strings, show first line with ellipsis
-      const firstLine = valueLines[0].trim();
-      formattedValue = firstLine
-        ? `${formatToolArgument(firstLine)}...`
-        : "...";
-    }
-  }
+  // The first argument, if it's a simple one
+  const formattedValue = formatFirstToolArgument(args);
 
   return (
     <Text wrap="truncate">

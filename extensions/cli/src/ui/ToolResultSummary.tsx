@@ -3,6 +3,7 @@ import path from "path";
 import { Box, Text } from "ink";
 import React from "react";
 
+import { parseSubagentResult, SubagentStatus } from "src/subagent/result.js";
 import { getToolDisplayName } from "src/tools/index.js";
 
 import { ColoredDiff } from "./ColoredDiff.js";
@@ -115,64 +116,53 @@ const ToolResultSummary: React.FC<ToolResultSummaryProps> = ({
     }
   }
 
-  // show streaming output for subagent tool output
+  // A running subagent's progress, or its result by how it ended
   if (toolName === "Subagent") {
-    const metadataIndex = content.indexOf("<task_metadata>");
-    const actualOutput =
-      metadataIndex >= 0 ? content.slice(0, metadataIndex).trim() : content;
+    const result = parseSubagentResult(content);
+    const failed = result.status === SubagentStatus.Failed;
+    const heading =
+      result.status === undefined
+        ? "Subagent working"
+        : result.status === SubagentStatus.Limit && result.limit
+          ? `Subagent stopped at the ${result.limit} limit`
+          : `Subagent ${result.status}`;
+    const reason = failed && result.error ? `: ${result.error}` : "";
 
-    if (!actualOutput) {
-      // The metadata comes with the result: the run has ended without text
-      const status =
-        metadataIndex >= 0
-          ? /status: (\w+)/.exec(content.slice(metadataIndex))?.[1]
-          : undefined;
+    if (!result.text) {
       return (
         <Box>
           <Text color="dim">⎿ </Text>
-          <Text color="dim">
-            {status
-              ? ` Subagent ${status}, no output`
-              : " Subagent executing..."}
+          <Text color={failed ? "red" : "dim"}>
+            {result.status === undefined
+              ? ` ${heading}...`
+              : ` ${heading}, no output${reason}`}
           </Text>
         </Box>
       );
     }
 
-    const outputLines = actualOutput.split("\n");
+    const outputLines = result.text.split("\n");
     const MAX_TASK_OUTPUT_LINES = 20;
+    const hidden = outputLines.length - MAX_TASK_OUTPUT_LINES;
 
-    if (outputLines.length <= MAX_TASK_OUTPUT_LINES) {
-      return (
-        <Box flexDirection="column">
-          <Box>
-            <Text color="dim">⎿ </Text>
-            <Text color="dim"> Subagent output:</Text>
-          </Box>
-          <Box paddingLeft={2}>
-            <Text>{actualOutput.trimEnd()}</Text>
-          </Box>
+    return (
+      <Box flexDirection="column">
+        <Box>
+          <Text color="dim">⎿ </Text>
+          <Text color={failed ? "red" : "dim"}>{` ${heading}${reason}:`}</Text>
         </Box>
-      );
-    } else {
-      const lastLines = outputLines.slice(-MAX_TASK_OUTPUT_LINES).join("\n");
-      return (
-        <Box flexDirection="column">
-          <Box>
-            <Text color="dim">⎿ </Text>
-            <Text color="dim"> Subagent output:</Text>
-          </Box>
+        {hidden > 0 && (
           <Box paddingLeft={2}>
-            <Text color="dim">
-              ... +{outputLines.length - MAX_TASK_OUTPUT_LINES} lines
-            </Text>
+            <Text color="dim">... +{hidden} lines</Text>
           </Box>
-          <Box paddingLeft={2}>
-            <Text>{lastLines.trimEnd()}</Text>
-          </Box>
+        )}
+        <Box paddingLeft={2}>
+          <Text>
+            {outputLines.slice(-MAX_TASK_OUTPUT_LINES).join("\n").trimEnd()}
+          </Text>
         </Box>
-      );
-    }
+      </Box>
+    );
   }
 
   // Handle all other cases with text summary

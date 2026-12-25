@@ -259,6 +259,8 @@ export class ChatHistoryService extends BaseService<ChatHistoryState> {
       status: ToolStatus;
       output: any[];
     }>,
+    /** Progress of a running tool: shown, but no undo step or session write */
+    progress = false,
   ): void {
     const newHistory = [...this.currentState.history];
     const message = newHistory[messageIndex];
@@ -292,7 +294,10 @@ export class ChatHistoryService extends BaseService<ChatHistoryState> {
       ),
     };
 
-    this.setHistoryInternal(newHistory);
+    this.setHistoryInternal(
+      newHistory,
+      progress ? { recordUndo: false, persist: false } : {},
+    );
 
     logger.debug("Updated tool call state", {
       messageIndex,
@@ -308,6 +313,12 @@ export class ChatHistoryService extends BaseService<ChatHistoryState> {
     toolCallId: string,
     result: string,
     status: ToolStatus = "done",
+    /**
+     * What a running tool has streamed so far (Bash output, a subagent's
+     * progress). The UI and cn serve's state show it; the session file and
+     * the undo stack keep only the result, stored at the end.
+     */
+    progress = false,
   ): void {
     // Find the last assistant message with this tool call
     let targetIndex = -1;
@@ -325,16 +336,21 @@ export class ChatHistoryService extends BaseService<ChatHistoryState> {
     }
 
     if (targetIndex >= 0) {
-      this.updateToolCallState(targetIndex, toolCallId, {
-        status,
-        output: [
-          {
-            content: result,
-            name: "Tool Result",
-            description: "Tool execution result",
-          },
-        ],
-      });
+      this.updateToolCallState(
+        targetIndex,
+        toolCallId,
+        {
+          status,
+          output: [
+            {
+              content: result,
+              name: "Tool Result",
+              description: "Tool execution result",
+            },
+          ],
+        },
+        progress,
+      );
     } else {
       logger.warn("Could not find message for tool result", { toolCallId });
     }

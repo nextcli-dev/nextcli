@@ -72,6 +72,23 @@ export class SystemMessageService extends BaseService<SystemMessageServiceState>
     return systemMessage;
   }
 
+  /**
+   * A subagent's base system message: the session's, rules and `--rule`
+   * texts included, without the instructions for the run's own final answer
+   * (`--format json`, headless). The subagent's answer is a report to the
+   * main session, not the run's output. `lastBuilt` stays the main
+   * session's.
+   */
+  public async getSubagentSystemMessage(
+    currentMode: PermissionMode,
+  ): Promise<string> {
+    const parts = await constructSystemMessageParts(
+      currentMode,
+      this.currentState.additionalRules,
+    );
+    return parts.map((part) => part.text).join("");
+  }
+
   getDependencies(): string[] {
     return [SERVICE_NAMES.TOOL_PERMISSIONS];
   }

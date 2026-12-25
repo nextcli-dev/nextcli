@@ -12,6 +12,7 @@ import type {
   ToolPermissions,
   ToolPermissionsSource,
 } from "../permissions/types.js";
+import type { ChildRun } from "../stream/runHistory.js";
 
 import { executeSubAgent } from "./executor.js";
 
@@ -40,7 +41,8 @@ vi.mock("../stream/streamChatResponse.js", () => ({
   streamChatResponse: vi.fn(async (...args: unknown[]): Promise<string> => {
     const getPermissions = args[6] as ToolPermissionsSource | undefined;
     childPermissions = await getPermissions?.();
-    return "";
+    (args[8] as ChildRun).answer = "Looked around";
+    return "Looked around";
   }),
 }));
 

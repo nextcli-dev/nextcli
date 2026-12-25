@@ -89,10 +89,17 @@ describe("executeStreamedToolCalls", () => {
         status: "done",
       },
     ]);
+    // A subagent's progress marks the call by its id
+    expect(callbacks.onToolStart).toHaveBeenCalledWith(
+      "Read",
+      { filepath: "/test.txt" },
+      "call_1",
+    );
     expect(callbacks.onToolResult).toHaveBeenCalledWith(
       "file contents",
       "Read",
       "done",
+      "call_1",
     );
     expect(services.chatHistory.addToolResult).toHaveBeenCalledWith(
       "call_1",
@@ -657,7 +664,8 @@ describe("executeStreamedToolCalls for a run with its own history", () => {
       writeResult.mock.calls.filter(([callId]) => callId === id);
     expect(writesFor("call_1")).toEqual([
       ["call_1", "calling"],
-      ["call_1", "calling", "half of it"],
+      // Progress: shown, not stored
+      ["call_1", "calling", "half of it", true],
       ["call_1", "done", "all of it"],
     ]);
     expect(writesFor("call_2")).toEqual([
@@ -666,6 +674,21 @@ describe("executeStreamedToolCalls for a run with its own history", () => {
     ]);
     expect(services.chatHistory.addToolResult).not.toHaveBeenCalled();
     expect(services.chatHistory.updateToolStatus).not.toHaveBeenCalled();
+  });
+
+  it("shows the main session's progress without storing it, and stores the result", async () => {
+    vi.mocked(services.chatHistory.addToolResult).mockClear();
+    vi.mocked(executeToolCall).mockImplementation(async (_call, options) => {
+      options?.showOutput?.("half of it");
+      return "all of it";
+    });
+
+    await executeStreamedToolCalls([readCall("call_1")], undefined, false);
+
+    expect(vi.mocked(services.chatHistory.addToolResult).mock.calls).toEqual([
+      ["call_1", "half of it", "calling", true],
+      ["call_1", "all of it", "done"],
+    ]);
   });
 
   it("writes a call that never ran through the run's writer", async () => {

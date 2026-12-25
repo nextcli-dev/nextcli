@@ -366,4 +366,71 @@ describe("ModelService", () => {
       expect(errorListener).toHaveBeenCalledWith(expect.any(Error));
     });
   });
+  describe("getSubagentModels", () => {
+    const reader = {
+      provider: "openai",
+      model: "gpt-4",
+      name: "reader",
+      apiKey: "test-key",
+      roles: ["subagent"],
+      chatOptions: { baseSystemMessage: "You read files." },
+    } as ModelConfig;
+
+    test("builds a subagent's client once, and again when the auth changes", () => {
+      let built = 0;
+      vi.mocked(config.createLlmApi).mockImplementation(
+        () => ({ id: ++built }) as never,
+      );
+      const state = (authConfig: AuthConfig) => ({
+        assistant: { ...mockAssistant, models: [reader] } as AssistantUnrolled,
+        authConfig,
+        llmApi: null,
+        model: null,
+      });
+
+      // The tool listing, its description and each call look it up
+      const first = ModelService.getSubagentModels(state(null));
+      const second = ModelService.getSubagentModels(state(null));
+      expect(second[0].llmApi).toBe(first[0].llmApi);
+      expect(built).toBe(1);
+
+      const signedIn = { accessToken: "t" } as unknown as AuthConfig;
+      const third = ModelService.getSubagentModels(state(signedIn));
+      expect(third[0].llmApi).not.toBe(first[0].llmApi);
+      expect(built).toBe(2);
+    });
+
+    test("builds each subagent its own client", () => {
+      const writer = {
+        ...reader,
+        model: "gpt-4o",
+        name: "writer",
+        chatOptions: { baseSystemMessage: "You write files." },
+      } as ModelConfig;
+      const built: string[] = [];
+      vi.mocked(config.createLlmApi).mockImplementation(
+        (model) => ({ model: built[built.push(model.name) - 1] }) as never,
+      );
+      const state = {
+        assistant: {
+          ...mockAssistant,
+          models: [reader, writer],
+        } as AssistantUnrolled,
+        authConfig: null,
+        llmApi: null,
+        model: null,
+      };
+
+      const first = ModelService.getSubagentModels(state);
+      const second = ModelService.getSubagentModels(state);
+
+      expect(first.map((m) => m.llmApi)).toEqual([
+        { model: "reader" },
+        { model: "writer" },
+      ]);
+      expect(second[0].llmApi).toBe(first[0].llmApi);
+      expect(second[1].llmApi).toBe(first[1].llmApi);
+      expect(built).toEqual(["reader", "writer"]);
+    });
+  });
 });
