@@ -6,7 +6,7 @@ The behavior is pinned by [`permissionMatrix.test.ts`](../src/permissions/permis
 
 ## Summary
 
-Every tool call ends as `allow`, `ask` or `exclude`. The first rule that matches the call decides it. Two checks then run on every call, whatever the rules say: `--readonly` blocks the write tools, and `Bash` may be held to read-only commands. When nobody can answer, `ask` means refused.
+Every tool call ends as `allow`, `ask` or `exclude`. The first rule that matches the call decides it. Three checks then run on every call, whatever the rules say: `--readonly` blocks the write tools, a subagent is denied the tools a child never gets, and `Bash` may be held to read-only commands. When nobody can answer, `ask` means refused.
 
 | Permission | Meaning                                                 |
 | ---------- | ------------------------------------------------------- |
@@ -20,6 +20,7 @@ No rule, flag or mode can undo these:
 
 - `--readonly` never runs `Edit`, `MultiEdit` or `Write`.
 - Under `--readonly`, `Bash` runs only read-only commands.
+- A subagent never runs a tool in `SUBAGENT_CHILD_EXCLUDED_TOOLS` (`packages/subagent`): `Subagent`, `AskQuestion`, `SearchHistory`, `ReadHistory`, `Exit`, `ReportFailure` and `UploadArtifact`.
 - A command `terminal-security` marks disabled (`rm -rf /`) never runs.
 - A destructive command (a broad delete) always needs a person.
 - `ask` with nobody to answer is refused.
@@ -31,7 +32,7 @@ So `--readonly --allow "*"` still can't write, and `cn -p --readonly --allow "Ba
 `checkToolPermission` does four steps:
 
 1. **First match.** The first rule that matches gives the base permission. No match means `ask`.
-2. **Read-only.** Under `--readonly`, `Edit`, `MultiEdit` and `Write` become `exclude`.
+2. **Ceilings.** Under `--readonly`, `Edit`, `MultiEdit` and `Write` become `exclude`. In a subagent, so do the tools in `childTools.never`. Both come from `excludedByCeiling`.
 3. **Bash check.** `Bash` has its own evaluator, from `terminal-security`. It rates every call:
 
    | Command                            | Result                                      |
@@ -52,7 +53,7 @@ So `--readonly --allow "*"` still can't write, and `cn -p --readonly --allow "Ba
 
 ### Offering tools
 
-Before each request, `isToolOffered` picks the tools the model sees. A tool is offered when a call to it can run, or would ask and someone can answer. A rule for some arguments, like `Write(src/*)`, offers the tool. Offering is not the security boundary: every call still goes through `checkToolPermission`.
+Before each request, `isToolOffered` picks the tools the model sees. A tool is offered when a call to it can run, or would ask and someone can answer. A rule for some arguments, like `Write(src/*)`, offers the tool, unless a ceiling (step 2) excludes it. Offering is not the security boundary: every call still goes through `checkToolPermission`.
 
 ## Rules
 
@@ -65,7 +66,7 @@ A rule has:
 
 All sources use one parser, `parseToolPattern` in `toolPattern.ts`. Its `PATTERN_ARGUMENT` table says which argument each tool's pattern matches (`Bash` → `command`, `Read`/`Write` → `filepath`, `Edit`/`MultiEdit` → `file_path`, `Diff` → `path`, `List` → `dirpath`, `Fetch` → `url`, `Search` → `pattern`). A pattern on any other tool, like `github_create_issue(x)`, throws `ToolPatternError`, and `cn` doesn't start.
 
-A session's rules are a `ToolPermissions`: the ordered rules, plus two limits that aren't rules, `readonly` and `unattended`.
+A session's rules are a `ToolPermissions`: the ordered rules plus the limits that aren't rules, `readonly`, `unattended`, `confineReads` (reads stay inside the working directory) and, for a subagent, `childTools`.
 
 Within one source, excludes come first, then asks, then allows. So `--exclude Bash --allow "Bash(git log*)"` denies `git log`.
 
@@ -108,13 +109,13 @@ An allow matches one command, as written. A line the rules don't allow as a whol
 
 "Nobody can answer" is the `unattended` limit. `services/index.ts` sets it when a run is headless and has no approver.
 
-| Run                | Who answers `ask`                      | Rules                                                                                                  |
-| ------------------ | -------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `cn`               | you                                    | as in the table above                                                                                  |
-| `cn -p`            | nobody                                 | as above, with the closed headless defaults                                                            |
-| `cn serve`         | the client, through `POST /permission` | TUI defaults; it is headless but not unattended                                                        |
-| `cn review` worker | nobody                                 | closed headless defaults plus `allow` `Edit`, `MultiEdit`, `Write`. The operator's flags aren't passed |
-| Subagent           | nobody                                 | the parent's rules plus `exclude Subagent`, re-read each request                                       |
+| Run                | Who answers `ask`                                     | Rules                                                                                                      |
+| ------------------ | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `cn`               | you                                                   | as in the table above                                                                                      |
+| `cn -p`            | nobody                                                | as above, with the closed headless defaults                                                                |
+| `cn serve`         | the client, through `POST /permission`                | TUI defaults; it is headless but not unattended                                                            |
+| `cn review` worker | nobody                                                | closed headless defaults plus `allow` `Edit`, `MultiEdit`, `Write`. The operator's flags aren't passed     |
+| Subagent           | whoever answers the parent's asks; in `cn -p`, nobody | the parent's rules and limits, re-read each request, with `childTools.never` as a ceiling (see Guarantees) |
 
 The review worker's rules are set in `reviewWorker.ts`, and a subagent's in `subagent/executor.ts`.
 
