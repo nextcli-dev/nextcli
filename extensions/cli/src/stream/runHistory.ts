@@ -79,7 +79,7 @@ export const writeToSession: ToolResultWriter = (
     if (output === undefined) {
       services.chatHistory.updateToolStatus(toolCallId, status);
     } else if (progress) {
-      services.chatHistory.showToolProgress(toolCallId, output);
+      services.chatHistory.addToolResult(toolCallId, output, status, true);
     } else {
       services.chatHistory.addToolResult(toolCallId, output, status);
     }

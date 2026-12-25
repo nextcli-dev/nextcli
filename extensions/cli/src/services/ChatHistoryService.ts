@@ -313,6 +313,11 @@ export class ChatHistoryService extends BaseService<ChatHistoryState> {
     toolCallId: string,
     result: string,
     status: ToolStatus = "done",
+    /**
+     * What a running tool has streamed so far (Bash output, a subagent's
+     * progress). The UI and cn serve's state show it; the session file and
+     * the undo stack keep only the result, stored at the end.
+     */
     progress = false,
   ): void {
     // Find the last assistant message with this tool call
@@ -349,15 +354,6 @@ export class ChatHistoryService extends BaseService<ChatHistoryState> {
     } else {
       logger.warn("Could not find message for tool result", { toolCallId });
     }
-  }
-
-  /**
-   * Shows what a running tool has streamed so far (Bash output, a subagent's
-   * progress). The UI and cn serve's state show it; the session file and the
-   * undo stack keep only the result, which addToolResult stores at the end.
-   */
-  showToolProgress(toolCallId: string, output: string): void {
-    this.addToolResult(toolCallId, output, "calling", true);
   }
 
   /**

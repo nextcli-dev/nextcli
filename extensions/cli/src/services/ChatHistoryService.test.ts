@@ -442,7 +442,7 @@ describe("ChatHistoryService", () => {
     });
   });
 
-  describe("showToolProgress", () => {
+  describe("addToolResult with progress", () => {
     beforeEach(async () => {
       await service.initialize();
     });
@@ -456,8 +456,8 @@ describe("ChatHistoryService", () => {
       const changes = vi.fn();
       service.on("stateChanged", changes);
 
-      service.showToolProgress("t1", "1 passed");
-      service.showToolProgress("t1", "2 passed");
+      service.addToolResult("t1", "1 passed", "calling", true);
+      service.addToolResult("t1", "2 passed", "calling", true);
 
       // The terminal UI re-renders on stateChanged; cn serve reads getHistory
       expect(changes).toHaveBeenCalledTimes(2);

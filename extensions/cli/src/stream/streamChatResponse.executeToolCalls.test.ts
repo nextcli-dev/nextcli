@@ -19,7 +19,6 @@ vi.mock("../services/index.js", () => ({
     chatHistory: {
       addToolResult: vi.fn(),
       updateToolStatus: vi.fn(),
-      showToolProgress: vi.fn(),
     },
   },
   serviceContainer: {
@@ -679,7 +678,6 @@ describe("executeStreamedToolCalls for a run with its own history", () => {
 
   it("shows the main session's progress without storing it, and stores the result", async () => {
     vi.mocked(services.chatHistory.addToolResult).mockClear();
-    vi.mocked(services.chatHistory.showToolProgress).mockClear();
     vi.mocked(executeToolCall).mockImplementation(async (_call, options) => {
       options?.showOutput?.("half of it");
       return "all of it";
@@ -687,11 +685,8 @@ describe("executeStreamedToolCalls for a run with its own history", () => {
 
     await executeStreamedToolCalls([readCall("call_1")], undefined, false);
 
-    expect(services.chatHistory.showToolProgress).toHaveBeenCalledWith(
-      "call_1",
-      "half of it",
-    );
     expect(vi.mocked(services.chatHistory.addToolResult).mock.calls).toEqual([
+      ["call_1", "half of it", "calling", true],
       ["call_1", "all of it", "done"],
     ]);
   });
