@@ -399,5 +399,38 @@ describe("ModelService", () => {
       expect(third[0].llmApi).not.toBe(first[0].llmApi);
       expect(built).toBe(2);
     });
+
+    test("builds each subagent its own client", () => {
+      const writer = {
+        ...reader,
+        model: "gpt-4o",
+        name: "writer",
+        chatOptions: { baseSystemMessage: "You write files." },
+      } as ModelConfig;
+      const built: string[] = [];
+      vi.mocked(config.createLlmApi).mockImplementation(
+        (model) => ({ model: built[built.push(model.name) - 1] }) as never,
+      );
+      const state = {
+        assistant: {
+          ...mockAssistant,
+          models: [reader, writer],
+        } as AssistantUnrolled,
+        authConfig: null,
+        llmApi: null,
+        model: null,
+      };
+
+      const first = ModelService.getSubagentModels(state);
+      const second = ModelService.getSubagentModels(state);
+
+      expect(first.map((m) => m.llmApi)).toEqual([
+        { model: "reader" },
+        { model: "writer" },
+      ]);
+      expect(second[0].llmApi).toBe(first[0].llmApi);
+      expect(second[1].llmApi).toBe(first[1].llmApi);
+      expect(built).toEqual(["reader", "writer"]);
+    });
   });
 });

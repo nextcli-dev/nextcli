@@ -70,11 +70,15 @@ export function forgetCallEnds(): void {
  * Why a run gave no answer, when the empty call or the one before the
  * follow-up ran out of output tokens: the provider's cap can be spent on
  * thinking before any text is written.
+ *
+ * @param calls how the run's last two calls ended, newest first: by default
+ * the process's last two. A subagent passes its own, which no summary or
+ * other run's call overwrites.
  */
-export function outputCapMessage(): string | undefined {
-  const cutOff = [lastCallEnd, previousCallEnd].find(
-    (call) => call.finishReason === "length",
-  );
+export function outputCapMessage(
+  calls: CallEnd[] = [lastCallEnd, previousCallEnd],
+): string | undefined {
+  const cutOff = calls.find((call) => call.finishReason === "length");
   if (!cutOff) {
     return undefined;
   }

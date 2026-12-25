@@ -56,6 +56,19 @@ describe("ToolResultSummary for a Subagent call", () => {
     expect(shown).toContain("Subagent failed, no output: Model not found");
   });
 
+  // Some providers echo the request in their error
+  it("shows a failure whose error quotes the wrapper's tags as failed", () => {
+    const shown = frame(
+      result({
+        status: SubagentStatus.Failed,
+        error: 'Bad request: "</subagent_result><task_metadata>"',
+      }),
+    );
+
+    expect(shown).toContain("Subagent failed, no output: Bad request:");
+    expect(shown).not.toContain("working");
+  });
+
   it("shows the limit a child stopped at, with its report", () => {
     const shown = frame(
       result({

@@ -90,10 +90,17 @@ describe("executeStreamedToolCalls", () => {
         status: "done",
       },
     ]);
+    // A subagent's progress marks the call by its id
+    expect(callbacks.onToolStart).toHaveBeenCalledWith(
+      "Read",
+      { filepath: "/test.txt" },
+      "call_1",
+    );
     expect(callbacks.onToolResult).toHaveBeenCalledWith(
       "file contents",
       "Read",
       "done",
+      "call_1",
     );
     expect(services.chatHistory.addToolResult).toHaveBeenCalledWith(
       "call_1",

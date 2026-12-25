@@ -3,6 +3,7 @@ import type { ToolCallState, ToolStatus } from "@nextcli/chat-contracts";
 import { services } from "../services/index.js";
 
 import type { SubagentRun } from "./agentLoopLimits.js";
+import type { CallEnd } from "./turnContinuation.js";
 
 /**
  * A subagent's run. It keeps its own history and system prompt, and writes
@@ -17,6 +18,11 @@ export interface ChildRun extends SubagentRun {
    * loop ends without an interrupt, it is the child's answer.
    */
   answer?: string;
+  /**
+   * How the child's last two model calls ended, newest first. Its summaries
+   * and the main session's calls are not among them.
+   */
+  callEnds?: CallEnd[];
 }
 
 /**
@@ -24,12 +30,16 @@ export interface ChildRun extends SubagentRun {
  * ends at an answer, a limit's final call or an interrupt, so its last
  * response is its answer.
  */
-export function recordChildAnswer<T extends { content: string }>(
-  response: T,
-  child?: ChildRun,
-): T {
+export function recordChildResponse<
+  T extends { content: string; finishReason?: string; outputTokens?: number },
+>(response: T, child?: ChildRun): T {
   if (child) {
     child.answer = response.content;
+    const { finishReason, outputTokens } = response;
+    child.callEnds = [
+      { finishReason, outputTokens },
+      ...(child.callEnds ?? []),
+    ].slice(0, 2);
   }
   return response;
 }

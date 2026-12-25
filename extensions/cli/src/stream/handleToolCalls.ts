@@ -256,8 +256,8 @@ export async function handleToolCalls(
     if (!repeatedCallIds.has(tc.id)) continue;
     const message = `Skipped: ${tc.name} was already called with these exact arguments ${getAgentLoopLimits().maxIdenticalToolCalls} times in a row. Use the earlier result or try a different approach.`;
     logger.warn("Canceling repeated tool call", { name: tc.name });
-    callbacks?.onToolStart?.(tc.name, tc.arguments);
-    callbacks?.onToolResult?.(message, tc.name, "canceled");
+    callbacks?.onToolStart?.(tc.name, tc.arguments, tc.id);
+    callbacks?.onToolResult?.(message, tc.name, "canceled", tc.id);
     writeResult(tc.id, "canceled", message);
   }
 

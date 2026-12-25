@@ -4,7 +4,7 @@ import { formatFirstToolArgument } from "../tools/formatters.js";
 
 type Entry =
   | { kind: "text"; text: string }
-  | { kind: "tool"; name: string; title: string; status?: ToolStatus };
+  | { kind: "tool"; id?: string; title: string; status?: ToolStatus };
 
 const STATUS_MARKS: Partial<Record<ToolStatus, string>> = {
   done: "✓",
@@ -29,19 +29,22 @@ export class SubagentProgress {
     }
   }
 
-  toolStarted(name: string, args: unknown): void {
+  toolStarted(id: string | undefined, name: string, args: unknown): void {
     const argument = formatFirstToolArgument(args);
     this.entries.push({
       kind: "tool",
-      name,
+      id,
       title: argument ? `${name}(${argument})` : name,
     });
   }
 
-  /** Marks the earliest unfinished call of that tool */
-  toolEnded(name: string, status: ToolStatus): void {
+  /**
+   * Marks the call that ended. Calls of one tool run in parallel and can end
+   * in any order, so the call's id says which line it is.
+   */
+  toolEnded(id: string | undefined, status: ToolStatus): void {
     const entry = this.entries.find(
-      (e) => e.kind === "tool" && e.name === name && !e.status,
+      (e) => e.kind === "tool" && e.id === id && !e.status,
     );
     if (entry?.kind === "tool") {
       entry.status = status;

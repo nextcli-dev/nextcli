@@ -60,9 +60,14 @@ export interface SubagentAsk {
 export interface StreamCallbacks {
   onContent?: (content: string) => void;
   onContentComplete?: (content: string) => void;
-  onToolStart?: (toolName: string, toolArgs?: any) => void;
-  onToolResult?: (result: string, toolName: string, status: ToolStatus) => void;
-  onToolError?: (error: string, toolName?: string) => void;
+  onToolStart?: (toolName: string, toolArgs?: any, toolCallId?: string) => void;
+  onToolResult?: (
+    result: string,
+    toolName: string,
+    status: ToolStatus,
+    toolCallId?: string,
+  ) => void;
+  onToolError?: (error: string, toolName?: string, toolCallId?: string) => void;
   onToolPermissionRequest?: (
     toolName: string,
     toolArgs: any,

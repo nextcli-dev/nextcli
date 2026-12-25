@@ -31,16 +31,24 @@ export interface SubagentOutcome {
   limit?: AgentLoopLimitKind;
 }
 
+/** The most of an error's text the metadata keeps */
+const ERROR_MAX_CHARS = 1_000;
+
 /**
- * A report can quote the files it read, so text that would close the wrapper
- * or open the metadata is escaped: it stays inside the report.
+ * A report can quote the files it read, and an error can echo the request,
+ * so text that would close the wrapper or the metadata, or open them, is
+ * escaped: it stays where it was written.
  */
-function escapeReport(report: string): string {
-  return report.replace(/<(\/?)(subagent_result|task_metadata)/gi, "&lt;$1$2");
+function escapeTags(text: string): string {
+  return text.replace(/<(\/?)(subagent_result|task_metadata)/gi, "&lt;$1$2");
 }
 
-function oneLine(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
+/** An error on one line: a provider's can echo the whole request */
+function errorLine(error: string): string {
+  const line = error.replace(/\s+/g, " ").trim();
+  return line.length > ERROR_MAX_CHARS
+    ? `${line.slice(0, ERROR_MAX_CHARS)}…`
+    : line;
 }
 
 /**
@@ -49,7 +57,7 @@ function oneLine(text: string): string {
  */
 export function formatSubagentResult(outcome: SubagentOutcome): string {
   const capped = truncateOutputFromEnd(
-    escapeReport(outcome.report.trim()),
+    escapeTags(outcome.report.trim()),
     SUBAGENT_REPORT_MAX_CHARS,
     "the subagent's report",
   );
@@ -57,9 +65,11 @@ export function formatSubagentResult(outcome: SubagentOutcome): string {
   const metadata = [
     `status: ${outcome.status}`,
     outcome.limit && `limit: ${outcome.limit}`,
-    outcome.error && `error: ${oneLine(outcome.error)}`,
+    outcome.error && `error: ${errorLine(outcome.error)}`,
     capped.wasTruncated && "truncated: true",
-  ].filter(Boolean);
+  ]
+    .filter((line): line is string => !!line)
+    .map(escapeTags);
   return [
     `${OPEN_TAG} name="${name}" status="${outcome.status}">`,
     capped.output,

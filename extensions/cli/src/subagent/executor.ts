@@ -177,19 +177,17 @@ export async function executeSubAgent(
           progress.text(content);
           showProgress();
         },
-        onToolStart: (toolName, toolArgs) => {
-          progress.toolStarted(toolName, toolArgs);
+        onToolStart: (toolName, toolArgs, toolCallId) => {
+          progress.toolStarted(toolCallId, toolName, toolArgs);
           showProgress();
         },
-        onToolResult: (_result, toolName, status) => {
-          progress.toolEnded(toolName, status);
+        onToolResult: (_result, _toolName, status, toolCallId) => {
+          progress.toolEnded(toolCallId, status);
           showProgress();
         },
-        onToolError: (_error, toolName) => {
-          if (toolName) {
-            progress.toolEnded(toolName, "errored");
-            showProgress();
-          }
+        onToolError: (_error, _toolName, toolCallId) => {
+          progress.toolEnded(toolCallId, "errored");
+          showProgress();
         },
         onToolPermissionRequest: askUser,
       },
@@ -217,7 +215,10 @@ export async function executeSubAgent(
       return {
         success: false,
         response: "",
-        error: outputCapMessage() ?? "The subagent ended without an answer.",
+        // Its own calls: a summary may have run since it was cut off
+        error:
+          outputCapMessage(child.callEnds ?? []) ??
+          "The subagent ended without an answer.",
       };
     }
 
