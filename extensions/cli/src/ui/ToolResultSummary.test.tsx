@@ -1,12 +1,11 @@
-import { render } from "ink-testing-library";
-import React from "react";
-import { describe, expect, it } from "vitest";
-
 import {
   formatSubagentResult,
   type SubagentOutcome,
   SubagentStatus,
-} from "../subagent/result.js";
+} from "@nextcli/subagent";
+import { render } from "ink-testing-library";
+import React from "react";
+import { describe, expect, it } from "vitest";
 
 import { ToolResultSummary } from "./ToolResultSummary.js";
 

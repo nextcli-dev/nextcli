@@ -1,5 +1,8 @@
-import { CLI_ASK_QUESTION_TOOL_NAME } from "@nextcli/ask-question";
 import type { ChatHistoryItem } from "@nextcli/chat-contracts";
+import {
+  SUBAGENT_CHILD_EXCLUDED_TOOLS,
+  type SubagentUsage,
+} from "@nextcli/subagent";
 
 import type { ToolPermissions } from "../permissions/types.js";
 import { services } from "../services/index.js";
@@ -16,7 +19,6 @@ import type {
   StreamCallbacks,
   SubagentAsk,
   SubagentCall,
-  SubagentUsage,
 } from "../stream/streamChatResponse.types.js";
 import { outputCapMessage } from "../stream/turnContinuation.js";
 import { logger } from "../util/logger.js";
@@ -155,9 +157,8 @@ export async function executeSubAgent(
     }
 
     // The child runs under the main session's permissions, read for each
-    // request so a mode switch applies. It cannot start another subagent or
-    // ask the user questions: it works on a delegated task, and a question
-    // from it would interrupt the main session's turn.
+    // request so a mode switch applies, minus the tools a child never gets
+    // (SUBAGENT_CHILD_EXCLUDED_TOOLS says why for each).
     // They are passed down its stream, not written over the main session's.
     const childPermissions = async (): Promise<ToolPermissions> => {
       const parent = await readSessionPermissions();
@@ -168,17 +169,10 @@ export async function executeSubAgent(
         // refused.
         unattended: !!parent.unattended || !onPermissionRequest,
         policies: [
-          { tool: "Subagent", permission: "exclude" },
-          { tool: CLI_ASK_QUESTION_TOOL_NAME, permission: "exclude" },
-          // A delegated task has no conversation of its own to recall
-          { tool: "SearchHistory", permission: "exclude" },
-          { tool: "ReadHistory", permission: "exclude" },
-          // Nor may it end the run or report on it: Exit ends the whole
-          // process, and ReportFailure and UploadArtifact act for the main
-          // session's agent. A child that fails reports to the main session.
-          { tool: "Exit", permission: "exclude" },
-          { tool: "ReportFailure", permission: "exclude" },
-          { tool: "UploadArtifact", permission: "exclude" },
+          ...SUBAGENT_CHILD_EXCLUDED_TOOLS.map((tool) => ({
+            tool,
+            permission: "exclude" as const,
+          })),
           ...parent.policies,
         ],
       };

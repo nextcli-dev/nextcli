@@ -1,9 +1,13 @@
 import path from "path";
 
+import {
+  CLI_SUBAGENT_TOOL_NAME,
+  parseSubagentResult,
+  SubagentStatus,
+} from "@nextcli/subagent";
 import { Box, Text } from "ink";
 import React from "react";
 
-import { parseSubagentResult, SubagentStatus } from "src/subagent/result.js";
 import { getToolDisplayName } from "src/tools/index.js";
 
 import { ColoredDiff } from "./ColoredDiff.js";
@@ -117,7 +121,7 @@ const ToolResultSummary: React.FC<ToolResultSummaryProps> = ({
   }
 
   // A running subagent's progress, or its result by how it ended
-  if (toolName === "Subagent") {
+  if (toolName === CLI_SUBAGENT_TOOL_NAME) {
     const result = parseSubagentResult(content);
     const failed = result.status === SubagentStatus.Failed;
     const heading =
