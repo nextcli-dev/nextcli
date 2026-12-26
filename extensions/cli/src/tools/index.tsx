@@ -1,9 +1,11 @@
+import { CLI_SUBAGENT_TOOL_NAME } from "@nextcli/subagent";
 // @ts-ignore
 import { ContinueError, ContinueErrorReason } from "@nextcli/tool-logic";
 import { ChatCompletionTool } from "openai/resources.mjs";
 
 import { isModelCapable } from "src/utils/modelCapability.js";
 
+import { isToolOffered } from "../permissions/permissionChecker.js";
 import {
   SERVICE_NAMES,
   serviceContainer,
@@ -33,10 +35,7 @@ import { checkIfRipgrepIsInstalled, searchCodeTool } from "./searchCode.js";
 import { skillsTool } from "./skills.js";
 import { subagentTool } from "./subagent.js";
 import { ToolInterruptedError } from "./toolInterruptedError.js";
-import {
-  isBetaSubagentToolEnabled,
-  isBetaUploadArtifactToolEnabled,
-} from "./toolsConfig.js";
+import { isBetaUploadArtifactToolEnabled } from "./toolsConfig.js";
 import {
   type Tool,
   type ToolCall,
@@ -144,7 +143,16 @@ export async function getAllAvailableTools(
     tools.push(askQuestionTool);
   }
 
-  if (isBetaSubagentToolEnabled()) {
+  // Built only where it is offered: listing the subagents reads their files
+  // and warns about them, which a run without the tool (cn -p without
+  // --allow Subagent, a review worker) shouldn't do
+  if (
+    isToolOffered(
+      CLI_SUBAGENT_TOOL_NAME,
+      services.toolPermissions.getPermissions(),
+      isHeadless,
+    )
+  ) {
     const subagent = await subagentTool();
     if (subagent) {
       tools.push(subagent);

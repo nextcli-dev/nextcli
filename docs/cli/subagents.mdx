@@ -15,11 +15,7 @@ Run the tests you are given with `npm test -- <file>`. For each failing test,
 report the assertion that failed and the line it points to. Don't edit files.
 ```
 
-```bash
-cn --beta-subagent-tool
-```
-
-Subagents are in beta: `cn` offers the `Subagent` tool only with `--beta-subagent-tool`. The main agent calls it with a task and a subagent's name. The subagent works in a conversation of its own, starting from that task alone, and the main agent gets its final report.
+With that file in the project, `cn` offers the main agent a `Subagent` tool. The main agent calls it with a task and a subagent's name. The subagent works in a conversation of its own, starting from that task alone, and the main agent gets its final report.
 
 The file format is Claude Code's, and Cursor's `readonly` key works too, so a `.claude/agents` folder written for either tool works in `cn`. A definition can add instructions and narrow the tools the session allows. It can't allow a tool the session doesn't, and it can only run on a model from your config.
 
@@ -31,9 +27,9 @@ The file format is Claude Code's, and Cursor's `readonly` key works too, so a `.
 2. Models in `config.yaml` with the `subagent` role (see [below](#subagents-from-your-config))
 3. Only when `config.yaml` defines none: `~/.claude/agents/*.md`, then `~/.cursor/agents/*.md`
 
-Project files load in any folder, like rules and skills. A `cn review` worker reads `.claude/agents` from the pull request's base commit, so the change under review can't rewrite its reviewer's subagents.
+Project files load in any folder, like rules and skills.
 
-With no subagent defined, the `Subagent` tool isn't offered.
+With no subagent defined, the `Subagent` tool isn't offered. A run whose rules don't offer it, such as `cn -p` without `--allow Subagent`, doesn't read the definitions, so their warnings don't show there. `cn review` doesn't offer it either. Its workers take `.claude/agents` from the pull request's base commit, so a change under review can't define a subagent for them.
 
 ## Frontmatter
 

@@ -4,6 +4,8 @@ import * as path from "path";
 import { parseMarkdownRule } from "@nextcli/config-yaml";
 import { parseSubagentFile, type SubagentDefinition } from "@nextcli/subagent";
 
+import { safeStderr } from "../init.js";
+import { isHeadlessMode } from "../util/cli.js";
 import { logger } from "../util/logger.js";
 
 /**
@@ -17,14 +19,21 @@ const parsedFiles = new Map<
 >();
 const shownWarnings = new Set<string>();
 
-/** In cn.log, and once per process in the terminal (stderr when headless) */
+/**
+ * In cn.log, and once per process in the terminal: above the TUI, or on
+ * stderr with cn -p, whose console init.ts silences
+ */
 export function warnOnce(message: string): void {
   if (shownWarnings.has(message)) {
     return;
   }
   shownWarnings.add(message);
   logger.warn(message);
-  console.warn(`Warning: ${message}`);
+  if (isHeadlessMode()) {
+    safeStderr(`Warning: ${message}\n`);
+  } else {
+    console.warn(`Warning: ${message}`);
+  }
 }
 
 function parseAgentFile(

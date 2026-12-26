@@ -14,4 +14,4 @@ Auto mode is the single rule `*: allow`. Without an agent file it ignores `permi
 
 ## In a headless run
 
-In a headless run, `cn -p --auto` allows writes, `Fetch` and MCP tools, but `Bash` stays [read-only](/cli/tool-permissions/read-only-commands): the auto rule isn't an operator's flag, so it is evaluated strictly, and auto mode ignores `--allow Bash`. The unattended equivalent of "run everything" is `cn -p --allow "*"`.
+In a headless run, `cn -p --auto` allows writes, `Fetch`, MCP tools and [subagents](/cli/subagents), but `Bash` stays [read-only](/cli/tool-permissions/read-only-commands): the auto rule isn't an operator's flag, so it is evaluated strictly, and auto mode ignores `--allow Bash`. The unattended equivalent of "run everything" is `cn -p --allow "*"`.

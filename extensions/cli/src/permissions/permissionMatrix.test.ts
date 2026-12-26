@@ -57,6 +57,10 @@ const edit = ["Edit", { file_path: "src/a.ts" }] as const;
 const fetchUrl = ["Fetch", { url: "https://example.com" }] as const;
 const mcp = [MCP_TOOL, { title: "x" }] as const;
 const bash = (command: string) => ["Bash", { command }] as const;
+const subagent = [
+  "Subagent",
+  { description: "x", prompt: "x", subagent_name: "reader" },
+] as const;
 // Recall: this session, every session, another session's turns
 const searchHere = ["SearchHistory", { query: "x" }] as const;
 const searchAll = ["SearchHistory", { query: "x", scope: "all" }] as const;
@@ -119,6 +123,7 @@ const rows: Row[] = [
       [...searchAll, "ask"],
       [...readOther, "ask"],
       [...outlineOther, "ask"],
+      [...subagent, "ask"],
     ],
     offered: {
       Bash: true,
@@ -127,6 +132,7 @@ const rows: Row[] = [
       [MCP_TOOL]: true,
       SearchHistory: true,
       ReadHistory: true,
+      Subagent: true,
     },
   },
   {
@@ -338,8 +344,10 @@ const rows: Row[] = [
       [...bash("cat < .env"), "ask"],
       [...fetchUrl, "allow"],
       [...mcp, "ask"],
+      // The subagent gets the readonly ceiling with it
+      [...subagent, "ask"],
     ],
-    offered: { Edit: false, Write: false, Bash: true },
+    offered: { Edit: false, Write: false, Bash: true, Subagent: true },
   },
   {
     name: "TUI --readonly --allow Bash",
@@ -367,6 +375,7 @@ const rows: Row[] = [
     init: { mode: "auto" },
     calls: [
       [...edit, "allow"],
+      [...subagent, "allow"],
       [...bash("curl https://x"), "allow"],
       [...bash("rm -rf /"), "deny"],
       [...mcp, "allow"],
@@ -401,8 +410,16 @@ const rows: Row[] = [
       [...bash("curl https://x"), "allow"],
       [...edit, "deny"],
       [...mcp, "allow"],
+      [...subagent, "deny"],
     ],
-    offered: { Edit: false, [MCP_TOOL]: true },
+    offered: { Edit: false, [MCP_TOOL]: true, Subagent: false },
+  },
+  {
+    name: "TUI agent file listing Subagent",
+    approver: true,
+    agentFileTools: "Read, Subagent",
+    calls: [[...subagent, "allow"]],
+    offered: { Subagent: true },
   },
   {
     name: "TUI agent file with flags",
@@ -515,6 +532,13 @@ const rows: Row[] = [
       [...outlineOther, "deny"],
     ],
     offered: { SearchHistory: true, ReadHistory: true },
+  },
+  {
+    name: "headless --allow Subagent",
+    approver: false,
+    init: { ...HEADLESS, allow: ["Subagent"] },
+    calls: [[...subagent, "allow"]],
+    offered: { Subagent: true },
   },
   {
     name: "headless --exclude Bash",
@@ -713,6 +737,7 @@ const rows: Row[] = [
       [...bash("npm test"), "deny"],
       // As without --auto: no recall tools when nobody is present
       [...searchHere, "deny"],
+      [...subagent, "allow"],
     ],
     offered: {
       Edit: true,
@@ -720,6 +745,7 @@ const rows: Row[] = [
       Bash: true,
       SearchHistory: false,
       ReadHistory: false,
+      Subagent: true,
     },
   },
   {
@@ -742,6 +768,7 @@ const rows: Row[] = [
       [...fetchUrl, "deny"],
       [...mcp, "deny"],
       [...searchHere, "deny"],
+      [...subagent, "deny"],
     ],
     offered: {
       Read: true,
@@ -751,7 +778,15 @@ const rows: Row[] = [
       Fetch: false,
       [MCP_TOOL]: false,
       SearchHistory: false,
+      Subagent: false,
     },
+  },
+  {
+    name: "headless --readonly --allow Subagent",
+    approver: false,
+    init: { ...READONLY_HEADLESS, allow: ["Subagent"] },
+    calls: [[...subagent, "allow"]],
+    offered: { Subagent: true },
   },
   {
     name: "headless --readonly --allow Bash(git log*), Fetch and Write",
@@ -878,6 +913,8 @@ const rows: Row[] = [
       ["Search", { pattern: "KEY", path: "/tmp" }, "deny"],
       ["Diff", {}, "allow"],
       ["Diff", { path: "/" }, "deny"],
+      // Off in review until a check can ask for it
+      [...subagent, "deny"],
     ],
     offered: {
       Edit: true,
@@ -887,6 +924,7 @@ const rows: Row[] = [
       List: true,
       Search: true,
       Diff: true,
+      Subagent: false,
     },
   },
 
@@ -959,8 +997,9 @@ const rows: Row[] = [
       [...searchHere, "allow"],
       [...searchAll, "ask"],
       [...outlineOther, "ask"],
+      [...subagent, "ask"],
     ],
-    offered: { Edit: true, Bash: true, SearchHistory: true },
+    offered: { Edit: true, Bash: true, SearchHistory: true, Subagent: true },
   },
 ];
 

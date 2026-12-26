@@ -1,10 +1,7 @@
 import { initializeWithOnboarding } from "../onboarding.js";
 import { setProjectConfigDir } from "../projectConfigDir.js";
 import { setRunSafetyOptions } from "../tools/runSafetyOptions.js";
-import {
-  setBetaSubagentToolEnabled,
-  setBetaUploadArtifactToolEnabled,
-} from "../tools/toolsConfig.js";
+import { setBetaUploadArtifactToolEnabled } from "../tools/toolsConfig.js";
 import { shouldSnapshot, SnapshotService } from "../undo/SnapshotService.js";
 import { logger } from "../util/logger.js";
 
@@ -69,9 +66,6 @@ export async function initializeServices(initOptions: ServiceInitOptions = {}) {
   // Configure beta tools based on command options
   if (commandOptions.betaUploadArtifactTool) {
     setBetaUploadArtifactToolEnabled(true);
-  }
-  if (commandOptions.betaSubagentTool) {
-    setBetaSubagentToolEnabled(true);
   }
   // What Bash and Fetch may reach in this run. Set on every initialization,
   // so a run without the flags (the cn review worker) gets the defaults.

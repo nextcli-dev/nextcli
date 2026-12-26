@@ -177,7 +177,6 @@ const runWithSubagents = (context: CLITestContext, ...extraArgs: string[]) =>
   runCLI(context, {
     args: [
       "-p",
-      "--beta-subagent-tool",
       "--allow",
       "Subagent",
       ...extraArgs,
@@ -299,6 +298,80 @@ describe("E2E: headless subagent", () => {
     expect(text(toolMessages(childBodies[1])[0].content)).toContain(
       "CONTENT-OF-B",
     );
+    expect(result.stdout).toContain("PARENT-ANSWER");
+    expect(result.exitCode).toBe(0);
+  }, 40000);
+
+  // Subagent is closed in cn -p by default, so the run neither offers it nor
+  // reads the agent files; `model: sonnet` isn't in the config, which warns
+  it("reads no agent file in a cn -p run that doesn't allow Subagent", async () => {
+    await fs.mkdir(path.join(context.testDir, ".claude", "agents"), {
+      recursive: true,
+    });
+    await fs.writeFile(
+      path.join(context.testDir, ".claude", "agents", "scout.md"),
+      "---\ndescription: Reads one file\nmodel: sonnet\n---\nSCOUT-PROMPT\n",
+    );
+    const bodies: RequestBody[] = [];
+    mockServer = await startMockModel(context, (body) => {
+      bodies.push(body);
+      return contentChunk("PARENT-ANSWER");
+    });
+    const warning = "model sonnet isn't a model in your config";
+
+    const closed = await runCLI(context, {
+      args: ["-p", "--config", context.configPath!, PARENT_PROMPT],
+      timeout: 30000,
+    });
+
+    expect(closed.exitCode).toBe(0);
+    expect(offeredTools(bodies[0])).not.toContain("Subagent");
+    expect(closed.stderr).not.toContain(warning);
+
+    const allowed = await runWithSubagents(context);
+
+    expect(allowed.exitCode).toBe(0);
+    expect(offeredTools(bodies[1])).toContain("Subagent");
+    expect(allowed.stderr).toContain(warning);
+  }, 60000);
+
+  // --allow Write puts an allow in the parent's rules, which the subagent
+  // runs under, so only the readonly ceiling keeps the write out
+  it("keeps a --readonly run's subagent from writing, whatever the flags allow", async () => {
+    const childBodies: RequestBody[] = [];
+    let parentCalls = 0;
+
+    mockServer = await startMockModel(context, (body) => {
+      if (firstUserText(body).includes(CHILD_TASK)) {
+        childBodies.push(body);
+        return childBodies.length === 1
+          ? toolCallChunk("call_w", "Write", {
+              filepath: "new.txt",
+              content: "WRITTEN",
+            })
+          : contentChunk("CHILD-ANSWER");
+      }
+      parentCalls++;
+      return parentCalls === 1
+        ? toolCallChunk("call_1", "Subagent", subagentArgs(CHILD_TASK))
+        : contentChunk("PARENT-ANSWER");
+    });
+
+    const result = await runWithSubagents(
+      context,
+      "--readonly",
+      "--allow",
+      "Write",
+    );
+
+    expect(childBodies).toHaveLength(2);
+    expect(offeredTools(childBodies[0])).not.toContain("Write");
+    expect(text(toolMessages(childBodies[1])[0].content)).toContain(
+      "Blocked by security policy",
+    );
+    await expect(
+      fs.access(path.join(context.testDir, "new.txt")),
+    ).rejects.toThrow();
     expect(result.stdout).toContain("PARENT-ANSWER");
     expect(result.exitCode).toBe(0);
   }, 40000);
@@ -724,7 +797,6 @@ describe("E2E: headless subagent", () => {
     const result = await runCLI(context, {
       args: [
         "-p",
-        "--beta-subagent-tool",
         "--allow",
         "Subagent",
         "--format",
