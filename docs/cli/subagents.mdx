@@ -1,0 +1,125 @@
+---
+title: "Subagents"
+description: "Define cn subagents in .claude/agents files or config.yaml: where cn reads them, which keys apply, and the tools, models and limits a subagent runs with."
+---
+
+```markdown title=".claude/agents/test-runner.md"
+---
+name: test-runner
+description: Runs the tests a task names and reports each failure with its cause
+tools: Read, Grep, Bash
+maxTurns: 10
+---
+
+Run the tests you are given with `npm test -- <file>`. For each failing test,
+report the assertion that failed and the line it points to. Don't edit files.
+```
+
+```bash
+cn --beta-subagent-tool
+```
+
+Subagents are in beta: `cn` offers the `Subagent` tool only with `--beta-subagent-tool`. The main agent calls it with a task and a subagent's name. The subagent works in a conversation of its own, starting from that task alone, and the main agent gets its final report.
+
+The file format is Claude Code's, and Cursor's `readonly` key works too, so a `.claude/agents` folder written for either tool works in `cn`. A definition can add instructions and narrow the tools the session allows. It can't allow a tool the session doesn't, and it can only run on a model from your config.
+
+## Where cn reads subagents
+
+`cn` reads definitions before each request, in this order. When two have the same name, the first one wins and `cn` warns about the other.
+
+1. `.claude/agents/*.md` in the project
+2. Models in `config.yaml` with the `subagent` role (see [below](#subagents-from-your-config))
+3. Only when `config.yaml` defines none: `~/.claude/agents/*.md`, then `~/.cursor/agents/*.md`
+
+Project files load in any folder, like rules and skills. A `cn review` worker reads `.claude/agents` from the pull request's base commit, so the change under review can't rewrite its reviewer's subagents.
+
+With no subagent defined, the `Subagent` tool isn't offered.
+
+## Frontmatter
+
+| Key | Value |
+|-----|-------|
+| `name` | The name the main agent calls it by. Defaults to the file name without `.md`. At most 256 characters, no `:`, can't start with `-` |
+| `description` | Required. Its first line, cut to 200 characters, is what the main agent sees in the tool's list of subagents |
+| `tools` | The only tools the subagent may use: a comma-separated string or a YAML list. Without it, the subagent gets the session's tools. See [Tools](#tools) |
+| `disallowedTools` | Tools the subagent never gets, in the same form |
+| `model` | `inherit` (the default) or the exact `name` of a model in your config. See [Models](#models) |
+| `maxTurns` | The most model calls the subagent makes. Its last call writes its final answer |
+| `readonly: true` | No `Edit`, `MultiEdit` or `Write`, and `Bash` runs only [read-only commands](/cli/tool-permissions/read-only-commands), as under `--readonly` |
+| `permissionMode` | `plan` works as `readonly: true`. `default` and `dontAsk` change nothing. `acceptEdits`, `auto` and `bypassPermissions` are never applied: the subagent keeps the session's permissions |
+
+The body after the frontmatter is added to the subagent's system prompt.
+
+`cn` skips a file, with a warning, when it has no `description`, its frontmatter isn't valid YAML, its name breaks the rules above, `tools` lists `Agent` or `Task` (a subagent can't start subagents), or it sets `isolation: worktree`. `hooks`, `mcpServers`, `skills`, `memory`, `background`, `effort` and `color` are ignored, so a file in a repository can't start processes through them.
+
+Warnings print in the terminal, or on stderr with `cn -p`, once for each version of a file, and go to `~/.continue/logs/cn.log`.
+
+## Tools
+
+`tools` and `disallowedTools` take Claude Code's tool names or `cn`'s:
+
+| Claude Code | cn |
+|-------------|----|
+| `Read`, `Write`, `Bash` | the same |
+| `Edit`, `MultiEdit` | `Edit` and `MultiEdit` (`cn` offers one of them, depending on the model) |
+| `Grep` | `Search` |
+| `Glob`, `LS` | `List` |
+| `WebFetch` | `Fetch` |
+| `TodoWrite` | `Checklist` |
+| `Skill` | `Skills` |
+| `BashOutput` | `CheckBackgroundJob` |
+
+`Diff` and the other `cn` names above can be listed as they are. A name `cn` doesn't have, such as `WebSearch` or `NotebookEdit`, is left out with a warning.
+
+Argument patterns aren't supported in either list. In `tools`, `Bash(git *)` leaves `Bash` out. In `disallowedTools`, it denies all of `Bash`.
+
+A tool in `tools` still goes through the session's permissions; the list only removes tools. This differs from the `tools:` line of an [`--agent` file](/cli/tool-permissions/agent-files), which allows the tools it lists. So with `tools: Read, Bash`, a subagent of `cn -p` still runs only read-only commands, and one under `--auto` gets `Read` and `Bash` and nothing else.
+
+## Models
+
+- `model: inherit`, or no `model`: the session's model, including one you switched to with `/model`.
+- The exact `name` of a model in your config: that model, with its own provider and key.
+- Anything else, such as `sonnet` or a Cursor model id: the session's model, with a warning. `cn` doesn't map model aliases.
+
+## Permissions
+
+A subagent runs under the session's rules, read again for each of its requests, so a mode switch applies to it at once. On top of them:
+
+- It never gets `Subagent`, `AskQuestion`, `SearchHistory`, `ReadHistory`, `Exit`, `ReportFailure` or `UploadArtifact`, whatever the rules allow.
+- Its `tools`, `disallowedTools` and `readonly` narrow what is left.
+
+The `Subagent` tool itself asks in the TUI and is excluded in `cn -p`, so a headless run needs `--allow Subagent`. See the [defaults](/cli/tool-permissions/defaults).
+
+In the TUI, a subagent's call that needs approval shows in the same prompt as the main agent's, with the subagent's name. In `cn -p` nobody can approve it, so the call is refused and the subagent goes on without it.
+
+## Limits
+
+A subagent's model calls count against the run's `--max-turns`, `--max-session-tokens`, `--max-cost` and `--max-time`. It stops one call early, so the main agent keeps a call for its own answer. `maxTurns` caps the subagent's own calls on top of that.
+
+The main agent runs one subagent at a time, and nothing else runs beside it. <kbd>Esc</kbd> or <kbd>Ctrl</kbd>+<kbd>C</kbd> stops the subagent with the rest of the turn.
+
+## Results and transcripts
+
+The main agent gets the subagent's final answer, up to 24,000 characters, with its status (completed, failed, interrupted or stopped at a limit) and the calls, tokens and cost it used. The text the subagent wrote before its final answer isn't passed on.
+
+Each subagent's whole conversation is saved to `~/.continue/sessions/<session id>.subagents/<tool call id>.json`, after a failure or an interrupt too.
+
+## Subagents from your config
+
+A model with the `subagent` role and a system message is a subagent named after the model. Its system message is the subagent's prompt, and its first line is its description in the list.
+
+```yaml title="~/.continue/config.yaml"
+models:
+  - name: reviewer
+    provider: anthropic
+    model: claude-sonnet-4-5
+    apiKey: ${{ secrets.ANTHROPIC_API_KEY }}
+    roles:
+      - subagent
+    chatOptions:
+      baseSystemMessage: |
+        Reviews a diff for bugs and reports each one with its file and line.
+        Report only problems you can point to in the code.
+```
+
+A model subagent gets the session's tools. To narrow them, define it in `.claude/agents` with `model: reviewer` instead.
