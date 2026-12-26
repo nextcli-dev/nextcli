@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.24.0](https://github.com/nextcli-dev/nextcli/compare/cli-v0.23.3...cli-v0.24.0) (2026-12-26)
+
+
+### Features
+
+* **cli:** ask the user for a subagent's tool calls ([#306](https://github.com/nextcli-dev/nextcli/issues/306)) ([fd3b046](https://github.com/nextcli-dev/nextcli/commit/fd3b046aef2ea4f4e694699f473a53a07e814b6b))
+* **cli:** discover trusted root review checks and add role-based prompts ([#299](https://github.com/nextcli-dev/nextcli/issues/299)) ([e43c231](https://github.com/nextcli-dev/nextcli/commit/e43c231c3eab74368f3c4306c48b0621a7445724))
+* **cli:** subagent definitions from agent files ([#311](https://github.com/nextcli-dev/nextcli/issues/311)) ([8516dd7](https://github.com/nextcli-dev/nextcli/commit/8516dd7433fef148e26bee724386107133888ce2))
+* **cli:** subagent transcripts and usage ([#308](https://github.com/nextcli-dev/nextcli/issues/308)) ([76a1a61](https://github.com/nextcli-dev/nextcli/commit/76a1a61019ad9e6c241fe2f381b35cb1e9e799eb))
+* **cli:** TUI runs read-only Bash commands without asking ([#294](https://github.com/nextcli-dev/nextcli/issues/294)) ([193262a](https://github.com/nextcli-dev/nextcli/commit/193262afa8ea6743ca19685e00a3ca34460d2d50))
+* **vscode:** Ask First runs read-only terminal commands ([#293](https://github.com/nextcli-dev/nextcli/issues/293)) ([bbccfb3](https://github.com/nextcli-dev/nextcli/commit/bbccfb3246fd95fdd83536ab3e0e66dd50934fe3))
+
+
+### Bug Fixes
+
+* **cli:** give a subagent its own run context ([#301](https://github.com/nextcli-dev/nextcli/issues/301)) ([e543825](https://github.com/nextcli-dev/nextcli/commit/e5438250d3fc401d7fa0a7fd084f9c51dee31bb6))
+* **cli:** interrupting the turn stops its subagent ([#300](https://github.com/nextcli-dev/nextcli/issues/300)) ([251d294](https://github.com/nextcli-dev/nextcli/commit/251d294ab6ea5a2b0c762007d3e248e82978a533))
+* **cli:** subagent calls count against the run's limits ([#302](https://github.com/nextcli-dev/nextcli/issues/302)) ([978c6bc](https://github.com/nextcli-dev/nextcli/commit/978c6bc5a0c0d8c7ca9bf5b7881c10aea8a3bcf0))
+* **cli:** subagent result and progress ([#307](https://github.com/nextcli-dev/nextcli/issues/307)) ([68e0e24](https://github.com/nextcli-dev/nextcli/commit/68e0e243673f00a245b49180536196f61b32fe07))
+* **cli:** subagents get their tool results and run one at a time ([#297](https://github.com/nextcli-dev/nextcli/issues/297)) ([3a54989](https://github.com/nextcli-dev/nextcli/commit/3a54989671a9f1bca939675201a78b27232b317a))
+* **terminal-security:** wider read-only set, close strict-mode holes ([#292](https://github.com/nextcli-dev/nextcli/issues/292)) ([e5952fb](https://github.com/nextcli-dev/nextcli/commit/e5952fbceeb3d1978290bb25e7a2c7e89182bf62))
+
 ## [0.23.3](https://github.com/nextcli-dev/nextcli/compare/cli-v0.23.2...cli-v0.23.3) (2026-12-15)
 
 
