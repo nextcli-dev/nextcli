@@ -40,15 +40,20 @@ vi.mock("../session.js", () => ({
 }));
 
 vi.mock("./get-agents.js", () => ({
-  getSubagent: () => ({
-    model: {
-      name: "reader",
-      chatOptions: { baseSystemMessage: "You read files." },
+  listSubagents: () => [
+    {
+      definition: {
+        name: "reader",
+        description: "You read files.",
+        prompt: "You read files.",
+        model: "reader",
+        readonly: false,
+        disallowedTools: [],
+        source: "config.yaml",
+      },
+      agent: { model: { name: "reader" }, llmApi: {} },
     },
-    llmApi: {},
-  }),
-  getAgentNames: () => ["reader"],
-  generateSubagentToolDescription: () => "Starts a subagent",
+  ],
 }));
 
 vi.mock("../tools/index.js", () => ({
@@ -134,7 +139,7 @@ describe("a subagent's call that needs approval", () => {
         toolPermissionManager.approveRequest(requestId);
       },
     );
-    const tool = await subagentTool();
+    const tool = (await subagentTool())!;
 
     const output = await tool.run(args, {
       toolCallId: "call_1",
@@ -162,7 +167,7 @@ describe("a subagent's call that needs approval", () => {
 
   it("shows each of the child's calls under the Subagent call, without their output", async () => {
     const shown: string[] = [];
-    const tool = await subagentTool();
+    const tool = (await subagentTool())!;
 
     await tool.run(args, {
       toolCallId: "call_1",
@@ -179,7 +184,7 @@ describe("a subagent's call that needs approval", () => {
 
   it("marks a refused call of the child in its progress", async () => {
     const shown: string[] = [];
-    const tool = await subagentTool();
+    const tool = (await subagentTool())!;
 
     await tool.run(args, {
       toolCallId: "call_1",
@@ -227,7 +232,7 @@ describe("a subagent's call that needs approval", () => {
       throw new Error("no such file");
     });
     const shown: string[] = [];
-    const tool = await subagentTool();
+    const tool = (await subagentTool())!;
 
     await tool.run(args, {
       toolCallId: "call_1",
@@ -250,7 +255,7 @@ describe("a subagent's call that needs approval", () => {
       return "CHILD-ANSWER";
     });
     const shown: string[] = [];
-    const tool = await subagentTool();
+    const tool = (await subagentTool())!;
 
     await tool.run(args, {
       toolCallId: "call_1",
@@ -262,7 +267,7 @@ describe("a subagent's call that needs approval", () => {
   });
 
   it("hands the child the user's refusal", async () => {
-    const tool = await subagentTool();
+    const tool = (await subagentTool())!;
 
     const output = await tool.run(args, {
       toolCallId: "call_1",
@@ -284,7 +289,7 @@ describe("a subagent's call that needs approval", () => {
   });
 
   it("is refused without asking when the run has no prompt", async () => {
-    const tool = await subagentTool();
+    const tool = (await subagentTool())!;
 
     await tool.run(args, { toolCallId: "call_1", parallelToolCallCount: 1 });
 
@@ -302,7 +307,7 @@ describe("a subagent's call that needs approval", () => {
   it("is refused without asking in an unattended run, even with a prompt", async () => {
     parent.permissions = { ...parent.permissions, unattended: true };
     const onPermissionRequest = vi.fn();
-    const tool = await subagentTool();
+    const tool = (await subagentTool())!;
 
     await tool.run(args, {
       toolCallId: "call_1",

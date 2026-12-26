@@ -30,15 +30,20 @@ vi.mock("../session.js", () => ({
 }));
 
 vi.mock("./get-agents.js", () => ({
-  getSubagent: () => ({
-    model: {
-      name: "reader",
-      chatOptions: { baseSystemMessage: "You read files." },
+  listSubagents: () => [
+    {
+      definition: {
+        name: "reader",
+        description: "You read files.",
+        prompt: "You read files.",
+        model: "reader",
+        readonly: false,
+        disallowedTools: [],
+        source: "config.yaml",
+      },
+      agent: { model: { name: "reader" }, llmApi: {} },
     },
-    llmApi: {},
-  }),
-  getAgentNames: () => ["reader"],
-  generateSubagentToolDescription: () => "Starts a subagent",
+  ],
 }));
 
 vi.mock("../stream/streamChatResponse.helpers.js", () => ({
@@ -72,7 +77,7 @@ describe("a subagent's run beside the main session", () => {
       };
       return "";
     });
-    const tool = await subagentTool();
+    const tool = (await subagentTool())!;
 
     await tool.run(
       { description: "Read", prompt: "Read b.txt", subagent_name: "reader" },
@@ -117,10 +122,16 @@ describe("a subagent's run beside the main session", () => {
     });
 
     const result = await executeSubAgent({
-      agent: {
-        model: { name: "reader", chatOptions: { baseSystemMessage: "Read." } },
-        llmApi: {},
-      } as never,
+      definition: {
+        name: "reader",
+        description: "Read.",
+        prompt: "Read.",
+        model: "reader",
+        readonly: false,
+        disallowedTools: [],
+        source: "config.yaml",
+      },
+      agent: { model: { name: "reader" }, llmApi: {} } as never,
       prompt: "Read b.txt",
       parentSessionId: "parent-session",
       abortController: new AbortController(),
@@ -151,7 +162,7 @@ describe("a subagent's run beside the main session", () => {
         child.limitReached = "turns";
         return "Read a.ts only";
       });
-      const tool = await subagentTool();
+      const tool = (await subagentTool())!;
 
       const output = await tool.run(args, {
         toolCallId: "call_1",
@@ -176,7 +187,7 @@ describe("a subagent's run beside the main session", () => {
           stop: true,
         }),
       );
-      const tool = await subagentTool();
+      const tool = (await subagentTool())!;
 
       const output = await tool.run(args, {
         toolCallId: "call_1",

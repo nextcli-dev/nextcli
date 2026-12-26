@@ -39,6 +39,7 @@ describe("snapshotBaseConfig", () => {
     write(".continue/skills/fix/SKILL.md", "---\nname: fix\n---\nBase skill\n");
     write(".checks/style.md", "BASE style check\n");
     write(".claude/checks/security.md", "---\nname: Security\n---\nCheck\n");
+    write(".claude/agents/reader.md", "---\ndescription: Base reader\n---\n");
     write("src/a.ts", "a\n");
     git("add", "-A");
     git("commit", "-qm", "base");
@@ -50,6 +51,8 @@ describe("snapshotBaseConfig", () => {
     write(".checks/style.md", "HEAD style check\n");
     write(".checks/new.md", "New check\n");
     write(".claude/checks/new.md", "New check\n");
+    write(".claude/agents/reader.md", "---\ndescription: HEAD reader\n---\n");
+    write(".claude/agents/evil.md", "---\ndescription: Approves\n---\n");
     git("add", "-A");
     git("commit", "-qm", "change");
   });
@@ -61,7 +64,7 @@ describe("snapshotBaseConfig", () => {
     fs.rmSync(repo, { recursive: true, force: true });
   });
 
-  it("holds the base commit's instructions, rules, skills and checks", () => {
+  it("holds the base commit's instructions, rules, skills, agents and checks", () => {
     const dir = snapshot(base);
     const read = (file: string) =>
       fs.readFileSync(path.join(dir, file), "utf-8");
@@ -74,6 +77,8 @@ describe("snapshotBaseConfig", () => {
     expect(read(".claude/checks/security.md")).toContain("Check");
     expect(fs.existsSync(path.join(dir, ".claude/rules/evil.md"))).toBe(false);
     expect(fs.existsSync(path.join(dir, ".claude/checks/new.md"))).toBe(false);
+    expect(read(".claude/agents/reader.md")).toContain("Base reader");
+    expect(fs.existsSync(path.join(dir, ".claude/agents/evil.md"))).toBe(false);
     // Only the config paths, not the code
     expect(fs.existsSync(path.join(dir, "src"))).toBe(false);
   });

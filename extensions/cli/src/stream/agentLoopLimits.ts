@@ -332,6 +332,11 @@ export interface SubagentRun {
   /** Set when the subagent's run ended at one of the limits */
   limitReached?: AgentLoopLimitKind;
   /**
+   * Its definition's cap on its own model calls, inside the run's limits:
+   * its last call is its final answer, as at --max-turns
+   */
+  maxTurns?: number;
+  /**
    * The Subagent call it runs for: its calls, and the summaries that compact
    * its history, are tagged and summed on it
    */
@@ -376,6 +381,8 @@ export class AgentLoopBudget {
   private readonly usageAtStart: UsageSnapshot | undefined;
   /** The run's model calls so far; a subagent's count with its parent's */
   private readonly calls: { count: number };
+  /** A subagent's own model calls, for its maxTurns */
+  private ownCalls = 0;
   private lastCall: UsageSnapshot | undefined;
   private lastTurnStartedAt: number | undefined;
 
@@ -403,6 +410,22 @@ export class AgentLoopBudget {
   }
 
   /**
+   * A subagent's own cap: its last allowed call is its final answer, and a
+   * call past it is stopped
+   */
+  private checkOwnTurns(turn: number): LimitWrapUp | undefined {
+    const maxTurns = this.subagent?.maxTurns;
+    if (maxTurns === undefined || turn < maxTurns) {
+      return undefined;
+    }
+    return {
+      limit: "turns",
+      description: `limit of ${maxTurns} model calls (maxTurns)`,
+      ...(turn > maxTurns && { stop: true }),
+    };
+  }
+
+  /**
    * Call before each model call. Returns the limit when this call must be
    * the last one, and records it for the headless exit code, or a
    * subagent's on its run: the main session's own limit decides the code.
@@ -417,6 +440,7 @@ export class AgentLoopBudget {
     this.lastTurnStartedAt = now;
     const wrapUp =
       this.check(turn) ??
+      this.checkOwnTurns(this.ownCalls + 1) ??
       (this.timed
         ? checkTimeLimit(this.limits, lastTurnSeconds, now)
         : undefined);
@@ -424,6 +448,7 @@ export class AgentLoopBudget {
     // leaves the run's next call to its parent
     if (!wrapUp?.stop) {
       this.calls.count = turn;
+      this.ownCalls++;
     }
     if (wrapUp && this.subagent) {
       this.subagent.limitReached = wrapUp.limit;
@@ -508,8 +533,12 @@ const WRAP_UP_END = [
   "Give your final answer from what you have found so far, in the format the task asked for.",
   "Say briefly what you did not get to check.",
 ].join(" ");
-/** A limit's description: it ends with the flag that set the limit */
-const WRAP_UP_LIMIT = /^[^\n]+ \(--max-(?:turns|session-tokens|cost|time)\)$/;
+/**
+ * A limit's description: it ends with the flag that set the limit, or a
+ * subagent definition's maxTurns
+ */
+const WRAP_UP_LIMIT =
+  /^[^\n]+ \((?:--max-(?:turns|session-tokens|cost|time)|maxTurns)\)$/;
 
 /** Sent before the last model call of a run that reached a limit */
 export function wrapUpMessage(wrapUp: LimitWrapUp): string {

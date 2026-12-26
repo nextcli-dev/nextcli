@@ -6,7 +6,7 @@ The behavior is pinned by [`permissionMatrix.test.ts`](../src/permissions/permis
 
 ## Summary
 
-Every tool call ends as `allow`, `ask` or `exclude`. The first rule that matches the call decides it. Three checks then run on every call, whatever the rules say: `--readonly` blocks the write tools, a subagent is denied the tools a child never gets, and `Bash` may be held to read-only commands. When nobody can answer, `ask` means refused.
+Every tool call ends as `allow`, `ask` or `exclude`. The first rule that matches the call decides it. Three checks then run on every call, whatever the rules say: `--readonly` blocks the write tools, a subagent never gets a tool no child gets or its definition rules out, and `Bash` may be held to read-only commands. When nobody can answer, `ask` means refused.
 
 | Permission | Meaning                                                 |
 | ---------- | ------------------------------------------------------- |
@@ -21,6 +21,7 @@ No rule, flag or mode can undo these:
 - `--readonly` never runs `Edit`, `MultiEdit` or `Write`.
 - Under `--readonly`, `Bash` runs only read-only commands.
 - A subagent never runs a tool in `SUBAGENT_CHILD_EXCLUDED_TOOLS` (`packages/subagent`): `Subagent`, `AskQuestion`, `SearchHistory`, `ReadHistory`, `Exit`, `ReportFailure` and `UploadArtifact`.
+- A subagent never runs a tool its definition's `disallowedTools` names, nor, when the definition has a `tools` list, any tool outside it. A definition with `readonly: true` (or `permissionMode: plan`) runs under the `--readonly` ceiling.
 - A command `terminal-security` marks disabled (`rm -rf /`) never runs.
 - A destructive command (a broad delete) always needs a person.
 - `ask` with nobody to answer is refused.
@@ -32,7 +33,7 @@ So `--readonly --allow "*"` still can't write, and `cn -p --readonly --allow "Ba
 `checkToolPermission` does four steps:
 
 1. **First match.** The first rule that matches gives the base permission. No match means `ask`.
-2. **Ceilings.** Under `--readonly`, `Edit`, `MultiEdit` and `Write` become `exclude`. In a subagent, so do the tools in `childTools.never`. Both come from `excludedByCeiling`.
+2. **Ceilings.** Under `--readonly`, `Edit`, `MultiEdit` and `Write` become `exclude`. In a subagent, so do the tools in `childTools.never` and, when `childTools.only` is set, every tool not in it. Both come from `excludedByCeiling`.
 3. **Bash check.** `Bash` has its own evaluator, from `terminal-security`. It rates every call:
 
    | Command                            | Result                                      |
@@ -109,13 +110,13 @@ An allow matches one command, as written. A line the rules don't allow as a whol
 
 "Nobody can answer" is the `unattended` limit. `services/index.ts` sets it when a run is headless and has no approver.
 
-| Run                | Who answers `ask`                                     | Rules                                                                                                      |
-| ------------------ | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `cn`               | you                                                   | as in the table above                                                                                      |
-| `cn -p`            | nobody                                                | as above, with the closed headless defaults                                                                |
-| `cn serve`         | the client, through `POST /permission`                | TUI defaults; it is headless but not unattended                                                            |
-| `cn review` worker | nobody                                                | closed headless defaults plus `allow` `Edit`, `MultiEdit`, `Write`. The operator's flags aren't passed     |
-| Subagent           | whoever answers the parent's asks; in `cn -p`, nobody | the parent's rules and limits, re-read each request, with `childTools.never` as a ceiling (see Guarantees) |
+| Run                | Who answers `ask`                                     | Rules                                                                                                  |
+| ------------------ | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `cn`               | you                                                   | as in the table above                                                                                  |
+| `cn -p`            | nobody                                                | as above, with the closed headless defaults                                                            |
+| `cn serve`         | the client, through `POST /permission`                | TUI defaults; it is headless but not unattended                                                        |
+| `cn review` worker | nobody                                                | closed headless defaults plus `allow` `Edit`, `MultiEdit`, `Write`. The operator's flags aren't passed |
+| Subagent           | whoever answers the parent's asks; in `cn -p`, nobody | the parent's rules and limits, re-read each request, with its definition's ceilings (see Guarantees)   |
 
 The review worker's rules are set in `reviewWorker.ts`, and a subagent's in `subagent/executor.ts`.
 

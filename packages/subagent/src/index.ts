@@ -1,5 +1,12 @@
 export { SUBAGENT_CHILD_EXCLUDED_TOOLS } from "./childTools.js";
 export {
+  parseSubagentFile,
+  resolveSubagents,
+  subagentFromConfigModel,
+  type ParsedSubagentFile,
+  type SubagentDefinition,
+} from "./definition.js";
+export {
   describeSubagentUsage,
   formatSubagentResult,
   parseSubagentResult,

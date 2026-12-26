@@ -203,6 +203,7 @@
               "cli/headless-mode",
               "cli/workspace-trust",
               "cli/configuration",
+              "cli/subagents",
               {
                 "group": "Modes",
                 "pages": [

@@ -23,9 +23,20 @@ vi.mock("../session.js", () => ({
 }));
 
 vi.mock("./get-agents.js", () => ({
-  getSubagent: () => ({ model: { name: "reader" }, llmApi: {} }),
-  getAgentNames: () => ["reader"],
-  generateSubagentToolDescription: () => "Starts a subagent",
+  listSubagents: () => [
+    {
+      definition: {
+        name: "reader",
+        description: "You read files.",
+        prompt: "You read files.",
+        model: "reader",
+        readonly: false,
+        disallowedTools: [],
+        source: "config.yaml",
+      },
+      agent: { model: { name: "reader" }, llmApi: {} },
+    },
+  ],
 }));
 
 vi.mock("../stream/streamChatResponse.helpers.js", () => ({
@@ -76,7 +87,7 @@ describe("interrupting a turn while its subagent runs", () => {
 
   it("stops the child at once and returns what it had written", async () => {
     const started = childStarts();
-    const tool = await subagentTool();
+    const tool = (await subagentTool())!;
     const run = tool.run(args, context);
     const child = await started;
 
@@ -105,7 +116,7 @@ describe("interrupting a turn while its subagent runs", () => {
         throw new Error("Request aborted");
       },
     );
-    const tool = await subagentTool();
+    const tool = (await subagentTool())!;
 
     const output = await tool.run(args, context);
 
@@ -117,7 +128,7 @@ describe("interrupting a turn while its subagent runs", () => {
 
   it("reports a child that fails on its own as failed", async () => {
     childStream.mockRejectedValueOnce(new Error("Model not found"));
-    const tool = await subagentTool();
+    const tool = (await subagentTool())!;
 
     const output = await tool.run(args, context);
 
@@ -134,7 +145,7 @@ describe("interrupting a turn while its subagent runs", () => {
       (streamArgs[8] as ChildRun).answer = "Two files";
       return "Two files";
     });
-    const tool = await subagentTool();
+    const tool = (await subagentTool())!;
 
     const output = await tool.run(args, context);
     turn.abort();

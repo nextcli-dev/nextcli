@@ -31,7 +31,7 @@ Some tools exist only in some runs:
 | `AskQuestion` | only in the TUI, and never in a subagent. Nobody can answer a question in `cn -p` or `cn serve` |
 | `ReportFailure` | with `--id` |
 | `UploadArtifact` | with `--id` and `--beta-upload-artifact-tool` |
-| `Subagent` | with `--beta-subagent-tool` |
+| `Subagent` | with `--beta-subagent-tool`, when at least one [subagent is defined](/cli/subagents#where-cn-reads-subagents) |
 | `SearchHistory`, `ReadHistory` | in the TUI and `cn serve`, never in a subagent. Not in `cn -p`, with or without `--auto`, unless [checkpoint compaction](/cli/configuration#compaction) is on; `--allow SearchHistory` opts a run in, except under `--auto`, which ignores the flags. Searching every session, or reading another session's turns or outline, asks first. In `cn -p` they read only this session: any other scope or session is an error the model can recover from, and the run goes on |
 
 A capable model gets `MultiEdit`, and other models get `Edit`. Both have the same permissions.
@@ -49,4 +49,4 @@ In every kind of run, `Bash` runs without secret-like environment variables (`--
 | `cn -p --readonly` | nobody | flags, then the plan-mode defaults. Never writes; `Bash` read-only. This is what `nextcli-checks` runs on a pull request. Add `--confine-reads` to keep `Read`, `List`, `Diff` and `Search` inside the working directory |
 | `cn review` | nobody | `--exclude` and `--ask`, then the closed headless defaults plus `Edit`, `MultiEdit` and `Write` for files inside the worker's worktree (never its `.git`), so the worker can fix them. Reads stay inside the worktree, as with `--confine-reads`. `cn review` refuses `--allow`, `--auto`, `--pass-env` and `--allow-private-fetch` |
 | `cn review --readonly` | nobody | `--exclude` and `--ask`, then the plan-mode defaults. Never writes; `Bash` read-only; reads stay inside the worktree |
-| `Subagent` (`--beta-subagent-tool`) | whoever approves the session's calls: you in `cn`, the client in `cn serve`. Nobody in `cn -p`, so `ask` is refused | the session's rules and limits. A subagent never gets `Subagent`, `AskQuestion`, `SearchHistory`, `ReadHistory`, `Exit`, `ReportFailure` or `UploadArtifact`, whatever the rules allow |
+| `Subagent` (`--beta-subagent-tool`) | whoever approves the session's calls: you in `cn`, the client in `cn serve`. Nobody in `cn -p`, so `ask` is refused | the session's rules and limits. A subagent never gets `Subagent`, `AskQuestion`, `SearchHistory`, `ReadHistory`, `Exit`, `ReportFailure` or `UploadArtifact`, whatever the rules allow. Its definition can narrow its tools further: see [subagents](/cli/subagents#permissions) |

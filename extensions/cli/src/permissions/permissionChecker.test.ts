@@ -1223,4 +1223,45 @@ describe("a subagent's ceiling", () => {
       ).permission,
     ).toBe("exclude");
   });
+
+  describe("with only the tools its definition lists", () => {
+    const narrowed: ToolPermissions = {
+      ...child,
+      childTools: { only: ["Read", "Exit"], never: ["Exit"] },
+    };
+
+    it("excludes every other tool, an allowed MCP tool or a scoped allow too", () => {
+      for (const name of ["Bash", "Write", "github_create_issue"]) {
+        expect(
+          checkToolPermission({ name, arguments: {} }, narrowed).permission,
+        ).toBe("exclude");
+        expect(isToolOffered(name, narrowed, false)).toBe(false);
+      }
+      const scoped: ToolPermissions = {
+        ...narrowed,
+        policies: [
+          {
+            tool: "Bash",
+            permission: "allow",
+            argumentMatches: { command: "git *" },
+          },
+        ],
+      };
+      expect(isToolOffered("Bash", scoped, false)).toBe(false);
+    });
+
+    it("keeps a listed tool under the policies, and never wins over the list", () => {
+      expect(
+        checkToolPermission(
+          { name: "Read", arguments: { filepath: "a.ts" } },
+          narrowed,
+        ).permission,
+      ).toBe("allow");
+      expect(isToolOffered("Read", narrowed, false)).toBe(true);
+      expect(
+        checkToolPermission({ name: "Exit", arguments: {} }, narrowed)
+          .permission,
+      ).toBe("exclude");
+    });
+  });
 });

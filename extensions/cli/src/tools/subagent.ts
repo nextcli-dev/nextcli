@@ -2,17 +2,14 @@ import {
   formatSubagentResult,
   subagentNameDescription,
   SubagentStatus,
+  subagentToolDescription,
 } from "@nextcli/subagent";
 
 import { serviceContainer } from "../services/ServiceContainer.js";
 import { ModelServiceState, SERVICE_NAMES } from "../services/types.js";
 import { getCurrentSession } from "../session.js";
 import { executeSubAgent } from "../subagent/executor.js";
-import {
-  generateSubagentToolDescription,
-  getSubagent,
-  getAgentNames as getSubagentNames,
-} from "../subagent/get-agents.js";
+import { listSubagents } from "../subagent/get-agents.js";
 import { SUBAGENT_TOOL_META } from "../subagent/index.js";
 import { writeSubagentTranscript } from "../subagent/transcript.js";
 import { recordSubagentRun } from "../subagent/usage.js";
@@ -20,15 +17,28 @@ import { logger } from "../util/logger.js";
 
 import { Tool, ToolRunContext } from "./types.js";
 
-export const subagentTool = async (): Promise<Tool> => {
+/**
+ * The Subagent tool, built with the tools for each request, or undefined when
+ * there is no subagent to start
+ */
+export const subagentTool = async (): Promise<Tool | undefined> => {
   const modelServiceState = await serviceContainer.get<ModelServiceState>(
     SERVICE_NAMES.MODEL,
   );
+  const subagents = listSubagents(modelServiceState);
+  if (!subagents.length) {
+    return undefined;
+  }
+  const names = subagents.map(({ definition }) => definition.name);
+  const getSubagent = (name: string) =>
+    subagents.find(({ definition }) => definition.name === name);
 
   return {
     ...SUBAGENT_TOOL_META,
 
-    description: generateSubagentToolDescription(modelServiceState),
+    description: subagentToolDescription(
+      subagents.map(({ definition }) => definition),
+    ),
 
     parameters: {
       ...SUBAGENT_TOOL_META.parameters,
@@ -36,9 +46,7 @@ export const subagentTool = async (): Promise<Tool> => {
         ...SUBAGENT_TOOL_META.parameters.properties,
         subagent_name: {
           type: "string",
-          description: subagentNameDescription(
-            modelServiceState ? getSubagentNames(modelServiceState) : [],
-          ),
+          description: subagentNameDescription(names),
         },
       },
     },
@@ -46,12 +54,9 @@ export const subagentTool = async (): Promise<Tool> => {
     preprocess: async (args: any) => {
       const { description, subagent_name } = args;
 
-      const agent = getSubagent(modelServiceState, subagent_name);
-      if (!agent) {
+      if (!getSubagent(subagent_name)) {
         throw new Error(
-          `Unknown agent type: ${subagent_name}. Available agents: ${getSubagentNames(
-            modelServiceState,
-          ).join(", ")}`,
+          `Unknown agent type: ${subagent_name}. Available agents: ${names.join(", ")}`,
         );
       }
 
@@ -60,7 +65,7 @@ export const subagentTool = async (): Promise<Tool> => {
         preview: [
           {
             type: "text",
-            content: `Spawning ${agent.model.name} to: ${description}`,
+            content: `Spawning ${subagent_name} to: ${description}`,
           },
         ],
       };
@@ -71,9 +76,8 @@ export const subagentTool = async (): Promise<Tool> => {
 
       logger.debug("subagent args", { args, context });
 
-      // get agent configuration
-      const agent = getSubagent(modelServiceState, subagent_name);
-      if (!agent) {
+      const subagent = getSubagent(subagent_name);
+      if (!subagent) {
         throw new Error(`Unknown agent type: ${subagent_name}`);
       }
 
@@ -91,7 +95,7 @@ export const subagentTool = async (): Promise<Tool> => {
 
       const startedAt = new Date().toISOString();
       const result = await executeSubAgent({
-        agent,
+        ...subagent,
         prompt,
         parentSessionId,
         abortController,
@@ -112,7 +116,7 @@ export const subagentTool = async (): Promise<Tool> => {
           : result.success
             ? SubagentStatus.Completed
             : SubagentStatus.Failed;
-      const name = agent.model.name;
+      const name = subagent.definition.name;
       const toolCallId = context?.toolCallId ?? "";
 
       // Saved in every mode, after an interrupt or a failure too

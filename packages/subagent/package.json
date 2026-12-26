@@ -1,7 +1,7 @@
 {
   "name": "@nextcli/subagent",
   "version": "1.0.0",
-  "description": "The Subagent tool contract shared by cn and the NextCLI VS Code extension: tool name, parameters, description, result format and the tools a subagent never gets",
+  "description": "The Subagent tool contract shared by cn and the NextCLI VS Code extension: tool name, parameters, description, result format, the tools a subagent never gets, and subagent definitions from agent files",
   "private": true,
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

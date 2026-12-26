@@ -283,15 +283,17 @@ const WRITE_TOOLS = new Set(["Edit", "MultiEdit", "Write"]);
 
 /**
  * A tool the run's ceiling rules out whatever the policies say: a write tool
- * under --readonly, or a tool a subagent never gets
+ * under --readonly, or a tool a subagent doesn't get
  */
 function excludedByCeiling(
   toolName: string,
   permissions: ToolPermissions,
 ): boolean {
+  const { childTools } = permissions;
   return (
     (permissions.readonly === true && WRITE_TOOLS.has(toolName)) ||
-    permissions.childTools?.never.includes(toolName) === true
+    childTools?.never.includes(toolName) === true ||
+    childTools?.only?.includes(toolName) === false
   );
 }
 
@@ -346,7 +348,8 @@ export function isToolOffered(
  * limits:
  *
  * - --readonly excludes Edit, MultiEdit and Write whatever the policies say.
- * - A subagent's childTools.never are excluded, likewise.
+ * - A subagent's childTools.never, and with childTools.only every tool not
+ *   in it, are excluded, likewise.
  * - confineReads excludes a read outside the working directory, likewise.
  * - A tool that judges its own calls (Bash) is evaluated strictly under
  *   --readonly, and in a headless run for any allow that isn't an operator's

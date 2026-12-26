@@ -7,8 +7,8 @@ import { isRulePath } from "../../hubLoader.js";
 
 /**
  * What cn review reads from the base commit instead of the working tree: the
- * project's instructions, rules and skills, which become the reviewer's
- * system prompt and tools, and the checks themselves. The change under review
+ * project's instructions, rules, skills and subagents, which become the
+ * reviewer's system prompt and tools, and the checks themselves. The change under review
  * must not be able to write them. Paths are from the repository root.
  */
 export const BASE_CONFIG_PATHS = [
@@ -24,6 +24,7 @@ export const BASE_CONFIG_PATHS = [
   ".claude/rules",
   ".claude/skills",
   ".claude/checks",
+  ".claude/agents",
 ];
 
 const MAX_BUFFER = 64 * 1024 * 1024;
