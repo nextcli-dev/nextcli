@@ -97,14 +97,17 @@ export function trackStreamAttempts(options: {
    */
   traced: () => { context?: ContextSnapshot; prefix?: RequestPrefix };
   /**
-   * Records the call when it threw, unless the attempt the error ended is
-   * already recorded: a preparation stopped before any chunk is priced from
-   * `inputTokens`, any other failure is recorded unpriced
+   * Records the call when it threw, unless the attempt the error ended, or
+   * whose retry it stopped, is already recorded: a preparation stopped before
+   * any chunk is priced from `inputTokens`, any other failure is recorded
+   * unpriced
    */
   failed: (error: unknown, aborted: boolean, inputTokens: number) => void;
 } {
   let firstTokenAt: number | undefined;
   const recordedErrors = new WeakSet<object>();
+  const isRecorded = (error: unknown) =>
+    typeof error === "object" && error !== null && recordedErrors.has(error);
   let retried = false;
   const traced = () => {
     const { context, prefix } = options;
@@ -119,7 +122,8 @@ export function trackStreamAttempts(options: {
     firstTokenAt: () => firstTokenAt,
     traced,
     failed: (error, aborted, inputTokens) => {
-      if (typeof error === "object" && error && recordedErrors.has(error)) {
+      const stoppedRetryOf = error instanceof Error ? error.cause : undefined;
+      if (isRecorded(error) || isRecorded(stoppedRetryOf)) {
         return;
       }
       const { model, requestStartTime, summary, preparation, subagent } =

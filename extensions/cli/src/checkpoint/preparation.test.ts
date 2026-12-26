@@ -580,6 +580,34 @@ describe("checkpoint preparation", () => {
     await running;
   });
 
+  it("charges a failed summary call once when Escape stops the wait before its retry", async () => {
+    configureAgentLoopLimits({ maxCost: "100" });
+    const budget = new AgentLoopBudget();
+    measured(state, history, 12_000);
+    const turn = new AbortController();
+    const llmApi = {
+      chatCompletionStream: vi.fn().mockImplementation(async function* () {
+        yield chunk("## Goal");
+        // The retry loop starts its wait before the event loop turns
+        setImmediate(() => turn.abort());
+        throw Object.assign(new Error("Bad gateway"), { status: 502 });
+      }),
+    } as unknown as BaseLlmApi;
+
+    prepare(llmApi, { signal: turn.signal, budget });
+    await state.preparation!.result;
+
+    expect(calls(llmApi)).toBe(1);
+    expect(trace.calls).toEqual([
+      expect.objectContaining({ discarded: true, status: 502 }),
+    ]);
+    expect(trace.calls[0].aborted).toBeUndefined();
+    expect(budget.costLeft()).toBeCloseTo(
+      100 - (trace.calls[0].costUsd as number),
+      9,
+    );
+  });
+
   it("doesn't start when the run's limits leave no room for it, nor below prepareAt", () => {
     const llmApi = summaryProvider();
     measured(state, history, 12_000);
