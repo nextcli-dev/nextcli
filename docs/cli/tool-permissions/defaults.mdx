@@ -31,7 +31,7 @@ Some tools exist only in some runs:
 | `AskQuestion` | only in the TUI, and never in a subagent. Nobody can answer a question in `cn -p` or `cn serve` |
 | `ReportFailure` | with `--id` |
 | `UploadArtifact` | with `--id` and `--beta-upload-artifact-tool` |
-| `Subagent` | with `--beta-subagent-tool` |
+| `Subagent` | with `--beta-subagent-tool`, when at least one [subagent is defined](/cli/subagents#where-cn-reads-subagents) |
 | `SearchHistory`, `ReadHistory` | in the TUI and `cn serve`, never in a subagent. Not in `cn -p`, with or without `--auto`, unless [checkpoint compaction](/cli/configuration#compaction) is on; `--allow SearchHistory` opts a run in, except under `--auto`, which ignores the flags. Searching every session, or reading another session's turns or outline, asks first. In `cn -p` they read only this session: any other scope or session is an error the model can recover from, and the run goes on |
 
 A capable model gets `MultiEdit`, and other models get `Edit`. Both have the same permissions.
