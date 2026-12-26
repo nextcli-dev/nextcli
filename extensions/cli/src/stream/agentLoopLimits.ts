@@ -1,6 +1,10 @@
-import { getSessionUsage } from "../session.js";
-
 import type { SubagentCall } from "./streamChatResponse.types.js";
+import {
+  addUsage,
+  type CallUsage,
+  type RecordUsage,
+  UsageLedger,
+} from "./usageLedger.js";
 
 /**
  * Limits that stop a runaway agent loop (#12702, #12853).
@@ -147,38 +151,6 @@ export function toolCallFingerprint(name: string, args: unknown): string {
   return `${name}:${stableStringify(args ?? {})}`;
 }
 
-export interface UsageSnapshot {
-  tokens: number;
-  cost: number;
-}
-
-export function takeUsageSnapshot(): UsageSnapshot {
-  const usage = getSessionUsage();
-  return {
-    tokens: usage.promptTokens + usage.completionTokens,
-    cost: usage.totalCost,
-  };
-}
-
-// What the calls made beside the conversation's own (a checkpoint summary
-// prepared in the background) used, which the session's usage includes
-const background: UsageSnapshot = { tokens: 0, cost: 0 };
-
-/** A background call's usage, once the session's usage counts it */
-export function recordBackgroundUsage(usage: UsageSnapshot): void {
-  background.tokens += usage.tokens;
-  background.cost += usage.cost;
-}
-
-/** The session's usage less what background calls used */
-function foregroundUsage(): UsageSnapshot {
-  const usage = takeUsageSnapshot();
-  return {
-    tokens: usage.tokens - background.tokens,
-    cost: usage.cost - background.cost,
-  };
-}
-
 export interface LimitWrapUp {
   limit: AgentLoopLimitKind;
   /** The limit in words, for the message that asks for a final answer */
@@ -214,8 +186,8 @@ function reserveFor(
 /**
  * Decides whether the next model call must be the last one (#12702, #12853):
  * it is the last allowed call, or the tokens or dollars left would not cover
- * the call after it. Usage is measured from the snapshot taken when the run
- * started, so a resumed session's earlier usage doesn't count.
+ * the call after it. `used` is the run's own usage, so a resumed session's
+ * earlier usage doesn't count.
  *
  * Returns undefined while the run can continue normally. `stop` is set when
  * the run is already past the limit, so the caller must not make another call.
@@ -223,8 +195,8 @@ function reserveFor(
 export function checkAgentLoopLimits(
   limits: AgentLoopLimits,
   turn: number,
-  usageAtStart: UsageSnapshot | undefined,
-  lastCall: UsageSnapshot | undefined,
+  used: CallUsage,
+  lastCall: CallUsage | undefined,
   estimateFinalCallCost?: () => number,
 ): LimitWrapUp | undefined {
   const turns: LimitWrapUp = {
@@ -235,18 +207,12 @@ export function checkAgentLoopLimits(
     return { ...turns, stop: true };
   }
 
-  let tokensLeft: number | undefined;
-  let costLeft: number | undefined;
-  if (usageAtStart) {
-    const current = takeUsageSnapshot();
-    if (limits.maxSessionTokens) {
-      tokensLeft =
-        limits.maxSessionTokens - (current.tokens - usageAtStart.tokens);
-    }
-    if (limits.maxCostUsd) {
-      costLeft = limits.maxCostUsd - (current.cost - usageAtStart.cost);
-    }
-  }
+  const tokensLeft = limits.maxSessionTokens
+    ? limits.maxSessionTokens - used.tokens
+    : undefined;
+  const costLeft = limits.maxCostUsd
+    ? limits.maxCostUsd - used.cost
+    : undefined;
 
   // Already over: another call would only spend more.
   if (tokensLeft !== undefined && tokensLeft <= 0) {
@@ -355,16 +321,23 @@ export class AgentLoopBudget {
    * it: a subagent stops one call early and reserves the run's final answer
    * as well as its own. The limit it reaches is recorded on it, not for the
    * process.
+   * @param options.compacts the run whose history a compaction summarizes.
+   * The summary is checked as a run of its own, and that run pays for it.
+   * @param options.countTokens the size of the run's first request. Only
+   * called when --max-session-tokens is set.
    */
   constructor(
     private readonly estimateFinalCallCost?: () => number,
     private readonly timed = true,
     private readonly subagent?: SubagentRun,
+    private readonly options: {
+      compacts?: AgentLoopBudget;
+      countTokens?: () => number;
+    } = {},
   ) {
     this.parent = subagent?.parentBudget;
-    this.usageAtStart =
-      this.parent?.usageAtStart ??
-      (this.tracksUsage ? takeUsageSnapshot() : undefined);
+    this.ledger = this.parent?.ledger ?? new UsageLedger();
+    this.payer = options.compacts ?? this;
     this.calls = this.parent?.calls ?? { count: 0 };
   }
 
@@ -374,16 +347,16 @@ export class AgentLoopBudget {
   }
 
   private readonly limits = getAgentLoopLimits();
-  private readonly tracksUsage = !!(
-    this.limits.maxSessionTokens || this.limits.maxCostUsd
-  );
   private readonly parent: AgentLoopBudget | undefined;
-  private readonly usageAtStart: UsageSnapshot | undefined;
+  /** What the run used; a subagent's is its parent's */
+  private readonly ledger: UsageLedger;
+  /** Whose limits its calls are paid from: a compaction's run, or itself */
+  private readonly payer: AgentLoopBudget;
   /** The run's model calls so far; a subagent's count with its parent's */
   private readonly calls: { count: number };
   /** A subagent's own model calls, for its maxTurns */
   private ownCalls = 0;
-  private lastCall: UsageSnapshot | undefined;
+  private lastCall: CallUsage | undefined;
   private lastTurnStartedAt: number | undefined;
 
   /** A subagent's checks count its parent's next call as already made */
@@ -403,10 +376,37 @@ export class AgentLoopBudget {
     return checkAgentLoopLimits(
       this.limits,
       this.turnChecked(turn),
-      this.usageAtStart,
+      this.ledger.usedBeside(this),
       lastCall,
       () => this.finalCallsCost(),
     );
+  }
+
+  /** The next call's likely size: the last one's, or a first call's estimate */
+  private estimateNextCall(): CallUsage {
+    const last = this.lastCall ?? this.payer.lastCall;
+    if (last) {
+      return last;
+    }
+    return {
+      tokens: this.limits.maxSessionTokens
+        ? (this.options.countTokens?.() ?? 0)
+        : 0,
+      cost: this.limits.maxCostUsd ? (this.estimateFinalCallCost?.() ?? 0) : 0,
+    };
+  }
+
+  /** Holds room for the next call, seen by the run's other agents */
+  private hold(): void {
+    const { ledger } = this.payer;
+    if (!ledger.isHeld(this)) {
+      ledger.hold(this, this.payer, this.estimateNextCall());
+    }
+  }
+
+  /** Gives back the room of a call that settled, or was never made */
+  release(): void {
+    this.payer.ledger.release(this);
   }
 
   /**
@@ -429,6 +429,7 @@ export class AgentLoopBudget {
    * Call before each model call. Returns the limit when this call must be
    * the last one, and records it for the headless exit code, or a
    * subagent's on its run: the main session's own limit decides the code.
+   * The call is held from here until `measure` settles it, or `release`.
    */
   nextTurn(): LimitWrapUp | undefined {
     const turn = this.calls.count + 1;
@@ -449,6 +450,7 @@ export class AgentLoopBudget {
     if (!wrapUp?.stop) {
       this.calls.count = turn;
       this.ownCalls++;
+      this.hold();
     }
     if (wrapUp && this.subagent) {
       this.subagent.limitReached = wrapUp.limit;
@@ -467,7 +469,7 @@ export class AgentLoopBudget {
    * turn keeps for this call (twice its size, and with --max-cost the final
    * answer after it). When it can, it counts as one of the run's calls.
    */
-  allowsExtraCall(call: UsageSnapshot): boolean {
+  allowsExtraCall(call: CallUsage): boolean {
     if (this.check(this.calls.count + 1, call)) {
       return false;
     }
@@ -482,7 +484,7 @@ export class AgentLoopBudget {
    * added, and that next call must not be the run's last. It counts no
    * turn: a summary call is a run of its own, as a compaction's is.
    */
-  allowsBackgroundCall(call: UsageSnapshot): boolean {
+  allowsBackgroundCall(call: CallUsage): boolean {
     const reserve = {
       tokens: (this.lastCall?.tokens ?? 0) + call.tokens,
       cost: (this.lastCall?.cost ?? 0) + call.cost,
@@ -495,33 +497,37 @@ export class AgentLoopBudget {
    * subagent, its parent's final answer is taken off.
    */
   costLeft(): number | undefined {
-    if (!this.limits.maxCostUsd || !this.usageAtStart) {
+    if (!this.limits.maxCostUsd) {
       return undefined;
     }
     return (
       this.limits.maxCostUsd -
-      (takeUsageSnapshot().cost - this.usageAtStart.cost) -
+      this.ledger.usedBeside(this).cost -
       (this.parent?.finalCallsCost() ?? 0)
     );
   }
 
   /**
-   * Runs one model call and remembers what it used, without a background
-   * call that settled meanwhile: the reserve kept for the next call is
-   * twice this one
+   * Runs one model call, which records what each of its attempts used, and
+   * remembers its size: the reserve kept for the next call is twice this one.
+   * Calls beside it (a background summary, another agent's) record their own.
    */
-  async measure<T>(call: () => Promise<T>): Promise<T> {
-    if (!this.tracksUsage) {
-      return call();
+  async measure<T>(call: (record: RecordUsage) => Promise<T>): Promise<T> {
+    this.hold();
+    const used: CallUsage = { tokens: 0, cost: 0 };
+    try {
+      const result = await call((usage) => {
+        addUsage(used, usage);
+        this.ledger.add(usage);
+        if (this.payer !== this) {
+          this.payer.ledger.add(usage);
+        }
+      });
+      this.lastCall = used;
+      return result;
+    } finally {
+      this.release();
     }
-    const before = foregroundUsage();
-    const result = await call();
-    const after = foregroundUsage();
-    this.lastCall = {
-      tokens: after.tokens - before.tokens,
-      cost: after.cost - before.cost,
-    };
-    return result;
   }
 }
 

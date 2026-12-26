@@ -60,7 +60,6 @@ import {
   type AgentLoopBudget,
   type LimitWrapUp,
   type PriceSource,
-  recordBackgroundUsage,
   recordPriceSource,
   wrapUpMessage,
 } from "./agentLoopLimits.js";
@@ -74,6 +73,7 @@ import {
   StreamCallbacks,
   type SubagentCall,
 } from "./streamChatResponse.types.js";
+import type { RecordUsage } from "./usageLedger.js";
 
 export interface ToolResultWithStatus extends ChatCompletionToolMessageParam {
   status: ToolStatus;
@@ -729,6 +729,8 @@ export function recordStreamTelemetry(options: {
    * /context read.
    */
   subagent?: SubagentCall;
+  /** Counts the call against its run's limits */
+  recordUsage?: RecordUsage;
   /** What only the caller knows, for the "Model call" log line and trace */
   call: {
     finishReason?: string;
@@ -812,12 +814,10 @@ export function recordStreamTelemetry(options: {
   if (options.subagent) {
     addSubagentUsage(options.subagent, usage, cost, !options.call.discarded);
   }
-  if (options.call.preparation) {
-    recordBackgroundUsage({
-      tokens: usage.promptTokens + usage.completionTokens,
-      cost,
-    });
-  }
+  options.recordUsage?.({
+    tokens: usage.promptTokens + usage.completionTokens,
+    cost,
+  });
 
   telemetryService.recordResponseTime(
     totalDuration,
@@ -872,6 +872,7 @@ export function priceAbortedPreparation(options: {
   preparation: string;
   context?: ContextSnapshot;
   prefix?: RequestPrefix;
+  recordUsage?: RecordUsage;
 }): void {
   recordStreamTelemetry({
     requestStartTime: options.requestStartTime,
@@ -882,6 +883,7 @@ export function priceAbortedPreparation(options: {
     context: options.context,
     prefix: options.prefix,
     skipLastUsage: true,
+    recordUsage: options.recordUsage,
     call: { aborted: true, preparation: options.preparation },
   });
 }

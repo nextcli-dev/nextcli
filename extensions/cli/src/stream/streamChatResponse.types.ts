@@ -19,6 +19,8 @@ import {
   modelIdentity,
 } from "../util/modelSettings.js";
 
+import type { RecordUsage } from "./usageLedger.js";
+
 /** One model call of the agent loop */
 export interface ProcessStreamingResponseOptions {
   chatHistory: ChatHistoryItem[];
@@ -51,6 +53,8 @@ export interface ProcessStreamingResponseOptions {
    * usage is not the main session's last response.
    */
   subagent?: SubagentCall;
+  /** Counts the call's attempts against its run's limits */
+  recordUsage?: RecordUsage;
 }
 
 /** A subagent's ask, shown in the prompt of the run that started it */

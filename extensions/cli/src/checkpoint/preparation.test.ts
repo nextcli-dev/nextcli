@@ -534,18 +534,21 @@ describe("checkpoint preparation", () => {
     expect(logger.error).not.toHaveBeenCalled();
   });
 
-  it("stops with Escape, prices the stopped call, and leaves the history alone", async () => {
+  it("stops with Escape, prices the stopped call for its run, and leaves the history alone", async () => {
+    configureAgentLoopLimits({ maxCost: "100" });
+    const budget = new AgentLoopBudget();
     measured(state, history, 12_000);
     const llmApi = stalledProvider();
     const turn = new AbortController();
 
-    prepare(llmApi, { signal: turn.signal });
+    prepare(llmApi, { signal: turn.signal, budget });
     const running = state.preparation!.result;
     turn.abort();
     await running;
 
     expect(state.preparation).toBeUndefined();
     expect(unused()).toEqual([DropReason.Cancelled]);
+    expect(budget.costLeft()).toBeLessThan(100);
     // Priced from the request's estimate, never $0
     expect(vi.mocked(trackSessionUsage).mock.calls.at(-1)?.[0]).toBeGreaterThan(
       0,

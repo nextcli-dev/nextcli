@@ -28,13 +28,14 @@ import {
   validateContextLength,
 } from "../util/tokenizer.js";
 
-import { AgentLoopBudget, LimitWrapUp } from "./agentLoopLimits.js";
+import type { LimitWrapUp } from "./agentLoopLimits.js";
 import {
   ContextOverflowError,
   retryAfterOverflow,
 } from "./contextOverflowError.js";
 import { handleContentDisplay, saveFinalAnswer } from "./finalAnswer.js";
 import { handleToolCalls } from "./handleToolCalls.js";
+import { loopBudget } from "./loopBudget.js";
 import { ReasoningAccumulator } from "./reasoning.js";
 import { type ChildRun, recordChildResponse } from "./runHistory.js";
 import { trackStreamAttempts } from "./streamAttempts.js";
@@ -48,7 +49,6 @@ import {
 import {
   applyTurnLimit,
   compiledRequest,
-  estimateFinalCallCost,
   finalAnswerMaxTokens,
   recordStreamTelemetry,
   refreshChatHistoryFromService,
@@ -181,6 +181,7 @@ export async function processStreamingResponse(
     summary: options.isCompacting,
     preparation: options.preparation,
     subagent: options.subagent,
+    recordUsage: options.recordUsage,
   });
 
   let callEnd: CallEnd = {};
@@ -249,6 +250,7 @@ export async function processStreamingResponse(
       ...attempts.traced(),
       skipLastUsage: options.isCompacting,
       subagent: options.subagent,
+      recordUsage: options.recordUsage,
       call: {
         finishReason: callEnd.finishReason,
         ttftMs: firstTokenTime ? firstTokenTime - requestStartTime : undefined,
@@ -360,17 +362,11 @@ async function runAgentLoop(
   let finalResponse = "";
   const turn: TurnState = { askedForAnswer: false };
 
-  // The final answer must still fit under --max-cost, with room to be
-  // written. A subagent's calls count against the run that started it.
-  const budget = new AgentLoopBudget(
-    () =>
-      estimateFinalCallCost(
-        model,
-        countTotalInputTokens({ chatHistory, model }),
-      ),
-    !isCompacting,
+  const budget = loopBudget(model, () => chatHistory, {
+    isCompacting,
     child,
-  );
+    compacts: summary?.runBudget,
+  });
 
   // A subagent and a summary request keep their own history; the main
   // session's goes to its history service
@@ -440,7 +436,7 @@ async function runAgentLoop(
 
       // Get response from LLM
       const respond = (callTools: ChatCompletionTool[], thinkingOff = false) =>
-        budget.measure(() =>
+        budget.measure((recordUsage) =>
           processStreamingResponse({
             isHeadless,
             chatHistory,
@@ -464,6 +460,7 @@ async function runAgentLoop(
             preparation: summary?.preparation,
             // A summary of a subagent's history counts as the subagent's
             subagent: child?.call ?? summary?.runBudget?.subagentCall,
+            recordUsage,
           }),
         );
       // A run's last call has no tools and no thinking: it is the last call
@@ -612,8 +609,8 @@ async function runAgentLoop(
     // Otherwise, return the full response
     return isHeadless ? finalResponse : fullResponse;
   } finally {
-    await checkpointRun.end();
-    unregisterAbort();
+    budget.release();
+    await checkpointRun.end().finally(unregisterAbort);
   }
 }
 

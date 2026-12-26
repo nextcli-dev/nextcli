@@ -16,6 +16,7 @@ import {
 } from "./streamChatResponse.helpers.js";
 import type { SubagentCall } from "./streamChatResponse.types.js";
 import { readCallEnd } from "./turnContinuation.js";
+import type { RecordUsage } from "./usageLedger.js";
 
 /**
  * What a discarded attempt produced before it failed, and its output tokens
@@ -86,6 +87,8 @@ export function trackStreamAttempts(options: {
   preparation?: string;
   /** A subagent's call: tagged, and its retries added to its usage */
   subagent?: SubagentCall;
+  /** Counts each attempt against the run's limits */
+  recordUsage?: RecordUsage;
 }): StreamAttemptHooks<ChatCompletionChunk> & {
   firstTokenAt: () => number | undefined;
   /**
@@ -123,7 +126,12 @@ export function trackStreamAttempts(options: {
         options;
       const failure = { model, requestStartTime, ...traced() };
       if (aborted && preparation) {
-        priceAbortedPreparation({ ...failure, inputTokens, preparation });
+        priceAbortedPreparation({
+          ...failure,
+          inputTokens,
+          preparation,
+          recordUsage: options.recordUsage,
+        });
       } else {
         recordFailedCall({
           ...failure,
@@ -166,6 +174,7 @@ export function trackStreamAttempts(options: {
         ...record,
         skipLastUsage: options.summary,
         subagent: options.subagent,
+        recordUsage: options.recordUsage,
         call: {
           ...attempt.call,
           ttftMs,

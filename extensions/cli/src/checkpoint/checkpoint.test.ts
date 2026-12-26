@@ -387,7 +387,7 @@ describe("checkpoint compaction", () => {
           checkAgentLoopLimits(
             { maxTurns: 5, maxIdenticalToolCalls: 2 },
             6,
-            undefined,
+            { tokens: 0, cost: 0 },
             undefined,
           )!,
         ),

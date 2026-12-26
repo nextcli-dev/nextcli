@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { convertToUnifiedHistory } from "../conversion/messageConversion.js";
 import { services } from "../services/index.js";
+import { trackSessionUsage } from "../session.js";
 
 import {
   AgentLoopBudget,
@@ -15,8 +16,10 @@ import {
   resetAgentLoopLimits,
 } from "./agentLoopLimits.js";
 import { getRequestTools, handleToolCalls } from "./handleToolCalls.js";
+import { handlePreApiCompaction } from "./streamChatResponse.compactionHelpers.js";
 import { streamChatResponse } from "./streamChatResponse.js";
 
+// The session's totals, from before the run: the limits must not read them
 const sessionUsage = { promptTokens: 0, completionTokens: 0, totalCost: 0 };
 
 vi.mock("../compaction.js", () => ({
@@ -146,6 +149,21 @@ function contentChunk(
   };
 }
 
+// The provider's own count of the call, which the limits are checked against
+function usageChunk(usage: {
+  prompt_tokens: number;
+  completion_tokens: number;
+}): ChatCompletionChunk {
+  return {
+    ...contentChunk(""),
+    choices: [],
+    usage: {
+      ...usage,
+      total_tokens: usage.prompt_tokens + usage.completion_tokens,
+    },
+  };
+}
+
 const fakeTool = {
   type: "function",
   function: { name: "Read", parameters: { type: "object" } },
@@ -161,9 +179,11 @@ describe("streamChatResponse - agent loop limits", () => {
   let llmApi: BaseLlmApi;
   let modelCalls: number;
   let callsWithoutTools: number;
+  let callUsage: Parameters<typeof usageChunk>[0];
 
   beforeEach(() => {
     vi.clearAllMocks();
+    callUsage = { prompt_tokens: 900, completion_tokens: 100 };
     vi.mocked(getRequestTools).mockResolvedValue([fakeTool] as any);
     Object.assign(sessionUsage, {
       promptTokens: 0,
@@ -177,16 +197,13 @@ describe("streamChatResponse - agent loop limits", () => {
         tools?: unknown[];
       }) {
         modelCalls++;
-        // Each call uses 1000 tokens and $0.01
-        sessionUsage.promptTokens += 900;
-        sessionUsage.completionTokens += 100;
-        sessionUsage.totalCost += 0.01;
         if (body.tools) {
           yield toolCallChunk();
         } else {
           callsWithoutTools++;
           yield contentChunk("Final answer");
         }
+        yield usageChunk(callUsage);
       }),
     } as unknown as BaseLlmApi;
   });
@@ -209,6 +226,10 @@ describe("streamChatResponse - agent loop limits", () => {
     ...model,
     model: "gpt-6-luna",
   } as unknown as ModelConfig;
+  const CENT_ON_CHEAP_MODEL = {
+    prompt_tokens: 75_000,
+    completion_tokens: 5_000,
+  };
 
   const wrapUpPrompt = () =>
     vi.mocked(services.chatHistory.addUserMessage).mock.calls.at(-1)?.[0];
@@ -269,11 +290,14 @@ describe("streamChatResponse - agent loop limits", () => {
 
   it("wraps up before --max-cost is exceeded", async () => {
     configureAgentLoopLimits({ maxCost: "0.055" });
+    callUsage = CENT_ON_CHEAP_MODEL;
 
     // After four calls, $0.015 is left: less than twice the last call
     await expect(run(cheapModel)).resolves.toBe("Final answer");
     expect(modelCalls).toBe(5);
-    expect(sessionUsage.totalCost).toBeLessThanOrEqual(0.055);
+    const costs = vi.mocked(trackSessionUsage).mock.calls.map(([cost]) => cost);
+    expect(costs).toHaveLength(5);
+    expect(costs.reduce((total, cost) => total + cost)).toBeCloseTo(0.05);
     expect(wrapUpPrompt()).toMatch(/--max-cost/);
     expect(getLimitReached()).toBe("cost");
 
@@ -386,6 +410,32 @@ describe("streamChatResponse - agent loop limits", () => {
       expect(handleToolCalls).not.toHaveBeenCalled();
     });
 
+    it("is paid for by the run it compacts", async () => {
+      configureAgentLoopLimits({ maxCost: "1" });
+      const runBudget = new AgentLoopBudget(() => 0);
+      vi.mocked(llmApi.chatCompletionStream).mockImplementation(
+        async function* () {
+          yield contentChunk("Summary");
+          yield usageChunk(CENT_ON_CHEAP_MODEL);
+        } as any,
+      );
+
+      await expect(
+        streamChatResponse(
+          convertToUnifiedHistory([{ role: "user", content: "Summarize" }]),
+          cheapModel,
+          llmApi,
+          { signal: { aborted: false }, abort: vi.fn() } as any,
+          undefined,
+          true,
+          undefined,
+          { systemMessage: "System", tools: [], runBudget },
+        ),
+      ).resolves.toBe("Summary");
+
+      expect(runBudget.costLeft()).toBeCloseTo(0.99);
+    });
+
     describe("asks again only within the compacting run's limits", () => {
       // The compacting run has made `turns` calls, this turn's included
       const runAt = (turns: number) => {
@@ -428,18 +478,18 @@ describe("streamChatResponse - agent loop limits", () => {
       });
 
       it.each([
-        ["--max-cost", { maxCost: "1" }, { totalCost: 0.95 }],
+        ["--max-cost", { maxCost: "1" }, { tokens: 0, cost: 0.95 }],
         [
           "--max-session-tokens",
           { maxSessionTokens: "100000" },
-          { promptTokens: 98_000 },
+          { tokens: 98_000, cost: 0 },
         ],
       ])(
         "doesn't when the run is nearly out of %s",
         async (_, limits, used) => {
           configureAgentLoopLimits(limits);
           const runBudget = runAt(1);
-          Object.assign(sessionUsage, used);
+          await runBudget.measure(async (record) => record(used));
 
           await expect(compactIn(runBudget)).rejects.toThrow(
             /leave no room to ask again/,
@@ -516,16 +566,59 @@ describe("streamChatResponse - agent loop limits", () => {
     vi.mocked(llmApi.chatCompletionStream).mockImplementation(
       async function* () {
         modelCalls++;
-        sessionUsage.promptTokens += 900;
-        sessionUsage.completionTokens += 100;
-        sessionUsage.totalCost += 0.03;
         yield toolCallChunk();
+        // $0.03
+        yield usageChunk({ prompt_tokens: 225_000, completion_tokens: 15_000 });
       } as any,
     );
 
     await expect(run(cheapModel)).rejects.toBeInstanceOf(AgentLoopLimitError);
     expect(modelCalls).toBe(1);
     expect(getLimitReached()).toBe("cost");
+  });
+
+  const runChild = (parentBudget: AgentLoopBudget) =>
+    streamChatResponse(
+      convertToUnifiedHistory([{ role: "user", content: "Task" }]),
+      cheapModel,
+      llmApi,
+      { signal: { aborted: false }, abort: vi.fn() } as any,
+      undefined,
+      false,
+      undefined,
+      undefined,
+      { systemMessage: "Subagent", parentBudget },
+    );
+
+  it("counts a call that died after its first chunk", async () => {
+    configureAgentLoopLimits({ maxCost: "1" });
+    const runBudget = new AgentLoopBudget(() => 0);
+    vi.mocked(llmApi.chatCompletionStream).mockImplementation(
+      async function* () {
+        yield contentChunk("The fi");
+        yield usageChunk(CENT_ON_CHEAP_MODEL);
+        throw Object.assign(new Error("Bad request"), { status: 400 });
+      } as any,
+    );
+
+    await expect(runChild(runBudget)).rejects.toThrow("Bad request");
+
+    expect(runBudget.costLeft()).toBeCloseTo(0.99);
+  });
+
+  it("gives back a subagent's room when its loop fails before the call", async () => {
+    configureAgentLoopLimits({ maxCost: "1" });
+    const runBudget = new AgentLoopBudget(() => 0);
+    vi.mocked(handlePreApiCompaction).mockImplementationOnce(async () => {
+      // The call was let through, and its room is held
+      expect(runBudget.costLeft()).toBeLessThan(1);
+      throw new Error("compaction failed");
+    });
+
+    await expect(runChild(runBudget)).rejects.toThrow("compaction failed");
+
+    expect(modelCalls).toBe(0);
+    expect(runBudget.costLeft()).toBe(1);
   });
 
   it("reports no limit when the run finishes on its own", async () => {
@@ -550,89 +643,68 @@ describe("streamChatResponse - agent loop limits", () => {
 });
 
 describe("checkAgentLoopLimits", () => {
-  const start = { tokens: 0, cost: 0 };
-
-  afterEach(() => {
-    resetAgentLoopLimits();
-  });
+  const cost = (dollars: number) => ({ tokens: 0, cost: dollars });
+  const tokens = (count: number) => ({ tokens: count, cost: 0 });
 
   it("keeps 10% of the budget for the first call", () => {
-    Object.assign(sessionUsage, { promptTokens: 0, completionTokens: 0 });
     const limits = { maxTurns: 100, maxIdenticalToolCalls: 2, maxCostUsd: 1 };
 
-    sessionUsage.totalCost = 0.89;
-    expect(checkAgentLoopLimits(limits, 2, start, undefined)).toBeUndefined();
-
-    sessionUsage.totalCost = 0.91;
-    expect(checkAgentLoopLimits(limits, 2, start, undefined)?.limit).toBe(
+    expect(
+      checkAgentLoopLimits(limits, 2, cost(0.89), undefined),
+    ).toBeUndefined();
+    expect(checkAgentLoopLimits(limits, 2, cost(0.91), undefined)?.limit).toBe(
       "cost",
     );
   });
 
   it("keeps twice the last call when that is more", () => {
-    Object.assign(sessionUsage, { promptTokens: 0, completionTokens: 0 });
     const limits = { maxTurns: 100, maxIdenticalToolCalls: 2, maxCostUsd: 1 };
-    sessionUsage.totalCost = 0.5;
 
     expect(
-      checkAgentLoopLimits(limits, 2, start, { tokens: 0, cost: 0.2 }),
+      checkAgentLoopLimits(limits, 2, cost(0.5), cost(0.2)),
     ).toBeUndefined();
-    expect(
-      checkAgentLoopLimits(limits, 2, start, { tokens: 0, cost: 0.3 })?.limit,
-    ).toBe("cost");
+    expect(checkAgentLoopLimits(limits, 2, cost(0.5), cost(0.3))?.limit).toBe(
+      "cost",
+    );
   });
 
   it("wraps up on the last allowed turn and stops after it", () => {
     const limits = { maxTurns: 3, maxIdenticalToolCalls: 2 };
 
-    expect(
-      checkAgentLoopLimits(limits, 2, undefined, undefined),
-    ).toBeUndefined();
-    expect(checkAgentLoopLimits(limits, 3, undefined, undefined)).toEqual({
+    expect(checkAgentLoopLimits(limits, 2, cost(0), undefined)).toBeUndefined();
+    expect(checkAgentLoopLimits(limits, 3, cost(0), undefined)).toEqual({
       limit: "turns",
       description: expect.stringMatching(/--max-turns/),
     });
-    expect(checkAgentLoopLimits(limits, 4, undefined, undefined)?.stop).toBe(
+    expect(checkAgentLoopLimits(limits, 4, cost(0), undefined)?.stop).toBe(
       true,
     );
   });
 
   it("wraps up when tokens left are under the reserve and stops when none are left", () => {
-    Object.assign(sessionUsage, { promptTokens: 0, completionTokens: 0 });
     const limits = {
       maxTurns: 100,
       maxIdenticalToolCalls: 2,
       maxSessionTokens: 1000,
     };
 
-    sessionUsage.promptTokens = 800;
-    expect(checkAgentLoopLimits(limits, 2, start, undefined)).toBeUndefined();
+    expect(
+      checkAgentLoopLimits(limits, 2, tokens(800), undefined),
+    ).toBeUndefined();
 
-    const wrapUp = checkAgentLoopLimits(limits, 2, start, {
-      tokens: 150,
-      cost: 0,
-    });
+    const wrapUp = checkAgentLoopLimits(limits, 2, tokens(800), tokens(150));
     expect(wrapUp?.limit).toBe("tokens");
     expect(wrapUp?.stop).toBeUndefined();
 
-    sessionUsage.promptTokens = 1000;
-    const stop = checkAgentLoopLimits(limits, 2, start, {
-      tokens: 150,
-      cost: 0,
-    });
+    const stop = checkAgentLoopLimits(limits, 2, tokens(1000), tokens(150));
     expect(stop?.limit).toBe("tokens");
     expect(stop?.stop).toBe(true);
   });
 
   it("stops when the cost limit is already spent", () => {
-    Object.assign(sessionUsage, { promptTokens: 0, completionTokens: 0 });
     const limits = { maxTurns: 100, maxIdenticalToolCalls: 2, maxCostUsd: 1 };
-    sessionUsage.totalCost = 1;
 
-    const stop = checkAgentLoopLimits(limits, 2, start, {
-      tokens: 0,
-      cost: 0.2,
-    });
+    const stop = checkAgentLoopLimits(limits, 2, cost(1), cost(0.2));
     expect(stop?.limit).toBe("cost");
     expect(stop?.stop).toBe(true);
   });
