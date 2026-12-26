@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { convertToUnifiedHistory } from "../conversion/messageConversion.js";
 import { services } from "../services/index.js";
 import { trackSessionUsage } from "../session.js";
-import { countTotalInputTokens } from "../util/tokenizer.js";
+import { countTotalInputTokens, getModelMaxTokens } from "../util/tokenizer.js";
 
 import {
   AgentLoopBudget,
@@ -185,6 +185,7 @@ describe("streamChatResponse - agent loop limits", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(countTotalInputTokens).mockReturnValue(1000);
+    vi.mocked(getModelMaxTokens).mockReturnValue(100_000);
     callUsage = { prompt_tokens: 900, completion_tokens: 100 };
     vi.mocked(getRequestTools).mockResolvedValue([fakeTool] as any);
     Object.assign(sessionUsage, {
@@ -447,10 +448,10 @@ describe("streamChatResponse - agent loop limits", () => {
         }
         return runBudget;
       };
-      const compactIn = (runBudget: AgentLoopBudget) =>
+      const compactIn = (runBudget: AgentLoopBudget, runModel = model) =>
         streamChatResponse(
           convertToUnifiedHistory([{ role: "user", content: "Summarize" }]),
-          model,
+          runModel,
           llmApi,
           { signal: { aborted: false }, abort: vi.fn() } as any,
           undefined,
@@ -489,14 +490,20 @@ describe("streamChatResponse - agent loop limits", () => {
       ])(
         "doesn't when the run is nearly out of %s",
         async (_, limits, used) => {
+          // A second call of 3,000 tokens and a tenth of a cent
+          vi.mocked(getModelMaxTokens).mockReturnValue(2_000);
           configureAgentLoopLimits(limits);
+          await expect(compactIn(runAt(1), cheapModel)).resolves.toBe(
+            "Final answer",
+          );
+          expect(modelCalls).toBe(2);
+
           const runBudget = runAt(1);
           await runBudget.measure(async (record) => record(used));
-
-          await expect(compactIn(runBudget)).rejects.toThrow(
+          await expect(compactIn(runBudget, cheapModel)).rejects.toThrow(
             /leave no room to ask again/,
           );
-          expect(modelCalls).toBe(1);
+          expect(modelCalls).toBe(3);
         },
       );
 
