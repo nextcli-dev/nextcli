@@ -278,23 +278,55 @@ describe("calls that overlap", () => {
     expect(run.costLeft()).toBeCloseTo(0.7);
   });
 
-  it("holds a first call at its estimate, before any usage is known", () => {
-    configureAgentLoopLimits({ maxCost: "1", maxSessionTokens: "100000" });
-    const run = new AgentLoopBudget();
-    const starting = () =>
-      new AgentLoopBudget(
-        () => 0.3,
-        true,
-        { parentBudget: run },
-        {
-          countTokens: () => 60_000,
-        },
+  describe("on their first call, before any usage is known", () => {
+    /** Subagents of one run that start with a request of this size */
+    const starting = (firstCall: CallUsage) => {
+      const parentBudget = new AgentLoopBudget();
+      return [parentBudget, parentBudget].map(
+        (run) =>
+          new AgentLoopBudget(
+            undefined,
+            true,
+            { parentBudget: run },
+            { firstCall: () => firstCall },
+          ),
       );
+    };
 
-    expect(starting().nextTurn()).toBeUndefined();
-    expect(run.costLeft()).toBeCloseTo(0.7);
-    // The 40,000 tokens left don't cover another request like that one
-    expect(run.allowsBackgroundCall(tokens(30_000))).toBe(false);
+    it.each([
+      ["--max-cost", { maxCost: "1" }, dollars(0.6), "cost"],
+      [
+        "--max-session-tokens",
+        { maxSessionTokens: "100000" },
+        tokens(60_000),
+        "tokens",
+      ],
+    ])(
+      "aren't both made when %s covers only one",
+      (_, limits, firstCall, limit) => {
+        configureAgentLoopLimits(limits);
+        const [first, second] = starting(firstCall);
+
+        expect(first.nextTurn()).toBeUndefined();
+        // Stopped, not asked for a final answer: that call wouldn't fit either
+        expect(second.nextTurn()).toMatchObject({ limit, stop: true });
+      },
+    );
+
+    it("are both made when the limits cover them", () => {
+      configureAgentLoopLimits({ maxCost: "1", maxSessionTokens: "100000" });
+      const [first, second] = starting({ tokens: 40_000, cost: 0.4 });
+
+      expect(first.nextTurn()).toBeUndefined();
+      expect(second.nextTurn()).toBeUndefined();
+    });
+
+    it("don't count for a call that has the run to itself", () => {
+      configureAgentLoopLimits({ maxCost: "1" });
+      const [only] = starting(dollars(2));
+
+      expect(only.nextTurn()).toBeUndefined();
+    });
   });
 
   it("gives back the room of a call that failed", async () => {
@@ -329,6 +361,33 @@ describe("a call beside the run's own (a background summary)", () => {
     // $0.15 left: more than the 10% floor, less than twice the call
     await spend(budget, 0.85);
     expect(budget.allowsBackgroundCall(summary)).toBe(false);
+  });
+
+  it("counts against the run that pays for it while it is open", async () => {
+    configureAgentLoopLimits({ maxCost: "100" });
+    const run = new AgentLoopBudget();
+    await call(run, dollars(10));
+    expect(run.allowsBackgroundCall(dollars(30))).toBe(true);
+
+    // Three times as large as the run's own calls
+    const summary = openCall(
+      new AgentLoopBudget(undefined, false, undefined, {
+        compacts: run,
+        firstCall: () => dollars(30),
+      }),
+      dollars(30),
+    );
+    // It was let through, so it doesn't stop the run's next calls
+    for (let turn = 0; turn < 5; turn++) {
+      expect(run.nextTurn()).toBeUndefined();
+      await call(run, dollars(10));
+    }
+    // $60 used and $30 held: one call like the last is left, for the answer
+    expect(run.nextTurn()).toMatchObject({ limit: "cost" });
+    await call(run, dollars(10));
+    await summary.end();
+
+    expect(run.costLeft()).toBe(0);
   });
 
   it("isn't counted as part of the run's call it overlaps", async () => {

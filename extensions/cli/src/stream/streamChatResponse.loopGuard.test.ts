@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { convertToUnifiedHistory } from "../conversion/messageConversion.js";
 import { services } from "../services/index.js";
 import { trackSessionUsage } from "../session.js";
+import { countTotalInputTokens } from "../util/tokenizer.js";
 
 import {
   AgentLoopBudget,
@@ -183,6 +184,7 @@ describe("streamChatResponse - agent loop limits", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(countTotalInputTokens).mockReturnValue(1000);
     callUsage = { prompt_tokens: 900, completion_tokens: 100 };
     vi.mocked(getRequestTools).mockResolvedValue([fakeTool] as any);
     Object.assign(sessionUsage, {
@@ -604,6 +606,32 @@ describe("streamChatResponse - agent loop limits", () => {
     await expect(runChild(runBudget)).rejects.toThrow("Bad request");
 
     expect(runBudget.costLeft()).toBeCloseTo(0.99);
+  });
+
+  it("doesn't start a subagent whose request doesn't fit beside another's", async () => {
+    configureAgentLoopLimits({ maxSessionTokens: "100000" });
+    vi.mocked(countTotalInputTokens).mockReturnValue(60_000);
+    const answer = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    vi.mocked(llmApi.chatCompletionStream).mockImplementation(
+      async function* () {
+        modelCalls++;
+        started.resolve();
+        await answer.promise;
+        yield contentChunk("Report");
+      } as any,
+    );
+    const runBudget = new AgentLoopBudget();
+
+    const first = runChild(runBudget);
+    await started.promise;
+    await expect(runChild(runBudget)).rejects.toBeInstanceOf(
+      AgentLoopLimitError,
+    );
+    answer.resolve();
+
+    await expect(first).resolves.toBe("Report");
+    expect(modelCalls).toBe(1);
   });
 
   it("gives back a subagent's room when its loop fails before the call", async () => {

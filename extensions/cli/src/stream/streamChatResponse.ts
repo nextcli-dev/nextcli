@@ -365,7 +365,7 @@ async function runAgentLoop(
   const budget = loopBudget(model, () => chatHistory, {
     isCompacting,
     child,
-    compacts: summary?.runBudget,
+    summary,
   });
 
   // A subagent and a summary request keep their own history; the main

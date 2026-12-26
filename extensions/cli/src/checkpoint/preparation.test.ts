@@ -17,6 +17,7 @@ import {
   resetAgentLoopLimits,
 } from "../stream/agentLoopLimits.js";
 import { handleAutoCompaction } from "../stream/streamChatResponse.autoCompaction.js";
+import { estimateFinalAnswerCost } from "../stream/streamChatResponse.helpers.js";
 import { thinkingBudgetOf } from "../stream/streamChatResponse.types.js";
 import { exitTool } from "../tools/exit.js";
 import { resetAbortRegistryForTests } from "../util/abortRegistry.js";
@@ -553,6 +554,30 @@ describe("checkpoint preparation", () => {
     expect(vi.mocked(trackSessionUsage).mock.calls.at(-1)?.[0]).toBeGreaterThan(
       0,
     );
+  });
+
+  it("holds its own size against the run's limits while it is open", async () => {
+    configureAgentLoopLimits({ maxCost: "100", maxSessionTokens: "40000" });
+    const budget = new AgentLoopBudget();
+    // Far smaller than the summary's call will be
+    await budget.measure(async (record) => record({ tokens: 100, cost: 0 }));
+    measured(state, history, 12_000);
+    const turn = new AbortController();
+    const started = Promise.withResolvers<void>();
+    const another = { tokens: 18_000, cost: 0 };
+    expect(budget.allowsBackgroundCall(another)).toBe(true);
+
+    prepare(stalledProvider(started.resolve), { signal: turn.signal, budget });
+    const running = state.preparation!.result;
+    await started.promise;
+
+    // The 6,000 tokens it folds, at least
+    expect(budget.costLeft()).toBeLessThan(
+      100 - estimateFinalAnswerCost(model, 6_000, 0),
+    );
+    expect(budget.allowsBackgroundCall(another)).toBe(false);
+    turn.abort();
+    await running;
   });
 
   it("doesn't start when the run's limits leave no room for it, nor below prepareAt", () => {

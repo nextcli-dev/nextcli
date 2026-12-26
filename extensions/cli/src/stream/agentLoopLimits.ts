@@ -323,8 +323,8 @@ export class AgentLoopBudget {
    * process.
    * @param options.compacts the run whose history a compaction summarizes.
    * The summary is checked as a run of its own, and that run pays for it.
-   * @param options.countTokens the size of the run's first request. Only
-   * called when --max-session-tokens is set.
+   * @param options.firstCall the size of the run's first call, before any
+   * usage is known. Only called under --max-session-tokens or --max-cost.
    */
   constructor(
     private readonly estimateFinalCallCost?: () => number,
@@ -332,7 +332,7 @@ export class AgentLoopBudget {
     private readonly subagent?: SubagentRun,
     private readonly options: {
       compacts?: AgentLoopBudget;
-      countTokens?: () => number;
+      firstCall?: () => CallUsage;
     } = {},
   ) {
     this.parent = subagent?.parentBudget;
@@ -373,10 +373,16 @@ export class AgentLoopBudget {
   }
 
   private check(turn: number, lastCall = this.lastCall) {
+    const used = this.ledger.usedBeside(this);
+    // The reserve is sized by the last call. A first call has none, so
+    // beside open calls it counts as they do, or both could take the same room
+    if (!this.lastCall && this.ledger.heldBeside(this).length > 0) {
+      addUsage(used, this.estimateNextCall());
+    }
     return checkAgentLoopLimits(
       this.limits,
       this.turnChecked(turn),
-      this.ledger.usedBeside(this),
+      used,
       lastCall,
       () => this.finalCallsCost(),
     );
@@ -384,24 +390,14 @@ export class AgentLoopBudget {
 
   /** The next call's likely size: the last one's, or a first call's estimate */
   private estimateNextCall(): CallUsage {
-    const last = this.lastCall ?? this.payer.lastCall;
-    if (last) {
-      return last;
-    }
-    return {
-      tokens: this.limits.maxSessionTokens
-        ? (this.options.countTokens?.() ?? 0)
-        : 0,
-      cost: this.limits.maxCostUsd ? (this.estimateFinalCallCost?.() ?? 0) : 0,
-    };
+    const limited = this.limits.maxSessionTokens || this.limits.maxCostUsd;
+    const firstCall = limited ? this.options.firstCall : undefined;
+    return this.lastCall ?? firstCall?.() ?? { tokens: 0, cost: 0 };
   }
 
-  /** Holds room for the next call, seen by the run's other agents */
+  /** Holds room for the next call, seen by whatever else the run has open */
   private hold(): void {
-    const { ledger } = this.payer;
-    if (!ledger.isHeld(this)) {
-      ledger.hold(this, this.payer, this.estimateNextCall());
-    }
+    this.payer.ledger.hold(this, () => this.estimateNextCall());
   }
 
   /** Gives back the room of a call that settled, or was never made */

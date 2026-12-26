@@ -21,38 +21,38 @@ export function addUsage(total: CallUsage, usage: CallUsage): void {
  */
 export class UsageLedger {
   private readonly used: CallUsage = { tokens: 0, cost: 0 };
-  private readonly held = new Map<
-    object,
-    { payer: object; estimate: CallUsage }
-  >();
+  private readonly held = new Map<object, CallUsage>();
 
   add(usage: CallUsage): void {
     addUsage(this.used, usage);
   }
 
-  /** Holds the next call of `caller`, made for `payer`, at its estimate */
-  hold(caller: object, payer: object, estimate: CallUsage): void {
-    this.held.set(caller, { payer, estimate });
-  }
-
-  isHeld(caller: object): boolean {
-    return this.held.has(caller);
+  /** Holds the next call of `caller` at its estimate, unless it is held */
+  hold(caller: object, estimate: () => CallUsage): void {
+    if (!this.held.has(caller)) {
+      this.held.set(caller, estimate());
+    }
   }
 
   release(caller: object): void {
     this.held.delete(caller);
   }
 
+  /** The open calls beside `caller`'s own, a summary it pays for included */
+  heldBeside(caller: object): CallUsage[] {
+    return [...this.held]
+      .filter(([other]) => other !== caller)
+      .map(([, estimate]) => estimate);
+  }
+
   /**
-   * The usage so far as `payer` must count it: with the calls other agents
-   * have open. Its own open calls are left out: its reserve covers them.
+   * The usage so far as `caller` must count it: with the calls open beside
+   * its own. Its own open call is left out: its reserve covers it.
    */
-  usedBeside(payer: object): CallUsage {
+  usedBeside(caller: object): CallUsage {
     const total = { ...this.used };
-    for (const call of this.held.values()) {
-      if (call.payer !== payer) {
-        addUsage(total, call.estimate);
-      }
+    for (const estimate of this.heldBeside(caller)) {
+      addUsage(total, estimate);
     }
     return total;
   }
