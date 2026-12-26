@@ -1,6 +1,7 @@
 import type { Usage } from "@nextcli/chat-contracts";
 import { ModelConfig } from "@nextcli/config-yaml";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
+import type { SubagentDefinition } from "@nextcli/subagent";
 import type { ChatCompletionChunk } from "openai/resources/chat/completions.mjs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -147,8 +148,17 @@ const llmApi = {
   }),
 } as unknown as BaseLlmApi;
 
-const runChild = () =>
+const runChild = (narrowed: Partial<SubagentDefinition> = {}) =>
   executeSubAgent({
+    definition: {
+      name: "reader",
+      description: "Reads",
+      prompt: "",
+      readonly: false,
+      disallowedTools: [],
+      source: "test",
+      ...narrowed,
+    },
     agent: { model, llmApi } as unknown as ModelServiceState,
     prompt: "Read a.ts",
     parentSessionId: "parent-session",
@@ -172,6 +182,26 @@ describe("a subagent through the agent loop", () => {
 
     expect(services.toolPermissions.isHeadless()).toBe(false);
     expect(result).toMatchObject({ success: true, response: "CHILD-ANSWER" });
+  });
+
+  it("makes a child's last call under its maxTurns its final answer", async () => {
+    replies = [
+      { delta: readCall },
+      { delta: { content: "CHILD-PARTIAL" }, finishReason: "stop" },
+    ];
+
+    const result = await runChild({ maxTurns: 2 });
+
+    expect(replies).toEqual([]);
+    expect(result).toMatchObject({
+      success: true,
+      response: "CHILD-PARTIAL",
+      limitReached: "turns",
+    });
+    const [lastRequest] = vi.mocked(llmApi.chatCompletionStream).mock.calls[1];
+    expect(JSON.stringify(lastRequest.messages.at(-1))).toContain(
+      "limit of 2 model calls (maxTurns)",
+    );
   });
 
   it("fails a child whose last reply was empty, even after earlier text", async () => {

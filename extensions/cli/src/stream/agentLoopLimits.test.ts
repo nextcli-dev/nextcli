@@ -177,6 +177,30 @@ describe("a subagent's budget", () => {
     expect(getLimitReached()).toBeUndefined();
   });
 
+  it("caps its own calls at its definition's maxTurns, not the run's", () => {
+    configureAgentLoopLimits({ maxTurns: "100" });
+    const run = new AgentLoopBudget();
+    // The run's own calls before it starts the child don't count for it
+    for (let call = 1; call <= 3; call++) {
+      expect(run.nextTurn()).toBeUndefined();
+    }
+
+    const subagent: SubagentRun = { parentBudget: run, maxTurns: 2 };
+    const child = new AgentLoopBudget(undefined, true, subagent);
+    expect(child.nextTurn()).toBeUndefined();
+    const last = child.nextTurn();
+    expect(last).toEqual({
+      limit: "turns",
+      description: "limit of 2 model calls (maxTurns)",
+    });
+    expect(isWrapUpMessage(wrapUpMessage(last!))).toBe(true);
+    expect(subagent.limitReached).toBe("turns");
+    expect(child.nextTurn()).toMatchObject({ limit: "turns", stop: true });
+    // The run itself is far from its limit
+    expect(getLimitReached()).toBeUndefined();
+    expect(run.nextTurn()).toBeUndefined();
+  });
+
   it("measures from the run's start and leaves the run's answer its money", () => {
     configureAgentLoopLimits({ maxCost: "1" });
     const run = new AgentLoopBudget(() => 0.3);

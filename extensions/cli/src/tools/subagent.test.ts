@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { serviceContainer } from "../services/ServiceContainer.js";
 import { getCurrentSession } from "../session.js";
 import { executeSubAgent, type SubAgentResult } from "../subagent/executor.js";
-import { getAgentNames, getSubagent } from "../subagent/get-agents.js";
+import { listSubagents, type Subagent } from "../subagent/get-agents.js";
 import { forgetSubagentRuns, subagentRuns } from "../subagent/usage.js";
 
 import { subagentTool } from "./subagent.js";
@@ -63,12 +63,26 @@ const childResult = (
   ...overrides,
 });
 
+/** A subagent defined with this name, on a model of its own */
+const subagent = (name: string): Subagent => ({
+  definition: {
+    name,
+    description: `${name} helps`,
+    prompt: "",
+    readonly: false,
+    disallowedTools: [],
+    source: ".claude/agents/x.md",
+  },
+  agent: { model: { name: `${name}-model` }, llmApi: {} } as never,
+});
+
 describe("subagentTool", () => {
   const modelServiceState = {} as any;
 
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(serviceContainer.get).mockResolvedValue(modelServiceState);
+    vi.mocked(listSubagents).mockReturnValue([subagent("reader")]);
     sessionDir.path = fs.mkdtempSync(path.join(os.tmpdir(), "cn-sessions-"));
     forgetSubagentRuns();
   });
@@ -77,10 +91,17 @@ describe("subagentTool", () => {
     fs.rmSync(sessionDir.path, { recursive: true, force: true });
   });
 
-  it("preprocess throws when agent is not found", async () => {
-    vi.mocked(getAgentNames).mockReturnValue(["code-agent"]);
+  it("isn't offered when there is no subagent to start", async () => {
+    vi.mocked(listSubagents).mockReturnValue([]);
 
-    const tool = await subagentTool();
+    expect(await subagentTool()).toBeUndefined();
+    expect(vi.mocked(listSubagents)).toHaveBeenCalledWith(modelServiceState);
+  });
+
+  it("preprocess throws when agent is not found", async () => {
+    vi.mocked(listSubagents).mockReturnValue([subagent("code-agent")]);
+
+    const tool = (await subagentTool())!;
 
     const args = {
       description: "Test task",
@@ -89,22 +110,14 @@ describe("subagentTool", () => {
     };
 
     await expect(tool.preprocess!(args)).rejects.toThrow(
-      "Unknown agent type: unknown-agent",
-    );
-    expect(vi.mocked(getSubagent)).toHaveBeenCalledWith(
-      modelServiceState,
-      "unknown-agent",
+      "Unknown agent type: unknown-agent. Available agents: code-agent",
     );
   });
 
-  it("preprocess includes agent model name when agent exists", async () => {
-    vi.mocked(getAgentNames).mockReturnValue(["code-agent"]);
+  it("preprocess names the subagent it starts", async () => {
+    vi.mocked(listSubagents).mockReturnValue([subagent("code-agent")]);
 
-    const tool = await subagentTool();
-
-    vi.mocked(getSubagent).mockReturnValue({
-      model: { name: "test-model" },
-    } as any);
+    const tool = (await subagentTool())!;
 
     const args = {
       description: "Handle specialized task",
@@ -117,23 +130,17 @@ describe("subagentTool", () => {
     expect(result.preview).toEqual([
       {
         type: "text",
-        content: "Spawning test-model to: Handle specialized task",
+        content: "Spawning code-agent to: Handle specialized task",
       },
     ]);
-    expect(vi.mocked(getSubagent)).toHaveBeenCalledWith(
-      modelServiceState,
-      "code-agent",
-    );
   });
 
   it("run executes subagent and returns formatted output", async () => {
-    vi.mocked(getAgentNames).mockReturnValue(["code-agent"]);
-    vi.mocked(getSubagent).mockReturnValue({
-      model: { name: "test-model" },
-    } as any);
+    const codeAgent = subagent("code-agent");
+    vi.mocked(listSubagents).mockReturnValue([subagent("auditor"), codeAgent]);
     vi.mocked(executeSubAgent).mockResolvedValue(childResult());
 
-    const tool = await subagentTool();
+    const tool = (await subagentTool())!;
     const showOutput = vi.fn();
 
     const result = await tool.run(
@@ -147,6 +154,9 @@ describe("subagentTool", () => {
     expect(vi.mocked(executeSubAgent)).toHaveBeenCalledTimes(1);
     const [options] = vi.mocked(executeSubAgent).mock.calls[0];
 
+    // The definition it names, on the model the definition resolved to
+    expect(options.definition).toBe(codeAgent.definition);
+    expect(options.agent).toBe(codeAgent.agent);
     expect(options.prompt).toBe("Subagent prompt");
     expect(options.parentSessionId).toBe("parent-session-id");
     expect(typeof options.onOutputUpdate).toBe("function");
@@ -158,7 +168,7 @@ describe("subagentTool", () => {
     // What the main session's model receives
     expect(result).toBe(
       [
-        '<subagent_result name="test-model" status="completed">',
+        '<subagent_result name="code-agent" status="completed">',
         "subagent-output",
         "</subagent_result>",
         "<task_metadata>",
@@ -173,11 +183,8 @@ describe("subagentTool", () => {
 
   describe("the result the main session's model receives", () => {
     const run = async (response: string) => {
-      vi.mocked(getSubagent).mockReturnValue({
-        model: { name: "reader" },
-      } as any);
       vi.mocked(executeSubAgent).mockResolvedValue(childResult({ response }));
-      const tool = await subagentTool();
+      const tool = (await subagentTool())!;
       return (await tool.run(
         { prompt: "Read b.txt", subagent_name: "reader" },
         { toolCallId: "call_1", parallelToolCallCount: 1 },
@@ -219,13 +226,10 @@ describe("subagentTool", () => {
     });
 
     const fail = async (error: string) => {
-      vi.mocked(getSubagent).mockReturnValue({
-        model: { name: "reader" },
-      } as any);
       vi.mocked(executeSubAgent).mockResolvedValue(
         childResult({ success: false, response: "", error }),
       );
-      const tool = await subagentTool();
+      const tool = (await subagentTool())!;
       return (await tool.run(
         { prompt: "Read b.txt", subagent_name: "reader" },
         { toolCallId: "call_1", parallelToolCallCount: 1 },
@@ -257,11 +261,8 @@ describe("subagentTool", () => {
   });
   describe("the transcript and usage of a child", () => {
     const run = async (result: SubAgentResult, toolCallId = "call_1") => {
-      vi.mocked(getSubagent).mockReturnValue({
-        model: { name: "reader" },
-      } as any);
       vi.mocked(executeSubAgent).mockResolvedValue(result);
-      const tool = await subagentTool();
+      const tool = (await subagentTool())!;
       return (await tool.run(
         { prompt: "Read b.txt", subagent_name: "reader" },
         { toolCallId, parallelToolCallCount: 1 },

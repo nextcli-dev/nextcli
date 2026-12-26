@@ -26,6 +26,16 @@ function subagentClient(model: ModelConfig, authConfig: AuthConfig) {
   return llmApi;
 }
 
+/** A model a subagent runs on, with its client and the session's config */
+function subagentModelState(model: ModelConfig, modelState: ModelServiceState) {
+  return {
+    llmApi: subagentClient(model, modelState.authConfig),
+    model,
+    assistant: modelState.assistant,
+    authConfig: modelState.authConfig,
+  };
+}
+
 /**
  * Service for managing LLM and model state
  * Depends on auth config and assistant config
@@ -338,11 +348,19 @@ export class ModelService
     if (!subagentModels) {
       return [];
     }
-    return subagentModels?.map((model) => ({
-      llmApi: subagentClient(model, modelState.authConfig),
-      model,
-      assistant: modelState.assistant,
-      authConfig: modelState.authConfig,
-    }));
+    return subagentModels?.map((model) =>
+      subagentModelState(model, modelState),
+    );
+  }
+
+  /**
+   * The configured model with this name, for a subagent whose definition
+   * names it. Undefined when no model has that name.
+   */
+  static getConfiguredModel(modelState: ModelServiceState, name: string) {
+    const model = modelState.assistant?.models?.find(
+      (candidate) => candidate?.name === name,
+    );
+    return model ? subagentModelState(model, modelState) : undefined;
   }
 }

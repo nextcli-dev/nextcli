@@ -40,10 +40,12 @@ export interface ToolPermissions {
    */
   confineReads?: boolean;
   /**
-   * A subagent's tools: one in `never` is excluded whatever the policies say
-   * (SUBAGENT_CHILD_EXCLUDED_TOOLS)
+   * A subagent's tools, whatever the policies say: one in `never`
+   * (SUBAGENT_CHILD_EXCLUDED_TOOLS, its definition's disallowedTools) is
+   * excluded, and with `only` (its definition's tools) so is every tool not
+   * in it
    */
-  childTools?: { never: readonly string[] };
+  childTools?: { only?: readonly string[]; never: readonly string[] };
 }
 
 /**

@@ -1,3 +1,4 @@
+import type { SubagentDefinition } from "@nextcli/subagent";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -46,6 +47,19 @@ vi.mock("../stream/streamChatResponse.js", () => ({
   }),
 }));
 
+// A definition that leaves the session's tools as they are
+const childDefinition = (
+  narrowed: Partial<SubagentDefinition> = {},
+): SubagentDefinition => ({
+  name: "child",
+  description: "Looks around",
+  prompt: "",
+  readonly: false,
+  disallowedTools: [],
+  source: "test",
+  ...narrowed,
+});
+
 describe("executeSubAgent permissions", () => {
   beforeEach(() => {
     containerSet.mockClear();
@@ -55,6 +69,7 @@ describe("executeSubAgent permissions", () => {
 
   it("runs the child under the parent's permissions, without another subagent", async () => {
     const result = await executeSubAgent({
+      definition: childDefinition(),
       agent: { model: { name: "child" }, llmApi: {} } as any,
       prompt: "look around",
       parentSessionId: "parent",
@@ -85,6 +100,7 @@ describe("executeSubAgent permissions", () => {
     ).toBe("allow");
 
     await executeSubAgent({
+      definition: childDefinition(),
       agent: { model: { name: "child" }, llmApi: {} } as any,
       prompt: "look around",
       parentSessionId: "parent",
@@ -114,6 +130,7 @@ describe("executeSubAgent permissions", () => {
       ).toBe("allow");
 
       await executeSubAgent({
+        definition: childDefinition(),
         agent: { model: { name: "child" }, llmApi: {} } as any,
         prompt: "look around",
         parentSessionId: "parent",
@@ -136,6 +153,7 @@ describe("executeSubAgent permissions", () => {
     expect(isToolOffered("Edit", parent, false)).toBe(true);
 
     await executeSubAgent({
+      definition: childDefinition(),
       agent: { model: { name: "child" }, llmApi: {} } as any,
       prompt: "look around",
       parentSessionId: "parent",
@@ -179,6 +197,7 @@ describe("executeSubAgent permissions", () => {
       ).toBe("allow");
 
       await executeSubAgent({
+        definition: childDefinition(),
         agent: { model: { name: "child" }, llmApi: {} } as any,
         prompt: "look around",
         parentSessionId: "parent",
@@ -200,4 +219,58 @@ describe("executeSubAgent permissions", () => {
       ).toBe("allow");
     },
   );
+
+  describe("narrowed by its definition", () => {
+    const runChild = async (narrowed: Partial<SubagentDefinition>) => {
+      await executeSubAgent({
+        definition: childDefinition(narrowed),
+        agent: { model: { name: "child" }, llmApi: {} } as any,
+        prompt: "look around",
+        parentSessionId: "parent",
+        abortController: new AbortController(),
+      });
+      return childPermissions!;
+    };
+    const check = (
+      permissions: ToolPermissions,
+      name: string,
+      args: Record<string, unknown> = {},
+    ) => checkToolPermission({ name, arguments: args }, permissions).permission;
+
+    // Auto mode allows every tool; the definition lists only Read
+    it("gives a child only the tools it lists, even under auto mode", async () => {
+      parent = { policies: getAutoModePolicies(true), unattended: true };
+      expect(check(parent, "Bash", { command: "ls" })).toBe("allow");
+
+      const child = await runChild({ tools: ["Read"] });
+
+      expect(check(child, "Read", { filepath: "a.ts" })).toBe("allow");
+      expect(isToolOffered("Read", child, true)).toBe(true);
+      for (const name of ["Bash", "Write", "Fetch", "github_create_issue"]) {
+        expect(check(child, name, { command: "ls" })).toBe("exclude");
+        expect(isToolOffered(name, child, true)).toBe(false);
+      }
+    });
+
+    it("keeps a read-only child from writing, while the session may", async () => {
+      parent = { policies: getAutoModePolicies(true), unattended: true };
+
+      const child = await runChild({ readonly: true });
+
+      expect(child.readonly).toBe(true);
+      expect(check(child, "Write", { filepath: "a.ts" })).toBe("exclude");
+      expect(check(child, "Bash", { command: "git status" })).toBe("allow");
+      expect(check(child, "Bash", { command: "npm test" })).toBe("ask");
+    });
+
+    it("never gives a child the tools it denies", async () => {
+      parent = { policies: getAutoModePolicies(true), unattended: true };
+
+      const child = await runChild({ disallowedTools: ["Bash"] });
+
+      expect(check(child, "Bash", { command: "ls" })).toBe("exclude");
+      expect(check(child, "Subagent")).toBe("exclude");
+      expect(check(child, "Read", { filepath: "a.ts" })).toBe("allow");
+    });
+  });
 });

@@ -145,7 +145,10 @@ export async function getAllAvailableTools(
   }
 
   if (isBetaSubagentToolEnabled()) {
-    tools.push(await subagentTool());
+    const subagent = await subagentTool();
+    if (subagent) {
+      tools.push(subagent);
+    }
   }
 
   tools.push(await skillsTool());

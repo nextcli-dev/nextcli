@@ -254,6 +254,55 @@ describe("E2E: headless subagent", () => {
     expect(result.exitCode).toBe(0);
   }, 40000);
 
+  // --auto allows every tool; the agent file lists only Read
+  it("runs a project agent file's subagent with only the tools it lists", async () => {
+    await fs.mkdir(path.join(context.testDir, ".claude", "agents"), {
+      recursive: true,
+    });
+    await fs.writeFile(
+      path.join(context.testDir, ".claude", "agents", "scout.md"),
+      "---\ndescription: Reads one file\ntools: Read\n---\nSCOUT-PROMPT\n",
+    );
+    const parentBodies: RequestBody[] = [];
+    const childBodies: RequestBody[] = [];
+
+    mockServer = await startMockModel(context, (body) => {
+      if (firstUserText(body).includes(CHILD_TASK)) {
+        childBodies.push(body);
+        return childBodies.length === 1
+          ? toolCallChunk("call_1", "Read", { filepath: "b.txt" })
+          : contentChunk("CHILD-ANSWER");
+      }
+      parentBodies.push(body);
+      return parentBodies.length === 1
+        ? toolCallChunk("call_1", "Subagent", {
+            ...subagentArgs(CHILD_TASK),
+            subagent_name: "scout",
+          })
+        : contentChunk("PARENT-ANSWER");
+    });
+
+    const result = await runWithSubagents(context, "--auto");
+
+    // Listed beside config.yaml's subagent
+    const listing = (
+      parentBodies[0].tools as { function: { description?: string } }[]
+    ).find((tool) => tool.function.description?.includes("subagents:"));
+    expect(listing?.function.description).toContain("  - reader: ");
+    expect(listing?.function.description).toContain(
+      "  - scout: Reads one file",
+    );
+
+    expect(childBodies).toHaveLength(2);
+    expect(offeredTools(childBodies[0])).toEqual(["Read"]);
+    expect(systemText(childBodies[0])).toContain("SCOUT-PROMPT");
+    expect(text(toolMessages(childBodies[1])[0].content)).toContain(
+      "CONTENT-OF-B",
+    );
+    expect(result.stdout).toContain("PARENT-ANSWER");
+    expect(result.exitCode).toBe(0);
+  }, 40000);
+
   // Run side by side, the second child got the parent's conversation, and the
   // parent's last request lost both answers
   it("runs two subagents from one response one after the other", async () => {

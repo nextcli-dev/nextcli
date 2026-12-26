@@ -1,6 +1,7 @@
 import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import {
   SUBAGENT_CHILD_EXCLUDED_TOOLS,
+  type SubagentDefinition,
   type SubagentUsage,
 } from "@nextcli/subagent";
 
@@ -29,6 +30,8 @@ import { SubagentProgress } from "./progress.js";
  * Options for executing a subagent
  */
 export interface SubAgentExecutionOptions {
+  definition: SubagentDefinition;
+  /** The model it runs on */
   agent: ModelServiceState;
   prompt: string;
   parentSessionId: string;
@@ -69,7 +72,7 @@ export interface SubAgentResult {
  * run's own output, then the subagent's own prompt
  */
 async function buildAgentSystemMessage(
-  agent: ModelServiceState,
+  definition: SubagentDefinition,
 ): Promise<string> {
   const baseMessage = services.systemMessage
     ? await services.systemMessage.getSubagentSystemMessage(
@@ -77,11 +80,8 @@ async function buildAgentSystemMessage(
       )
     : "";
 
-  const agentPrompt = agent.model?.chatOptions?.baseSystemMessage || "";
-
-  // Combine base system message with agent-specific prompt
-  if (agentPrompt) {
-    return `${baseMessage}\n\n${agentPrompt}`;
+  if (definition.prompt) {
+    return `${baseMessage}\n\n${definition.prompt}`;
   }
 
   return baseMessage;
@@ -110,6 +110,7 @@ export async function executeSubAgent(
   options: SubAgentExecutionOptions,
 ): Promise<SubAgentResult> {
   const {
+    definition,
     agent: subAgent,
     prompt,
     abortController,
@@ -121,7 +122,7 @@ export async function executeSubAgent(
 
   // Its model calls are tagged with the Subagent call and add up on it
   const call: SubagentCall = {
-    name: subAgent.model?.name ?? "",
+    name: definition.name,
     toolCallId: toolCallId ?? "",
     usage: { calls: 0, promptTokens: 0, completionTokens: 0, cost: 0 },
   };
@@ -148,7 +149,8 @@ export async function executeSubAgent(
 
   try {
     logger.debug("Starting subagent execution", {
-      agent: subAgent.model?.name,
+      agent: definition.name,
+      model: subAgent.model?.name,
     });
 
     const { model, llmApi } = subAgent;
@@ -157,27 +159,37 @@ export async function executeSubAgent(
     }
 
     // The child runs under the main session's permissions, read for each
-    // request so a mode switch applies, without the tools a child never gets
-    // (SUBAGENT_CHILD_EXCLUDED_TOOLS says why for each). The checker excludes
-    // those whatever the policies say.
+    // request so a mode switch applies, within ceilings the checker applies
+    // whatever the policies say: never the tools a child never gets
+    // (SUBAGENT_CHILD_EXCLUDED_TOOLS says why for each) or the ones its
+    // definition denies, only the tools its definition lists, and read-only
+    // when it asks for that.
     // They are passed down its stream, not written over the main session's.
     const childPermissions = async (): Promise<ToolPermissions> => {
       const parent = await readSessionPermissions();
       return {
         ...parent,
+        readonly: !!parent.readonly || definition.readonly,
         // A child of an attended run asks through the run's prompt. With no
         // prompt, as in an unattended run, a call that needs approval is
         // refused.
         unattended: !!parent.unattended || !onPermissionRequest,
-        childTools: { never: SUBAGENT_CHILD_EXCLUDED_TOOLS },
+        childTools: {
+          only: definition.tools,
+          never: [
+            ...SUBAGENT_CHILD_EXCLUDED_TOOLS,
+            ...definition.disallowedTools,
+          ],
+        },
       };
     };
 
     // The child runs on its own history and system prompt: nothing it does
     // reaches the main session's history service
     child = {
-      systemMessage: await buildAgentSystemMessage(subAgent),
+      systemMessage: await buildAgentSystemMessage(definition),
       parentBudget,
+      maxTurns: definition.maxTurns,
       call,
     };
 
@@ -187,7 +199,7 @@ export async function executeSubAgent(
 
     // The prompt says which subagent asks
     const subagent: SubagentAsk = {
-      name: model.name,
+      name: definition.name,
       toolCallId: toolCallId ?? "",
     };
     const askUser: StreamCallbacks["onToolPermissionRequest"] =
@@ -228,7 +240,9 @@ export async function executeSubAgent(
 
     // An interrupted stream returns what the child had written so far
     if (abortController.signal.aborted) {
-      logger.debug("Subagent execution interrupted", { agent: model?.name });
+      logger.debug("Subagent execution interrupted", {
+        agent: definition.name,
+      });
       return ended({
         success: false,
         response: answer ?? "",
@@ -240,7 +254,7 @@ export async function executeSubAgent(
     const response = child.answer ?? "";
 
     logger.debug("Subagent execution completed", {
-      agent: model?.name,
+      agent: definition.name,
       responseLength: response.length,
     });
 
@@ -262,7 +276,7 @@ export async function executeSubAgent(
     });
   } catch (error: any) {
     logger.error("Subagent execution failed", {
-      agent: subAgent.model?.name,
+      agent: definition.name,
       error: error.message,
     });
 
