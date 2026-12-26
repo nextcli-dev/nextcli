@@ -33,8 +33,6 @@ export interface BaseCommandOptions {
   agent?: string;
   /** Enable beta UploadArtifact tool */
   betaUploadArtifactTool?: boolean;
-  /** Enable beta Subagent tool */
-  betaSubagentTool?: boolean;
   /** Stop after this many model calls in one run (--max-turns) */
   maxTurns?: string;
   /** Stop when one run has used more than this many tokens (--max-session-tokens) */

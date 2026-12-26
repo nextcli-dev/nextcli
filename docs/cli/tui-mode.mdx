@@ -138,4 +138,6 @@ Note: Dangerous commands will be blocked regardless of your preference.
 
 The note under a shell command means what it says: `rm -rf /` and the like never run, whatever you answer.
 
+A [subagent](/cli/subagents)'s calls ask in the same prompt, with the subagent's name. Esc or Ctrl+C stops the subagent with the rest of the turn.
+
 Read-only tools (`Read`, `List`, `Search`, `Diff`, `Fetch`, `AskQuestion`, `Checklist`, `Status`, `Skills`, `SearchHistory`, `ReadHistory`) run without asking, except that searching every session, or reading another session's turns or outline, asks first. Shift+Tab outside a prompt cycles the [permission mode](/cli/modes): normal → plan (`⏸ plan`, never writes) → auto (`⏵⏵ auto`, nothing asks). See [tool permissions](/cli/tool-permissions) for the rules, the flags and `permissions.yaml`.
