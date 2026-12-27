@@ -7,6 +7,7 @@ import { countTotalInputTokens, getModelMaxTokens } from "../util/tokenizer.js";
 import type { AgentLoopBudget } from "./agentLoopLimits.js";
 import { estimateFinalAnswerCost } from "./streamChatResponse.helpers.js";
 import type { Prefix } from "./turnPrefix.js";
+import type { CallUsage } from "./usageLedger.js";
 
 /** A compaction's summary request: the turn it summarizes */
 export interface SummaryRequest extends Prefix {
@@ -19,6 +20,19 @@ export interface SummaryRequest extends Prefix {
    * its id, for the trace. Its calls are a trace chain of their own.
    */
   preparation?: string;
+}
+
+/** The most a summary call can use: its request and its whole output cap */
+export function summaryCallSize(
+  model: ModelConfig,
+  request: { chatHistory: ChatHistoryItem[] } & Partial<Prefix>,
+): CallUsage {
+  const promptTokens = countTotalInputTokens({ ...request, model });
+  const outputTokens = getModelMaxTokens(model);
+  return {
+    tokens: promptTokens + outputTokens,
+    cost: estimateFinalAnswerCost(model, promptTokens, outputTokens),
+  };
 }
 
 interface SummaryResponse {
@@ -75,17 +89,9 @@ export async function settleSummary<R extends SummaryResponse>(
     !response.content.trim() ||
     !summary?.thinkingOff;
   if (problem && retryHelps && !signal.aborted) {
-    const promptTokens = countTotalInputTokens({
-      chatHistory: options.chatHistory,
-      systemMessage: options.systemMessage,
-      model,
-    });
-    const outputTokens = getModelMaxTokens(model);
+    const { chatHistory, systemMessage } = options;
     const budget = summary?.runBudget ?? options.budget;
-    const call = {
-      tokens: promptTokens + outputTokens,
-      cost: estimateFinalAnswerCost(model, promptTokens, outputTokens),
-    };
+    const call = summaryCallSize(model, { chatHistory, systemMessage });
     // A background summary's call counts no turn of the run beside it
     const allowed = summary?.preparation
       ? budget.allowsBackgroundCall(call)

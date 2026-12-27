@@ -17,6 +17,7 @@ import {
   resetAgentLoopLimits,
 } from "../stream/agentLoopLimits.js";
 import { handleAutoCompaction } from "../stream/streamChatResponse.autoCompaction.js";
+import { estimateFinalAnswerCost } from "../stream/streamChatResponse.helpers.js";
 import { thinkingBudgetOf } from "../stream/streamChatResponse.types.js";
 import { exitTool } from "../tools/exit.js";
 import { resetAbortRegistryForTests } from "../util/abortRegistry.js";
@@ -534,21 +535,76 @@ describe("checkpoint preparation", () => {
     expect(logger.error).not.toHaveBeenCalled();
   });
 
-  it("stops with Escape, prices the stopped call, and leaves the history alone", async () => {
+  it("stops with Escape, prices the stopped call for its run, and leaves the history alone", async () => {
+    configureAgentLoopLimits({ maxCost: "100" });
+    const budget = new AgentLoopBudget();
     measured(state, history, 12_000);
     const llmApi = stalledProvider();
     const turn = new AbortController();
 
-    prepare(llmApi, { signal: turn.signal });
+    prepare(llmApi, { signal: turn.signal, budget });
     const running = state.preparation!.result;
     turn.abort();
     await running;
 
     expect(state.preparation).toBeUndefined();
     expect(unused()).toEqual([DropReason.Cancelled]);
+    expect(budget.costLeft()).toBeLessThan(100);
     // Priced from the request's estimate, never $0
     expect(vi.mocked(trackSessionUsage).mock.calls.at(-1)?.[0]).toBeGreaterThan(
       0,
+    );
+  });
+
+  it("holds its own size against the run's limits while it is open", async () => {
+    configureAgentLoopLimits({ maxCost: "100", maxSessionTokens: "40000" });
+    const budget = new AgentLoopBudget();
+    // Far smaller than the summary's call will be
+    await budget.measure(async (record) => record({ tokens: 100, cost: 0 }));
+    measured(state, history, 12_000);
+    const turn = new AbortController();
+    const started = Promise.withResolvers<void>();
+    const another = { tokens: 18_000, cost: 0 };
+    expect(budget.allowsBackgroundCall(another)).toBe(true);
+
+    prepare(stalledProvider(started.resolve), { signal: turn.signal, budget });
+    const running = state.preparation!.result;
+    await started.promise;
+
+    // The 6,000 tokens it folds, at least
+    expect(budget.costLeft()).toBeLessThan(
+      100 - estimateFinalAnswerCost(model, 6_000, 0),
+    );
+    expect(budget.allowsBackgroundCall(another)).toBe(false);
+    turn.abort();
+    await running;
+  });
+
+  it("charges a failed summary call once when Escape stops the wait before its retry", async () => {
+    configureAgentLoopLimits({ maxCost: "100" });
+    const budget = new AgentLoopBudget();
+    measured(state, history, 12_000);
+    const turn = new AbortController();
+    const llmApi = {
+      chatCompletionStream: vi.fn().mockImplementation(async function* () {
+        yield chunk("## Goal");
+        // The retry loop starts its wait before the event loop turns
+        setImmediate(() => turn.abort());
+        throw Object.assign(new Error("Bad gateway"), { status: 502 });
+      }),
+    } as unknown as BaseLlmApi;
+
+    prepare(llmApi, { signal: turn.signal, budget });
+    await state.preparation!.result;
+
+    expect(calls(llmApi)).toBe(1);
+    expect(trace.calls).toEqual([
+      expect.objectContaining({ discarded: true, status: 502 }),
+    ]);
+    expect(trace.calls[0].aborted).toBeUndefined();
+    expect(budget.costLeft()).toBeCloseTo(
+      100 - (trace.calls[0].costUsd as number),
+      9,
     );
   });
 

@@ -363,9 +363,10 @@ export async function* withExponentialBackoff<T>(
     let receivedChunk = false;
 
     try {
-      // Check if we should abort before creating the generator
+      // Check if we should abort before creating the generator. Stopped while
+      // it waited to retry, the call names the attempt that failed before it
       if (abortSignal.aborted) {
-        throw new Error("Request aborted");
+        throw new Error("Request aborted", { cause: lastError });
       }
 
       const generator = await generatorFactory(retryAbortController.signal);
