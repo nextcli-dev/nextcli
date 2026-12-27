@@ -73,6 +73,13 @@ async function runTurn(prompt: string, write: () => void | Promise<void>) {
 
 describe("ignored files written by file tools", () => {
   const log = () => path.join(root, "debug.log");
+  const writeLog = async (content: string) => {
+    const { args } = await writeFileTool.preprocess!({
+      filepath: log(),
+      content,
+    });
+    await writeFileTool.run(args);
+  };
   beforeEach(() => {
     writeFileSync(path.join(root, ".gitignore"), "*.log\n");
     writeFileSync(log(), "v1\n");
@@ -80,7 +87,7 @@ describe("ignored files written by file tools", () => {
 
   it("undoes a tool's edit to an ignored file", async () => {
     await runTurn("edit the log", async () => {
-      await writeFileTool.run({ filepath: log(), content: "agent\n" });
+      await writeLog("agent\n");
     });
     const history = services.chatHistory.getHistory();
     expect(history[0].checkpoint?.roots[0]).toMatchObject({
@@ -100,7 +107,7 @@ describe("ignored files written by file tools", () => {
   it("covers the write even if the turn never finished", async () => {
     services.chatHistory.setHistory([user("crash")]);
     const turn = await beginTurnSnapshot();
-    await writeFileTool.run({ filepath: log(), content: "agent\n" });
+    await writeLog("agent\n");
     // The turn dies here: no end snapshot.
     const history = services.chatHistory.getHistory();
     expect(history[0].checkpoint?.roots[0].written).toEqual(["debug.log"]);
@@ -115,7 +122,7 @@ describe("ignored files written by file tools", () => {
 
   it("leaves the hook off between turns", async () => {
     await runTurn("noop", () => {});
-    await writeFileTool.run({ filepath: log(), content: "later\n" });
+    await writeLog("later\n");
     const [item] = services.chatHistory.getHistory();
     expect(item.checkpoint?.roots[0].written).toBeUndefined();
   });
