@@ -136,7 +136,11 @@ describe.each(EDITS)("$name", ({ tool, args }) => {
   });
 
   it("keeps a change made while undo saves the file", async () => {
-    setBeforeFileWriteHook(async () => writeFileSync(file, "saved\n"));
+    setBeforeFileWriteHook(async () => {
+      // As the real hook does: it only gets to finish if the write waits
+      await Promise.resolve();
+      writeFileSync(file, "saved\n");
+    });
     const [result] = await run([await prepare(tool, args())]);
     expect(result.content).toContain(REFUSED);
     expect(readFileSync(file, "utf-8")).toBe("saved\n");
