@@ -51,14 +51,18 @@ describe("E2E: edits of one file in one response", () => {
     await cleanupTestContext(context);
   });
 
-  it("keeps the first edit and tells the model to redo the second", async () => {
+  it("refuses one of the two, and the model redoes it", async () => {
     const notes = path.join(context.testDir, "notes.txt");
     await fs.writeFile(notes, "LINE-1\nLINE-2\n");
     const requests: RequestBody[] = [];
 
+    const edits = {
+      first: { old_string: "LINE-1", new_string: "EDITED-1" },
+      second: { old_string: "LINE-2", new_string: "EDITED-2" },
+    };
     // An edit of one line, with whichever edit tool the model is offered
-    const edit = (index: number, id: string, from: string, to: string) => {
-      const replacement = { old_string: from, new_string: to };
+    const edit = (index: number, id: string, line: keyof typeof edits) => {
+      const replacement = edits[line];
       const hasMultiEdit = requests[0].tools?.some(
         (t) => t.function.name === "MultiEdit",
       );
@@ -72,12 +76,18 @@ describe("E2E: edits of one file in one response", () => {
             ...replacement,
           });
     };
+    // The calls run in parallel, so either can be the one that writes
+    const answersWith = (part: string) =>
+      requests[2].messages
+        .filter((m) => m.role === "tool" && String(m.content).includes(part))
+        .map((m) => m.tool_call_id);
     const responses = [
       () => toolCallChunk(0, "read", "Read", { filepath: "notes.txt" }),
-      () =>
-        edit(0, "first", "LINE-1", "EDITED-1") +
-        edit(1, "second", "LINE-2", "EDITED-2"),
-      () => edit(0, "again", "LINE-2", "EDITED-2"),
+      () => edit(0, "first", "first") + edit(1, "second", "second"),
+      () => {
+        const refused = answersWith("Nothing was written");
+        return edit(0, "again", refused.includes("first") ? "first" : "second");
+      },
       () => chunk({ content: "DONE" }),
     ];
 
@@ -111,13 +121,8 @@ describe("E2E: edits of one file in one response", () => {
       timeout: 30000,
     });
 
-    const answers = new Map(
-      requests[2].messages
-        .filter((m) => m.role === "tool")
-        .map((m) => [m.tool_call_id, String(m.content)]),
-    );
-    expect(answers.get("first")).toContain("Successfully edited");
-    expect(answers.get("second")).toContain("Nothing was written");
+    expect(answersWith("Successfully edited")).toHaveLength(1);
+    expect(answersWith("Nothing was written")).toHaveLength(1);
     expect(await fs.readFile(notes, "utf-8")).toBe("EDITED-1\nEDITED-2\n");
     expect(result.stdout).toContain("DONE");
     expect(result.exitCode).toBe(0);

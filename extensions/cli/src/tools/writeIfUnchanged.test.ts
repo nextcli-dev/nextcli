@@ -146,8 +146,8 @@ describe.each(EDITS)("$name", ({ tool, args }) => {
     expect(readFileSync(file, "utf-8")).toBe("saved\n");
   });
 
-  it("keeps the first of two changes prepared together", async () => {
-    const [first, second] = await run([
+  it("writes only one of two changes prepared together", async () => {
+    const results = await run([
       await prepare(
         multiEditTool,
         { file_path: file, edits: [edit("two", "TWO")] },
@@ -155,9 +155,13 @@ describe.each(EDITS)("$name", ({ tool, args }) => {
       ),
       await prepare(tool, args(), "second"),
     ]);
-    expect(first.status).toBe("done");
-    expect(second.content).toContain(REFUSED);
-    expect(readFileSync(file, "utf-8")).toBe("one\nTWO\n");
+    // They run in parallel, so either can be the one that writes
+    const written = results.findIndex(({ status }) => status === "done");
+    const refused = results.filter(({ content }) => content.includes(REFUSED));
+    expect(refused).toEqual([results[1 - written]]);
+    expect(readFileSync(file, "utf-8")).toBe(
+      ["one\nTWO\n", "ONE\ntwo\n"][written],
+    );
   });
 });
 
