@@ -27,7 +27,7 @@ exports[`prices of popular models > match the reviewed snapshot 1`] = `
     "priced": "catalog",
   },
   "gemini gemini-3.5-flash": {
-    "cost": 0.072,
+    "cost": 0.066,
     "priced": "catalog",
   },
   "groq allam-2-7b": null,
@@ -97,7 +97,7 @@ exports[`prices of popular models > match the reviewed snapshot 1`] = `
     "priced": "estimated",
   },
   "openrouter deepseek/deepseek-v4-pro": {
-    "cost": 0.031797,
+    "cost": 0.031828,
     "priced": "catalog",
   },
   "xAI grok-4.7": {
