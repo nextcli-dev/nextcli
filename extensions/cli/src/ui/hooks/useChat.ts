@@ -179,8 +179,14 @@ export function useChat({
   // Capture initial rules to prevent re-initialization when rules change
   const [initialRules] = useState(additionalRules);
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
-  const [activePermissionRequest, setActivePermissionRequest] =
-    useState<ActivePermissionRequest | null>(null);
+  // The calls waiting for approval, oldest first. The first is on screen
+  const [permissionRequests, setPermissionRequests] = useState<
+    ActivePermissionRequest[]
+  >([]);
+  const activePermissionRequest: ActivePermissionRequest | null =
+    permissionRequests.length > 0
+      ? { ...permissionRequests[0], waiting: permissionRequests.length }
+      : null;
   const [activeQuizQuestion, setActiveQuizQuestion] =
     useState<ActiveQuizQuestion | null>(null);
   const [compactionIndex, setCompactionIndex] = useState<number | null>(() => {
@@ -207,6 +213,21 @@ export function useChat({
 
     return () => {
       messageQueue.off("messageQueued", onMessageQueued);
+    };
+  }, []);
+
+  // A request leaves the queue once it is answered, or its run is interrupted
+  useEffect(() => {
+    const onPermissionResponse = ({ requestId }: { requestId: string }) => {
+      setPermissionRequests((current) =>
+        current.filter((request) => request.requestId !== requestId),
+      );
+    };
+
+    toolPermissionManager.on("permissionResponse", onPermissionResponse);
+
+    return () => {
+      toolPermissionManager.off("permissionResponse", onPermissionResponse);
     };
   }, []);
 
@@ -335,7 +356,8 @@ export function useChat({
     try {
       const streamCallbacks = createStreamCallbacks({
         setChatHistory: setChatHistory,
-        setActivePermissionRequest,
+        addPermissionRequest: (request) =>
+          setPermissionRequests((current) => [...current, request]),
         llmApi,
         model,
       });
@@ -888,22 +910,16 @@ export function useChat({
     createPolicy?: boolean,
     stopStream?: boolean,
   ) => {
-    // Capture the current permission request before clearing it
-    const currentRequest = activePermissionRequest;
-
-    // Clear the active permission request
-    setActivePermissionRequest(null);
-
     // Handle policy creation if requested
-    if (approved && createPolicy && currentRequest) {
+    if (approved && createPolicy && activePermissionRequest) {
       try {
         const { rememberToolApproval } = await import(
           "../../permissions/policyWriter.js"
         );
 
         const policyRules = await rememberToolApproval(
-          currentRequest.toolName,
-          currentRequest.toolArgs,
+          activePermissionRequest.toolName,
+          activePermissionRequest.toolArgs,
           services.toolPermissions.getPermissions(),
         );
 
@@ -912,6 +928,8 @@ export function useChat({
 
           // Reload permissions to pick up the new policy without requiring restart
           await services.toolPermissions.reloadPermissions();
+          // It may cover other calls that wait
+          await toolPermissionManager.approveAllowed();
         } else {
           logger.debug(
             "Approved once: this call can't be remembered as a rule",

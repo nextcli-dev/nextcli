@@ -17,7 +17,7 @@ describe("useChat streaming", () => {
 
     const callbacks = createStreamCallbacks({
       setChatHistory,
-      setActivePermissionRequest: vi.fn(),
+      addPermissionRequest: vi.fn(),
     });
 
     // onContent is now empty and doesn't update history
@@ -53,7 +53,7 @@ describe("useChat streaming", () => {
 
     const callbacks = createStreamCallbacks({
       setChatHistory,
-      setActivePermissionRequest: vi.fn(),
+      addPermissionRequest: vi.fn(),
     });
 
     // Start with some content
@@ -103,7 +103,7 @@ describe("useChat streaming", () => {
 
     const callbacks = createStreamCallbacks({
       setChatHistory,
-      setActivePermissionRequest: vi.fn(),
+      addPermissionRequest: vi.fn(),
     });
 
     callbacks.onContent("Hi there");
@@ -128,7 +128,7 @@ describe("useChat streaming", () => {
 
     const callbacks = createStreamCallbacks({
       setChatHistory,
-      setActivePermissionRequest: vi.fn(),
+      addPermissionRequest: vi.fn(),
     });
 
     // Add initial content
@@ -178,10 +178,10 @@ describe("useChat streaming", () => {
 
   // A subagent of the turn asks through the same prompt
   it("shows which subagent asks for a tool call", () => {
-    const setActivePermissionRequest = vi.fn();
+    const addPermissionRequest = vi.fn();
     const callbacks = createStreamCallbacks({
       setChatHistory: vi.fn(),
-      setActivePermissionRequest,
+      addPermissionRequest,
     });
 
     callbacks.onToolPermissionRequest(
@@ -192,7 +192,7 @@ describe("useChat streaming", () => {
       { name: "reader", toolCallId: "call_1" },
     );
 
-    expect(setActivePermissionRequest).toHaveBeenCalledWith(
+    expect(addPermissionRequest).toHaveBeenCalledWith(
       expect.objectContaining({
         toolName: "Write",
         requestId: "tool-request-1",

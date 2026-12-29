@@ -242,20 +242,24 @@ export interface StateSnapshot {
   session: Session;
   isProcessing: boolean;
   messageQueueLength: number;
-  pendingPermission: any;
+  /** The first of pendingPermissions, or null */
+  pendingPermission: unknown;
+  /** The calls waiting for approval, oldest first */
+  pendingPermissions: readonly unknown[];
 }
 
 export function getCompleteStateSnapshot(
   session: Session,
   isProcessing: boolean = false,
   messageQueueLength: number = 0,
-  pendingPermission: any = null,
+  pendingPermissions: readonly unknown[] = [],
 ): StateSnapshot {
   return {
     session: getSessionPersistenceSnapshot(session),
     isProcessing,
     messageQueueLength,
-    pendingPermission,
+    pendingPermission: pendingPermissions[0] ?? null,
+    pendingPermissions,
   };
 }
 

@@ -21,7 +21,7 @@ describe("cn serve's permission requests", () => {
   it("names the subagent that asks", async () => {
     const state = {
       session: { history: [] },
-      pendingPermission: null,
+      pendingPermissions: [],
     } as unknown as Parameters<typeof streamChatResponseWithInterruption>[0];
     streamChatResponse.mockImplementationOnce(
       async (...args: unknown[]): Promise<string> => {
@@ -44,11 +44,13 @@ describe("cn serve's permission requests", () => {
       () => false,
     );
 
-    expect(state.pendingPermission).toMatchObject({
-      toolName: "Write",
-      requestId: "tool-request-1",
-      subagent: { name: "reader", toolCallId: "call_1" },
-    });
+    expect(state.pendingPermissions).toMatchObject([
+      {
+        toolName: "Write",
+        requestId: "tool-request-1",
+        subagent: { name: "reader", toolCallId: "call_1" },
+      },
+    ]);
     expect(addSystemMessage).toHaveBeenCalledWith(
       "WARNING: Tool Write of subagent reader requires permission",
     );

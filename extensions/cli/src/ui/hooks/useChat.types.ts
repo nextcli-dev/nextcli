@@ -45,6 +45,8 @@ export interface ActivePermissionRequest {
   hasDynamicEvaluation?: boolean;
   /** The subagent that asks, when it isn't the main session */
   subagent?: string;
+  /** How many calls wait for approval, this one included */
+  waiting?: number;
 }
 
 export type ActiveQuizQuestion = QuestionRequestedEvent;

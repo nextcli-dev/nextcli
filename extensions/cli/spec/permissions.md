@@ -118,6 +118,8 @@ An allow matches one command, as written. A line the rules don't allow as a whol
 | `cn review` worker | nobody                                                | closed headless defaults plus `allow` `Edit`, `MultiEdit`, `Write`. The operator's flags aren't passed |
 | Subagent           | whoever answers the parent's asks; in `cn -p`, nobody | the parent's rules and limits, re-read each request, with its definition's ceilings (see Guarantees)   |
 
+Several calls can wait for approval at once. They are asked in the order they came, and one whose run is interrupted is taken back. The TUI shows the first, with the number waiting. `GET /state` lists them all in `pendingPermissions`, the first also as `pendingPermission`, and `POST /permission` answers any of them by `requestId`.
+
 The review worker's rules are set in `reviewWorker.ts`, and a subagent's in `subagent/executor.ts`.
 
 A refused call in a headless run gets `Blocked by security policy: this tool call isn't allowed in an unattended run...`, and the run returns the answer so far.
@@ -125,7 +127,7 @@ A refused call in a headless run gets `Blocked by security policy: this tool cal
 ## `~/.continue/permissions.yaml`
 
 - **Format.** Three optional lists, `allow`, `ask` and `exclude`, in the same pattern syntax. `CONTINUE_GLOBAL_DIR` moves the directory. The file is created on first start.
-- **Saving.** "Continue + don't ask again" appends rules to `allow`, in one write. `generatePolicyRules` decides them: a non-Bash tool by name; a Bash command by command and subcommand (`Bash(npm test*)`), or exactly if the first argument is an option (`Bash(ls -la)`). A chain gets one rule for each command not yet allowed (`git add -A && git commit -m x` saves `Bash(git add*)` and `Bash(git commit*)`), and only when the saved rules would let the whole line run. A line that `allowsCommandChain` refuses, or that has a wrapper, a `NAME=value` prefix or code it can't read, saves nothing and is approved once.
+- **Saving.** "Continue + don't ask again" appends rules to `allow`, in one write. `generatePolicyRules` decides them: a non-Bash tool by name; a Bash command by command and subcommand (`Bash(npm test*)`), or exactly if the first argument is an option (`Bash(ls -la)`). A chain gets one rule for each command not yet allowed (`git add -A && git commit -m x` saves `Bash(git add*)` and `Bash(git commit*)`), and only when the saved rules would let the whole line run. A line that `allowsCommandChain` refuses, or that has a wrapper, a `NAME=value` prefix or code it can't read, saves nothing and is approved once. Calls that already wait for approval are then checked again, each against its own run's rules and limits, and those now allowed run without asking.
 - **Reading.** The file is re-read on every rebuild of the rules, so a saved rule applies to the next call.
 - **Errors.** A bad structure (an unknown key, a value that isn't a list) makes `cn` ignore the file with a warning. A bad pattern stops `cn`, and the message names the file.
 

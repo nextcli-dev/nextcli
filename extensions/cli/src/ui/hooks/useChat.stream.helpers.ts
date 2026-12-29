@@ -12,10 +12,11 @@ import { getCurrentSession, updateSessionTitle } from "../../session.js";
 import type { SubagentAsk } from "../../stream/streamChatResponse.types.js";
 
 import { generateSessionTitle } from "./useChat.helpers.js";
+import type { ActivePermissionRequest } from "./useChat.types.js";
 
 interface CreateStreamCallbacksOptions {
   setChatHistory: React.Dispatch<React.SetStateAction<ChatHistoryItem[]>>;
-  setActivePermissionRequest: React.Dispatch<React.SetStateAction<any>>;
+  addPermissionRequest: (request: ActivePermissionRequest) => void;
   llmApi?: any;
   model?: any;
 }
@@ -26,7 +27,7 @@ interface CreateStreamCallbacksOptions {
 export function createStreamCallbacks(
   options: CreateStreamCallbacksOptions,
 ): any {
-  const { setChatHistory, setActivePermissionRequest, llmApi, model } = options;
+  const { setChatHistory, addPermissionRequest, llmApi, model } = options;
 
   return {
     onContent: (_: string) => {},
@@ -214,7 +215,7 @@ export function createStreamCallbacks(
       const tool = ALL_BUILT_IN_TOOLS.find((t: any) => t.name === toolName);
       const hasDynamicEvaluation = !!tool?.evaluateToolCallPolicy;
 
-      setActivePermissionRequest({
+      addPermissionRequest({
         toolName,
         toolArgs,
         requestId,

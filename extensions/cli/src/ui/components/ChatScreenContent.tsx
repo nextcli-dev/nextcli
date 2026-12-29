@@ -70,12 +70,15 @@ export const ChatScreenContent: React.FC<ChatScreenContentProps> = ({
   if (activePermissionRequest) {
     return (
       <ToolPermissionSelector
+        // The next request starts at the first choice
+        key={activePermissionRequest.requestId}
         toolName={activePermissionRequest.toolName}
         toolArgs={activePermissionRequest.toolArgs}
         requestId={activePermissionRequest.requestId}
         toolCallPreview={activePermissionRequest.toolCallPreview}
         hasDynamicEvaluation={activePermissionRequest.hasDynamicEvaluation}
         subagent={activePermissionRequest.subagent}
+        waiting={activePermissionRequest.waiting}
         onResponse={handleToolPermissionResponse}
       />
     );

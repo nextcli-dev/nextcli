@@ -32,7 +32,6 @@ import {
 } from "../permissions/permissionManager.js";
 import {
   ToolCallRequest,
-  ToolPermissions,
   ToolPermissionsSource,
 } from "../permissions/types.js";
 import { SERVICE_NAMES, serviceContainer } from "../services/index.js";
@@ -118,6 +117,7 @@ export async function requestUserPermission(
   toolCall: PreprocessedToolCall,
   callbacks?: StreamCallbacks,
   signal?: AbortSignal,
+  isAllowed?: () => Promise<boolean>,
 ): Promise<PermissionRequestResult> {
   if (!callbacks?.onToolPermissionRequest) {
     return { approved: false };
@@ -155,6 +155,7 @@ export async function requestUserPermission(
   const permissionResult = await toolPermissionManager.requestPermission(
     toolCallRequest,
     signal,
+    isAllowed,
   );
 
   // Clean up listener in case the condition above was never met
@@ -174,7 +175,7 @@ export const readSessionPermissions: ToolPermissionsSource = async () => {
 
 // Helper function to check if tool permission is needed
 export async function checkToolPermissionApproval(
-  permissions: ToolPermissions,
+  getPermissions: ToolPermissionsSource,
   toolCall: PreprocessedToolCall,
   callbacks?: StreamCallbacks,
   isHeadless?: boolean,
@@ -183,6 +184,7 @@ export async function checkToolPermissionApproval(
   approved: boolean;
   denialReason?: "user" | "policy" | "outsideWorkingDirectory" | "interrupted";
 }> {
+  const permissions = await getPermissions();
   const permissionCheck = checkToolPermission(toolCall, permissions);
   if (permissionCheck.outsideWorkingDirectory) {
     return { approved: false, denialReason: "outsideWorkingDirectory" };
@@ -197,7 +199,14 @@ export async function checkToolPermissionApproval(
     if (isHeadless || permissions.unattended) {
       return { approved: false, denialReason: "policy" };
     }
-    const answer = await requestUserPermission(toolCall, callbacks, signal);
+    const answer = await requestUserPermission(
+      toolCall,
+      callbacks,
+      signal,
+      async () =>
+        checkToolPermission(toolCall, await getPermissions()).permission ===
+        "allow",
+    );
     if (answer.approved) {
       return { approved: true };
     }
@@ -1139,9 +1148,8 @@ export async function executeStreamedToolCalls(
       callbacks?.onToolStart?.(call.name, call.arguments, call.id);
 
       // Check tool permissions using helper
-      const permissions = await getPermissions();
       const permissionResult = await checkToolPermissionApproval(
-        permissions,
+        getPermissions,
         call,
         callbacks,
         isHeadless,
@@ -1155,7 +1163,7 @@ export async function executeStreamedToolCalls(
           call,
           deniedMessage(
             permissionResult.denialReason ?? "user",
-            isHeadless || permissions.unattended,
+            isHeadless || (await getPermissions()).unattended,
           ),
         );
         continue;

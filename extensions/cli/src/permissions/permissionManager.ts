@@ -15,6 +15,7 @@ export class ToolPermissionManager extends EventEmitter {
     {
       toolCall: ToolCallRequest;
       resolve: (result: PermissionRequestResult) => void;
+      isAllowed?: () => Promise<boolean>;
     }
   >();
 
@@ -24,11 +25,13 @@ export class ToolPermissionManager extends EventEmitter {
    * Request permission for a tool call. Returns a promise that resolves
    * when the user approves or rejects the request, or when `signal` aborts:
    * an interrupted turn takes its request back, so nothing waits on an
-   * answer nobody will give.
+   * answer nobody will give. `isAllowed` checks the call against the rules
+   * again, for approveAllowed.
    */
   async requestPermission(
     toolCall: ToolCallRequest,
     signal?: AbortSignal,
+    isAllowed?: () => Promise<boolean>,
   ): Promise<PermissionRequestResult> {
     if (signal?.aborted) {
       return { approved: false, interrupted: true };
@@ -49,6 +52,7 @@ export class ToolPermissionManager extends EventEmitter {
           signal?.removeEventListener("abort", onAbort);
           resolve(result);
         },
+        isAllowed,
       });
 
       // Emit event for UI to handle
@@ -95,6 +99,24 @@ export class ToolPermissionManager extends EventEmitter {
     // Also emit for the new event-based system
     this.emit("permissionResponse", { requestId, approved: false });
     return true;
+  }
+
+  /**
+   * Approves the pending requests that no longer need a person, after a rule
+   * was added. All at once, so a prompt showing the first of them doesn't
+   * show the next in between.
+   */
+  async approveAllowed(): Promise<void> {
+    const pending = [...this.pendingRequests];
+    const allowed = await Promise.all(
+      pending.map(([, request]) => request.isAllowed?.()),
+    );
+    pending.forEach(([requestId], index) => {
+      // It may have been answered or taken back during the check
+      if (allowed[index] && this.pendingRequests.has(requestId)) {
+        this.approveRequest(requestId);
+      }
+    });
   }
 
   /**
