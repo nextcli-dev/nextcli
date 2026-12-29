@@ -14,12 +14,12 @@ import {
   calculateLinesOfCodeDiff,
   getLanguageFromFilePath,
 } from "../telemetry/utils.js";
-import { beforeFileWrite } from "../undo/beforeFileWrite.js";
 
 import { EditOperation } from "./multiEdit.js";
 import { readFilesSet, readFileTool } from "./readFile.js";
 import { Tool } from "./types.js";
 import { generateDiff } from "./writeFile.js";
+import { writeIfUnchanged } from "./writeIfUnchanged.js";
 
 export function validateAndResolveFilePath(args: any): {
   originalPath: string;
@@ -154,8 +154,11 @@ WARNINGS:
     oldContent: string;
   }) => {
     try {
-      await beforeFileWrite([args.resolvedPath]);
-      fs.writeFileSync(args.resolvedPath, args.newContent, "utf-8");
+      await writeIfUnchanged(
+        args.resolvedPath,
+        args.oldContent,
+        args.newContent,
+      );
 
       // Get lines for telemetry
       const { added, removed } = calculateLinesOfCodeDiff(

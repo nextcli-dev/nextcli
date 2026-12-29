@@ -9,9 +9,9 @@ import {
   calculateLinesOfCodeDiff,
   getLanguageFromFilePath,
 } from "../telemetry/utils.js";
-import { beforeFileWrite } from "../undo/beforeFileWrite.js";
 
 import { Tool, ToolCallPreview } from "./types.js";
+import { writeIfUnchanged } from "./writeIfUnchanged.js";
 
 export function generateDiff(
   oldContent: string,
@@ -73,7 +73,7 @@ export const writeFileTool: Tool = {
         );
 
         return {
-          args,
+          args: { filepath, content, oldContent },
           preview: [
             {
               type: "text",
@@ -118,22 +118,20 @@ export const writeFileTool: Tool = {
       preview,
     };
   },
-  run: async (args: { filepath: string; content: string }): Promise<string> => {
+  run: async (args: {
+    filepath: string;
+    content: string;
+    /** What the file held when the call was prepared; undefined for no file */
+    oldContent?: string;
+  }): Promise<string> => {
     try {
       const dirPath = path.dirname(args.filepath);
       if (!fs.existsSync(dirPath)) {
         fs.mkdirSync(dirPath, { recursive: true });
       }
 
-      // Read existing file content if it exists
-      let oldContent = "";
-      if (fs.existsSync(args.filepath)) {
-        oldContent = fs.readFileSync(args.filepath, "utf-8");
-      }
-
-      // Write new content
-      await beforeFileWrite([args.filepath]);
-      fs.writeFileSync(args.filepath, args.content, "utf-8");
+      const { oldContent } = args;
+      await writeIfUnchanged(args.filepath, oldContent, args.content);
 
       // Track lines of code changes if file existed before
       if (oldContent) {

@@ -13,12 +13,12 @@ import {
   calculateLinesOfCodeDiff,
   getLanguageFromFilePath,
 } from "../telemetry/utils.js";
-import { beforeFileWrite } from "../undo/beforeFileWrite.js";
 
 import { editTool, validateAndResolveFilePath } from "./edit.js";
 import { readFileTool } from "./readFile.js";
 import { Tool } from "./types.js";
 import { generateDiff } from "./writeFile.js";
+import { writeIfUnchanged } from "./writeIfUnchanged.js";
 
 export interface EditOperation extends SharedEditOperation {}
 
@@ -140,8 +140,11 @@ WARNINGS:
     editCount: number;
   }) => {
     try {
-      await beforeFileWrite([args.file_path]);
-      fs.writeFileSync(args.file_path, args.newContent, "utf-8");
+      await writeIfUnchanged(
+        args.file_path,
+        args.originalContent,
+        args.newContent,
+      );
 
       // Get lines for telemetry
       const { added, removed } = calculateLinesOfCodeDiff(
