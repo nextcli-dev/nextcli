@@ -119,7 +119,8 @@ export const subagentTool = async (): Promise<Tool | undefined> => {
           onWait: () => context?.showOutput?.(SUBAGENT_WAITING),
         },
       );
-      // It never throws: a failure comes back as its result
+      // Reached after a failure too: it comes back as the result. Only an
+      // interrupted wait throws, and that abort has removed the listener.
       context?.signal?.removeEventListener("abort", stop);
 
       logger.debug("subagent result", { result });
