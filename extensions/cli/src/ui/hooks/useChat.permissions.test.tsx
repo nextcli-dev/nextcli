@@ -1,8 +1,11 @@
+import fs from "fs";
+
 import { render } from "ink-testing-library";
 import React, { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { toolPermissionManager } from "../../permissions/permissionManager.js";
+import { PERMISSIONS_YAML_PATH } from "../../permissions/permissionsYamlLoader.js";
 import type { ToolPermissions } from "../../permissions/types.js";
 import { services } from "../../services/index.js";
 import { executeStreamedToolCalls } from "../../stream/streamChatResponse.helpers.js";
@@ -164,6 +167,8 @@ beforeEach(async () => {
   ran = [];
   stop = {};
   listening = undefined;
+  // "Don't ask again" saves a rule, which would answer the next test's requests
+  fs.rmSync(PERMISSIONS_YAML_PATH, { force: true });
   await services.toolPermissions.initialize();
   vi.spyOn(services.systemMessage, "getSystemMessage").mockResolvedValue(
     "SYSTEM",
