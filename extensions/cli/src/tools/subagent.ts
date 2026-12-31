@@ -21,6 +21,7 @@ import {
   withSubagentSlot,
 } from "../subagent/slots.js";
 import { writeSubagentTranscript } from "../subagent/transcript.js";
+import { trackSubagentRun } from "../subagent/unsaved.js";
 import { recordSubagentRun } from "../subagent/usage.js";
 import { logger } from "../util/logger.js";
 
@@ -218,12 +219,14 @@ export const subagentTool = async (
             { name, task: String(description) },
             (started, controller) =>
               runInBackground(started, () =>
-                runSubagent(subagent, args.prompt, {
-                  controller,
-                  // Not shown under its call, which is over
-                  context: context && { ...context, showOutput: undefined },
-                  background: started,
-                }),
+                trackSubagentRun(
+                  runSubagent(subagent, args.prompt, {
+                    controller,
+                    // Not shown under its call, which is over
+                    context: context && { ...context, showOutput: undefined },
+                    background: started,
+                  }),
+                ),
               ),
           ),
         );
@@ -237,10 +240,9 @@ export const subagentTool = async (
         stop();
       }
       try {
-        return await runSubagent(subagent, args.prompt, {
-          controller,
-          context,
-        });
+        return await trackSubagentRun(
+          runSubagent(subagent, args.prompt, { controller, context }),
+        );
       } finally {
         context?.signal?.removeEventListener("abort", stop);
       }

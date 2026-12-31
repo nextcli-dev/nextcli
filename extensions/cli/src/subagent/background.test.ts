@@ -12,6 +12,8 @@ import {
   waitForSubagents,
 } from "./background.js";
 import { configureMaxSubagents } from "./slots.js";
+import { writeSubagentTranscript } from "./transcript.js";
+import { subagentsSaved } from "./unsaved.js";
 
 // The real Subagent and StopSubagent tools; the subagents' streams are scripted
 const { childStream, definition } = vi.hoisted(() => ({
@@ -94,6 +96,7 @@ beforeEach(() => {
   turn = new AbortController();
   definition.background = false;
   showOutput.mockClear();
+  vi.mocked(writeSubagentTranscript).mockClear();
   childStream.mockReset();
   childStream.mockImplementation(async (...args: unknown[]) => {
     const [history, , , controller] = args as [
@@ -179,6 +182,22 @@ describe("a background Subagent call", () => {
     abortAll();
     await reportCame();
     expect(takeReports()[0]).toContain("status: interrupted");
+  });
+
+  it.each([
+    ["in the background", true],
+    ["waited for", false],
+  ])("is saved as interrupted before cn exits: %s", async (_, background) => {
+    void call("a", background);
+    await haveStarted("a");
+
+    abortAll();
+    if (!background) turn.abort();
+    await subagentsSaved();
+
+    expect(writeSubagentTranscript).toHaveBeenCalledWith(
+      expect.objectContaining({ toolCallId: "a", status: "interrupted" }),
+    );
   });
 
   it("takes a slot, and never starts when it is stopped before it gets one", async () => {
