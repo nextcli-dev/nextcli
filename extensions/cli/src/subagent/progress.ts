@@ -24,11 +24,13 @@ export class SubagentProgress {
   private readonly entries: Entry[] = [];
   private timer: NodeJS.Timeout | undefined;
   private changed = false;
+  private ended = false;
 
   constructor(private readonly show: (output: string) => void = () => {}) {}
 
   /** Shows a change at once, or with the others made within SHOW_EVERY_MS */
   private update(): void {
+    if (this.ended) return;
     this.changed = true;
     if (!this.timer) {
       this.showChanges();
@@ -53,6 +55,7 @@ export class SubagentProgress {
    * result takes the place of its progress.
    */
   end(): void {
+    this.ended = true;
     clearTimeout(this.timer);
     this.showChanges();
   }

@@ -28,6 +28,13 @@ describe("SubagentProgress", () => {
     // Nothing changed since
     vi.advanceTimersByTime(1000);
     expect(shown).toHaveLength(2);
+
+    // Later changes are shown the same way
+    progress.text(" again");
+    progress.text(" and again");
+    expect(shown.slice(2)).toEqual(["Reading the files again"]);
+    vi.advanceTimersByTime(100);
+    expect(shown.slice(3)).toEqual(["Reading the files again and again"]);
   });
 
   it("marks each call when it ends", () => {
@@ -49,5 +56,15 @@ describe("SubagentProgress", () => {
     progress.text(" late");
     vi.advanceTimersByTime(1000);
     expect(shown).toHaveLength(2);
+  });
+
+  it("shows nothing after it ended with every change shown", () => {
+    progress.text("Reading");
+    vi.advanceTimersByTime(1000);
+    progress.end();
+
+    progress.text(" late");
+    vi.advanceTimersByTime(1000);
+    expect(shown).toEqual(["Reading"]);
   });
 });
