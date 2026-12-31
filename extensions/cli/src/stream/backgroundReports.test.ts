@@ -130,6 +130,10 @@ describe("the main session's run", () => {
     const run = runOf(new AgentLoopBudget());
     const { report } = start();
     const next = continueRun(run, ended, false);
+    let wentOn = false;
+    void next.then(() => (wentOn = true));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(wentOn).toBe(false);
     report();
 
     expect(await next).toEqual({ continue: true, chatHistory: [] });
