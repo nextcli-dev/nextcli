@@ -239,8 +239,12 @@ export function convertMcpToolToContinueTool(mcpTool: MCPTool): Tool {
     } as ToolParametersSchema,
     readonly: undefined, // MCP tools don't have readonly property
     isBuiltIn: false,
-    run: async (args: any) => {
-      const result = await services.mcp?.runTool(mcpTool.name, args);
+    run: async (args: any, context) => {
+      const result = await services.mcp?.runTool(
+        mcpTool.name,
+        args,
+        context?.signal,
+      );
       return JSON.stringify(result?.content) ?? "";
     },
   };

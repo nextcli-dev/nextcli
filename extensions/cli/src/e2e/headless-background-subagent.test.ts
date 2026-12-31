@@ -1,5 +1,6 @@
 import * as fs from "fs/promises";
 import * as http from "http";
+import type { AddressInfo } from "net";
 import * as path from "path";
 
 import {
@@ -69,6 +70,55 @@ const startInBackground = (id: string, prompt: string, index = 0) =>
 function gate() {
   const { promise, resolve } = Promise.withResolvers<void>();
   return { opened: promise, open: resolve };
+}
+
+/** An MCP server with one tool, `lookup`, whose calls it never answers */
+async function startMcpServer() {
+  const called = gate();
+  const methods: string[] = [];
+  const server = http.createServer((req, res) => {
+    let data = "";
+    req.on("data", (part) => (data += part));
+    req.on("end", () => {
+      if (req.method !== "POST") {
+        res.writeHead(405).end();
+        return;
+      }
+      const { id, method, params } = JSON.parse(data);
+      methods.push(method);
+      if (method === "tools/call") {
+        called.open();
+        return;
+      }
+      if (id === undefined) {
+        res.writeHead(202).end();
+        return;
+      }
+      const result =
+        method === "initialize"
+          ? {
+              protocolVersion: params.protocolVersion,
+              capabilities: { tools: {} },
+              serverInfo: { name: "slow", version: "1.0.0" },
+            }
+          : { tools: [{ name: "lookup", inputSchema: { type: "object" } }] };
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ jsonrpc: "2.0", id, result }));
+    });
+  });
+  await new Promise<void>((resolve) =>
+    server.listen(0, "127.0.0.1", () => resolve()),
+  );
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${port}/mcp`,
+    called: called.opened,
+    methods,
+    close: () => {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
 }
 
 describe("E2E: background subagents in cn -p", () => {
@@ -309,6 +359,42 @@ describe("E2E: background subagents in cn -p", () => {
     expect(parent).toHaveLength(3);
     expect(result.stdout).toContain("PARENT-ANSWER");
     expect(result.exitCode).toBe(0);
+  }, 40000);
+
+  it("stops one that waits for an MCP tool, without waiting for the tool", async () => {
+    const mcp = await startMcpServer();
+    try {
+      await startMockModel(
+        [
+          () => startInBackground("call_1", TASK_B),
+          async () => {
+            await mcp.called;
+            return toolCall("call_2", "StopSubagent", { id: "subagent_1" });
+          },
+          () => answer("PARENT-ANSWER"),
+        ],
+        () => answer("B-SO-FAR") + toolCall("call_b", "lookup", {}),
+      );
+      await fs.appendFile(
+        context.configPath!,
+        `mcpServers:
+  - name: slow
+    type: streamable-http
+    url: ${mcp.url}
+`,
+      );
+
+      const result = await run(["--allow", "lookup"]);
+
+      expect(toolResult(parent[2], "call_2")).toContain("\nB-SO-FAR\n");
+      expect(toolResult(parent[2], "call_2")).toContain("status: interrupted");
+      // The server can stop working on it too
+      expect(mcp.methods).toContain("notifications/cancelled");
+      expect(result.stdout).toContain("PARENT-ANSWER");
+      expect(result.exitCode).toBe(0);
+    } finally {
+      mcp.close();
+    }
   }, 40000);
 
   it("stops them when a refused call ends the run", async () => {

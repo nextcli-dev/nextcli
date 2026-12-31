@@ -92,7 +92,10 @@ export async function stopSubagent(id: string): Promise<string | undefined> {
   return subagent.report;
 }
 
-/** Stops the ones that still run. Their reports are there to take after it. */
+/**
+ * Stops the ones that still run. Their reports are there to take after it:
+ * each ends soon, since its model call and its slow tools get its signal.
+ */
 export async function stopSubagents(): Promise<void> {
   const running = unfinished();
   for (const { controller } of running) {
