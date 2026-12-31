@@ -1,6 +1,6 @@
 {
   "name": "@nextcli/cli",
-  "version": "0.23.3",
+  "version": "0.24.0",
   "description": "NextCLI CLI",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
