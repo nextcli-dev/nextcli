@@ -4,6 +4,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { toolPermissionManager } from "../permissions/permissionManager.js";
 import type { StreamCallbacks } from "../stream/streamChatResponse.types.js";
+import { gracefulExit } from "../util/exit.js";
+
+import { serve } from "./serve.js";
 
 // The real server and permission manager. Only the turn is scripted: two
 // subagents ask at the same time.
@@ -96,7 +99,6 @@ async function startTurn() {
 
 beforeAll(async () => {
   vi.spyOn(console, "log").mockImplementation(() => {});
-  const { serve } = await import("./serve.js");
   const port = await freePort();
   base = `http://localhost:${port}`;
   await serve(undefined, { port: String(port) });
@@ -104,7 +106,6 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  const { gracefulExit } = await import("../util/exit.js");
   await post("/exit");
   // Called once the server is closed
   await until(() => expect(gracefulExit).toHaveBeenCalled());
