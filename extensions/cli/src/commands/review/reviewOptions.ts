@@ -11,7 +11,8 @@ const REPORT_FORMATS = ["text", "json"];
  * run (--config, --org, --rule), restrict them (--readonly, --exclude, --ask)
  * or set their limits (--max-*, --effort), and never one that adds tools or
  * access: they read untrusted code with the closed headless defaults plus the
- * write tools. The --max-* limits apply to each check.
+ * write tools. The --max-* limits apply to each check. --max-subagents isn't
+ * one of them: a worker is never offered Subagent.
  */
 const REVIEW_ROOT_OPTIONS = new Set([
   "config",
