@@ -410,7 +410,8 @@ async function runAgentLoop(
       checkpointRun.nextCall();
 
       // A compaction below leaves a history that ends with a user turn, or,
-      // a checkpoint, with the messages it kept
+      // a checkpoint, with the messages it kept. The list of background
+      // subagents that still run comes after either.
       const compaction = {
         model,
         llmApi,

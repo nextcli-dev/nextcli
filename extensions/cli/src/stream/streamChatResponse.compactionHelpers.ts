@@ -41,9 +41,9 @@ export interface CompactionHelperOptions {
 
 /**
  * What follows the summary in the next request: the user turn that
- * commitCompacted appends after a summary of everything, and the session's
- * background subagents. A checkpoint gets no such turn, so sizing it for one
- * leaves a little room. Not built with
+ * commitCompacted appends after a summary of everything, and its list of the
+ * background subagents that still run. A checkpoint gets only the list, so
+ * sizing it for both leaves a little room. Not built with
  * resumeAfterCompaction, which writes to the history service. Built when
  * used: in the bundle this module can load before the prompt is defined,
  * and a module-level copy then had no text, so it passed for the user's
@@ -61,7 +61,8 @@ const nextAfterSummary = (ownHistory: boolean | undefined): ChatHistoryItem[] =>
  * Makes a compacted history the conversation: writes it to the history
  * service when there is one, then, after a summary of everything, adds the
  * user turn the next call answers. A checkpoint that kept the newest
- * messages verbatim needs none: the model goes on from them.
+ * messages verbatim needs none: the model goes on from them. After either,
+ * the main session gets a list of the background subagents that still run.
  * The notices the compaction added to the service (starting, done), the
  * system items past `noticesFrom`, follow the summary; requests leave them
  * out. Earlier notices go with the turns the summary replaced.
