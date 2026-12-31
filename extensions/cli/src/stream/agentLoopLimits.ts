@@ -483,6 +483,16 @@ export class AgentLoopBudget {
   }
 
   /**
+   * Whether the run is past a limit, so it makes no more calls. The room
+   * that open calls hold doesn't count: they can use less.
+   */
+  isUsedUp(): boolean {
+    const turn = this.calls.count + 1;
+    const used = this.ledger.settled();
+    return !!checkAgentLoopLimits(this.limits, turn, used, undefined)?.stop;
+  }
+
+  /**
    * How long the run may wait for its background subagents under --max-time,
    * in milliseconds since the epoch: until only the time kept for its final
    * answer is left

@@ -36,6 +36,17 @@ function addReports(chatHistory: ChatHistoryItem[]): ChatHistoryItem[] {
 }
 
 /**
+ * Waits until every background subagent has reported. A run past a limit
+ * makes no call that could read the reports, so it doesn't wait: it ends,
+ * which stops them.
+ */
+async function waitForReports({ budget, signal }: Run): Promise<void> {
+  if (!budget.isUsedUp()) {
+    await waitForSubagents(signal, budget.waitUntil());
+  }
+}
+
+/**
  * The history a model call starts from: the session's, with the background
  * subagents' reports that came. Near a limit, the run first waits for all of
  * them, so its last call has every report. They keep their room to answer,
@@ -45,14 +56,15 @@ function addReports(chatHistory: ChatHistoryItem[]): ChatHistoryItem[] {
  */
 export async function historyForCall(
   chatHistory: ChatHistoryItem[],
-  { ownHistory, budget, signal }: Run,
+  run: Run,
 ): Promise<ChatHistoryItem[]> {
+  const { ownHistory, budget } = run;
   const history = refreshChatHistoryFromService(chatHistory, ownHistory);
   if (ownHistory) {
     return history;
   }
   if (runningSubagents().length > 0 && budget.atLimit()) {
-    await waitForSubagents(signal, budget.waitUntil());
+    await waitForReports(run);
   }
   return addReports(history);
 }
@@ -69,9 +81,9 @@ export async function continueRun(
   response: Parameters<typeof continueAfterResponse>[1],
   mustAnswer: boolean,
 ): Promise<ReturnType<typeof continueAfterResponse>> {
-  const { ownHistory, budget, signal } = run;
+  const { ownHistory } = run;
   if (!response.shouldContinue && !ownHistory && hasBackgroundSubagents()) {
-    await waitForSubagents(signal, budget.waitUntil());
+    await waitForReports(run);
     return { continue: true, chatHistory: response.chatHistory };
   }
   return continueAfterResponse(run, response, ownHistory, mustAnswer);

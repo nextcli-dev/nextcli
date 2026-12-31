@@ -40,6 +40,10 @@ function start() {
   return { report: () => resolve("REPORT") };
 }
 
+/** One call of the budget's own */
+const spend = (budget: AgentLoopBudget, cost: number) =>
+  budget.measure(async (record) => record({ tokens: 0, cost }));
+
 const ended = { shouldContinue: false, content: "Waiting", chatHistory: [] };
 
 beforeEach(resetAgentLoopLimits);
@@ -80,6 +84,46 @@ describe("the main session's run", () => {
 
     expect(contents(await waiting)).toEqual(["REPORT"]);
     expect(budget.nextTurn()).toMatchObject({ limit: "turns" });
+  });
+
+  it("past a limit, ends at once and stops them", async () => {
+    configureAgentLoopLimits({ maxCost: "1" });
+    const budget = new AgentLoopBudget();
+    const run = runOf(budget);
+    start();
+    await spend(budget, 1.2);
+
+    // No call is left for their reports, after tools or after an answer
+    expect(await historyForCall([], run)).toEqual([]);
+    expect((await continueRun(run, ended, false)).continue).toBe(true);
+    expect(budget.nextTurn()).toMatchObject({ limit: "cost", stop: true });
+    const history: ChatHistoryItem[] = [];
+    await endRun(history, run);
+    expect(contents(history)).toEqual(["PARTIAL"]);
+  });
+
+  it("waits when only the room held for their open calls is past the limit", async () => {
+    configureAgentLoopLimits({ maxCost: "1" });
+    const budget = new AgentLoopBudget();
+    const child = new AgentLoopBudget(
+      undefined,
+      true,
+      { parentBudget: budget },
+      { firstCall: () => ({ tokens: 0, cost: 0.4 }) },
+    );
+    await spend(budget, 0.7);
+    child.nextTurn(); // $0.70 used and $0.40 held
+    const { report } = start();
+
+    const waiting = historyForCall([], runOf(budget));
+    await spend(child, 0.1);
+    child.end();
+    report();
+
+    expect(contents(await waiting)).toEqual(["REPORT"]);
+    const wrapUp = budget.nextTurn();
+    expect(wrapUp?.limit).toBe("cost");
+    expect(wrapUp?.stop).toBeUndefined();
   });
 
   it("goes on after an answer once every subagent has reported", async () => {
