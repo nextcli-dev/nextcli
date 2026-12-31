@@ -8,7 +8,7 @@ import {
   runCLI,
 } from "../test-helpers/cli-helpers.js";
 
-describe("E2E: cn serve --id", () => {
+describe("E2E: options cn serve refuses", () => {
   let context: any;
 
   beforeEach(async () => {
@@ -63,4 +63,19 @@ models:
       `--id "sessions" can't name a session`,
     );
   });
+
+  it.each([["--max-turns", "--max-turns must be a positive number (got 0)"]])(
+    "says why it doesn't start with %s 0",
+    async (flag, message) => {
+      const result = await runCLI(context, {
+        args: ["serve", flag, "0", "--config", context.configPath],
+        env: { OPENAI_API_KEY: "test-key" },
+        expectError: true,
+        timeout: 15000,
+      });
+
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain(message);
+    },
+  );
 });
