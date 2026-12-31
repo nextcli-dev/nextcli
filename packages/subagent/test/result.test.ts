@@ -203,7 +203,13 @@ describe("a background subagent", () => {
 
     // Quoted in a message of the user's
     expect(isSubagentReports(`What does this mean?\n${reports}`)).toBe(false);
+    expect(isSubagentReports(`${reports}\nWhat does this mean?`)).toBe(false);
     expect(isSubagentsStillRunning(`${running}\nStop them`)).toBe(false);
+    expect(isSubagentsStillRunning(`Stop them:\n${running}`)).toBe(false);
     expect(isSubagentStarted(report)).toBe(false);
+    // A subagent's answer that quotes the call's result
+    expect(isSubagentStarted(completed(subagentStarted(background)))).toBe(
+      false,
+    );
   });
 });
