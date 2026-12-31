@@ -104,6 +104,26 @@ describe("ignored files written by file tools", () => {
     expect(readFileSync(log(), "utf8")).toBe("agent\n");
   });
 
+  it("undoes every ignored file when two are written at the same time", async () => {
+    const other = path.join(root, "trace.log");
+    writeFileSync(other, "t1\n");
+    await runTurn("edit both logs", async () => {
+      const calls = await Promise.all(
+        [log(), other].map((filepath) =>
+          writeFileTool.preprocess!({ filepath, content: "agent\n" }),
+        ),
+      );
+      await Promise.all(calls.map(({ args }) => writeFileTool.run(args)));
+    });
+
+    const history = services.chatHistory.getHistory();
+    const plan = await services.snapshot.planUndo(history, 0);
+    expect(plan.plan.restore.toSorted()).toEqual(["debug.log", "trace.log"]);
+    await applyUndo(history, plan, "code");
+    expect(readFileSync(log(), "utf8")).toBe("v1\n");
+    expect(readFileSync(other, "utf8")).toBe("t1\n");
+  });
+
   it("covers the write even if the turn never finished", async () => {
     services.chatHistory.setHistory([user("crash")]);
     const turn = await beginTurnSnapshot();
