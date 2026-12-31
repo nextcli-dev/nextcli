@@ -305,26 +305,28 @@ describe("calls that overlap", () => {
     ])("answer while %s covers both answers", async (_, limits, limit) => {
       configureAgentLoopLimits(limits);
       const run = new AgentLoopBudget();
-      // $0.56 left after both: enough for two more calls like the last, but
-      // not with room for the other's answer after them
-      const answer = { tokens: 22_000, cost: 0.22 };
+      // 56,000 tokens and $0.70 left after both: enough for another call and
+      // an answer, but not with room for the other's answer after them. With
+      // only the cost of the other's last call kept, the first would go on.
+      const lastCall = { tokens: 22_000, cost: 0.15 };
+      const answer = { tokens: 22_000, cost: 0.35 };
       const [first, second] = [run, run].map(
         (parentBudget) =>
           new AgentLoopBudget(() => answer.cost, true, { parentBudget }),
       );
-      await call(first, answer);
-      await call(second, answer);
+      await call(first, lastCall);
+      await call(second, lastCall);
 
       expect(first.nextTurn()).toEqual(lastAndNotStopped(limit));
       if (limit === "cost") {
         // Its answer can't spend the room kept for the other's
-        expect(first.costLeft()).toBeCloseTo(0.34);
+        expect(first.costLeft()).toBeCloseTo(0.35);
       }
       await call(first, answer);
       expect(second.nextTurn()).toEqual(lastAndNotStopped(limit));
       if (limit === "cost") {
         // The other one has answered: what is left is its own
-        expect(second.costLeft()).toBeCloseTo(0.34);
+        expect(second.costLeft()).toBeCloseTo(0.35);
       }
     });
 
