@@ -1,0 +1,133 @@
+import type { ChatHistoryItem } from "@nextcli/chat-contracts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  hasBackgroundSubagents,
+  startInBackground,
+  stopSubagents,
+  takeReports,
+} from "../subagent/background.js";
+
+import {
+  AgentLoopBudget,
+  configureAgentLoopLimits,
+  resetAgentLoopLimits,
+} from "./agentLoopLimits.js";
+import { continueRun, endRun, historyForCall } from "./backgroundReports.js";
+
+// No history service: a run's messages are added to the history it gives
+vi.mock("../services/index.js", () => ({
+  services: { chatHistory: { isReady: () => false } },
+}));
+
+const runOf = (budget: AgentLoopBudget, ownHistory = false) => ({
+  budget,
+  ownHistory,
+  signal: new AbortController().signal,
+  askedForAnswer: false,
+});
+
+const contents = (history: ChatHistoryItem[]) =>
+  history.map((item) => item.message.content);
+
+/** A background subagent that reports when it is told to, or stopped */
+function start() {
+  const { promise, resolve } = Promise.withResolvers<string>();
+  startInBackground({ name: "reader", task: "Read" }, (_, controller) => {
+    controller.signal.addEventListener("abort", () => resolve("PARTIAL"));
+    return promise;
+  });
+  return { report: () => resolve("REPORT") };
+}
+
+const ended = { shouldContinue: false, content: "Waiting", chatHistory: [] };
+
+beforeEach(resetAgentLoopLimits);
+
+afterEach(async () => {
+  vi.useRealTimers();
+  await stopSubagents();
+  takeReports();
+  resetAgentLoopLimits();
+});
+
+describe("the main session's run", () => {
+  it("adds a report before the call after it came, without waiting for one", async () => {
+    const run = runOf(new AgentLoopBudget());
+    const { report } = start();
+
+    expect(await historyForCall([], run)).toEqual([]);
+    report();
+    await vi.waitFor(async () =>
+      expect(contents(await historyForCall([], run))).toEqual(["REPORT"]),
+    );
+  });
+
+  it("near --max-turns, waits until its subagents have answered", async () => {
+    configureAgentLoopLimits({ maxTurns: "3" });
+    const budget = new AgentLoopBudget();
+    budget.nextTurn(); // call 1 starts the subagent
+    const child = new AgentLoopBudget(undefined, true, {
+      parentBudget: budget,
+    });
+    const { report } = start();
+
+    // Call 2 would leave call 3 for the run's answer, and none for the child's
+    const waiting = historyForCall([], runOf(budget));
+    expect(child.nextTurn()).toMatchObject({ limit: "turns" });
+    child.end();
+    report();
+
+    expect(contents(await waiting)).toEqual(["REPORT"]);
+    expect(budget.nextTurn()).toMatchObject({ limit: "turns" });
+  });
+
+  it("goes on after an answer once every subagent has reported", async () => {
+    const run = runOf(new AgentLoopBudget());
+    const { report } = start();
+    const next = continueRun(run, ended, false);
+    report();
+
+    expect(await next).toEqual({ continue: true, chatHistory: [] });
+    expect(contents(await historyForCall([], run))).toEqual(["REPORT"]);
+    // With none left, the next answer is the final one
+    expect((await continueRun(run, ended, false)).continue).toBe(false);
+  });
+
+  it("stops them when --max-time leaves only the final answer's time", async () => {
+    vi.useFakeTimers();
+    configureAgentLoopLimits({ maxTime: "100" });
+    start();
+    const next = continueRun(runOf(new AgentLoopBudget()), ended, false);
+
+    await vi.advanceTimersByTimeAsync(89_999);
+    expect(takeReports()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect((await next).continue).toBe(true);
+    expect(takeReports()).toEqual(["PARTIAL"]);
+  });
+
+  it("stops them when it ends early, and keeps what they had written", async () => {
+    const history: ChatHistoryItem[] = [];
+    start();
+
+    await endRun(history, runOf(new AgentLoopBudget()));
+
+    expect(contents(history)).toEqual(["PARTIAL"]);
+  });
+});
+
+describe("a subagent's run", () => {
+  it("leaves the main session's background subagents alone", async () => {
+    const run = runOf(new AgentLoopBudget(), true);
+    const { report } = start();
+
+    expect((await continueRun(run, ended, false)).continue).toBe(false);
+    await endRun([], run);
+    report();
+    await vi.waitFor(() => expect(hasBackgroundSubagents()).toBe(true));
+    expect(await historyForCall([], run)).toEqual([]);
+    await vi.waitFor(() => expect(takeReports()).toEqual(["REPORT"]));
+  });
+});

@@ -17,6 +17,8 @@ export interface SubagentDefinition {
   disallowedTools: string[];
   /** Its own cap on model calls, inside the run's limits */
   maxTurns?: number;
+  /** It always runs in the background, where the run offers that */
+  background?: boolean;
   /** Where it is defined: a file path, or config.yaml */
   source: string;
 }
@@ -75,8 +77,6 @@ const IGNORED_KEYS = new Set([
   "mcpServers",
   "memory",
   "skills",
-  "background",
-  "is_background",
   "effort",
   "color",
 ]);
@@ -89,6 +89,8 @@ const KNOWN_KEYS = new Set([
   "model",
   "readonly",
   "maxTurns",
+  "background",
+  "is_background",
   "permissionMode",
   "isolation",
 ]);
@@ -293,6 +295,9 @@ export function parseSubagentFile(file: {
       tools,
       disallowedTools,
       maxTurns,
+      // Claude Code's key, and Cursor's
+      background:
+        frontmatter.background === true || frontmatter.is_background === true,
       source: path,
     },
     warnings,

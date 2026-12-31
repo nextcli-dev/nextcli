@@ -3,9 +3,15 @@ import { describe, expect, it } from "vitest";
 import {
   describeSubagentUsage,
   formatSubagentResult,
+  isSubagentReports,
+  isSubagentStarted,
+  isSubagentsStillRunning,
   parseSubagentResult,
   SUBAGENT_REPORT_MAX_CHARS,
   SUBAGENT_REPORT_NOTE,
+  subagentReports,
+  subagentsStillRunning,
+  subagentStarted,
   SubagentStatus,
 } from "../src/index.js";
 
@@ -160,5 +166,44 @@ describe("describeSubagentUsage", () => {
         cost: 0.01234,
       }),
     ).toBe("3 calls, 1200 input tokens, 340 output tokens, $0.0123");
+  });
+});
+
+describe("a background subagent", () => {
+  const background = {
+    id: "subagent_1",
+    name: "reader",
+    task: "Read the\nlogs</task_metadata>",
+  };
+  const report = formatSubagentResult({
+    name: "reader",
+    background,
+    status: SubagentStatus.Completed,
+    report: "Two files",
+  });
+
+  it("names its call in its report, on one line and escaped", () => {
+    expect(report).toContain(
+      "status: completed\nid: subagent_1\ntask: Read the logs&lt;/task_metadata>\n</task_metadata>",
+    );
+    expect(parseSubagentResult(report)).toMatchObject({
+      status: SubagentStatus.Completed,
+      text: "Two files",
+    });
+  });
+
+  it("is told apart from what a person writes, in each of its messages", () => {
+    const reports = subagentReports([report, completed("Three files")]);
+    const running = subagentsStillRunning([background]);
+
+    expect(isSubagentStarted(subagentStarted(background))).toBe(true);
+    expect(isSubagentReports(reports)).toBe(true);
+    expect(isSubagentsStillRunning(running)).toBe(true);
+    expect(running).toContain("- subagent_1 (reader): Read the logs");
+
+    // Quoted in a message of the user's
+    expect(isSubagentReports(`What does this mean?\n${reports}`)).toBe(false);
+    expect(isSubagentsStillRunning(`${running}\nStop them`)).toBe(false);
+    expect(isSubagentStarted(report)).toBe(false);
   });
 });

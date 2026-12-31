@@ -18,6 +18,7 @@ import {
   tailBudget,
   verbatimBudget,
 } from "@nextcli/context";
+import { isSubagentReports, isSubagentsStillRunning } from "@nextcli/subagent";
 import type { ChatCompletionTool } from "openai/resources/chat/completions.mjs";
 
 import { isWrapUpMessage } from "../stream/agentLoopLimits.js";
@@ -52,7 +53,9 @@ function isHostMessage(text: string): boolean {
   return (
     text === COMPACTION_NEXT_PROMPT ||
     text === EMPTY_ANSWER_PROMPT ||
-    isWrapUpMessage(text)
+    isWrapUpMessage(text) ||
+    isSubagentReports(text) ||
+    isSubagentsStillRunning(text)
   );
 }
 

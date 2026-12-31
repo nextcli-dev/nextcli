@@ -29,6 +29,7 @@ import {
 } from "../util/tokenizer.js";
 
 import type { LimitWrapUp } from "./agentLoopLimits.js";
+import { continueRun, endRun, historyForCall } from "./backgroundReports.js";
 import {
   ContextOverflowError,
   retryAfterOverflow,
@@ -51,7 +52,6 @@ import {
   compiledRequest,
   finalAnswerMaxTokens,
   recordStreamTelemetry,
-  refreshChatHistoryFromService,
   reportsUsage,
   trackFirstTokenTime,
   updateFinalResponse,
@@ -63,13 +63,7 @@ import {
   StreamCallbacks,
 } from "./streamChatResponse.types.js";
 import { settleSummary, type SummaryRequest } from "./summaryResponse.js";
-import {
-  type CallEnd,
-  continueAfterResponse,
-  endCall,
-  readCallEnd,
-  TurnState,
-} from "./turnContinuation.js";
+import { type CallEnd, endCall, readCallEnd } from "./turnContinuation.js";
 import { turnPrefix } from "./turnPrefix.js";
 
 // Process a single streaming response and return whether we need to continue
@@ -360,7 +354,6 @@ async function runAgentLoop(
 
   let fullResponse = "";
   let finalResponse = "";
-  const turn: TurnState = { askedForAnswer: false };
 
   const budget = loopBudget(model, () => chatHistory, {
     isCompacting,
@@ -371,6 +364,12 @@ async function runAgentLoop(
   // A subagent and a summary request keep their own history; the main
   // session's goes to its history service
   const ownHistory = !!child || isCompacting;
+  const run = {
+    ownHistory,
+    budget,
+    signal: abortController.signal,
+    askedForAnswer: false,
+  };
 
   // A compaction's summary request carries the turn's prefix
   const prefix = turnPrefix({
@@ -394,7 +393,8 @@ async function runAgentLoop(
   try {
     while (true) {
       // If ChatHistoryService is available, refresh local chatHistory view
-      chatHistory = refreshChatHistoryFromService(chatHistory, ownHistory);
+      // with the reports of background subagents that came
+      chatHistory = await historyForCall(chatHistory, run);
 
       // At a limit, the next call is the last one and has no tools. A run
       // already over its turn, token or cost limit throws instead of spending
@@ -586,12 +586,12 @@ async function runAgentLoop(
         )
       ).chatHistory;
 
-      // Stop unless tools ran or a missing answer is asked for
-      const next = continueAfterResponse(
-        turn,
+      // Stop unless tools ran, a background subagent has yet to report or a
+      // missing answer is asked for. A subagent's answer is its report: the
+      // main session waits for it.
+      const next = await continueRun(
+        run,
         { shouldContinue, content, chatHistory },
-        ownHistory,
-        // A subagent's answer is its report: the main session waits for it
         !!child,
       );
       chatHistory = next.chatHistory;
@@ -609,7 +609,7 @@ async function runAgentLoop(
     // Otherwise, return the full response
     return isHeadless ? finalResponse : fullResponse;
   } finally {
-    budget.end();
+    await endRun(chatHistory, run);
     await checkpointRun.end().finally(unregisterAbort);
   }
 }

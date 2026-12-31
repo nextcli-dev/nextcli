@@ -11,8 +11,10 @@ import { logger } from "../util/logger.js";
 import { validateContextLength } from "../util/tokenizer.js";
 
 import type { AgentLoopBudget } from "./agentLoopLimits.js";
+import { stillRunningMessage } from "./backgroundReports.js";
 import { sessionHistory } from "./runHistory.js";
 import { handleAutoCompaction } from "./streamChatResponse.autoCompaction.js";
+import { addUserMessage } from "./streamChatResponse.helpers.js";
 import { StreamCallbacks } from "./streamChatResponse.types.js";
 import {
   COMPACTION_NEXT_PROMPT,
@@ -39,19 +41,21 @@ export interface CompactionHelperOptions {
 
 /**
  * What follows the summary in the next request: the user turn that
- * commitCompacted appends after a summary of everything. A checkpoint gets
- * none, so sizing it for one leaves a little room. Not built with
+ * commitCompacted appends after a summary of everything, and the session's
+ * background subagents. A checkpoint gets no such turn, so sizing it for one
+ * leaves a little room. Not built with
  * resumeAfterCompaction, which writes to the history service. Built when
  * used: in the bundle this module can load before the prompt is defined,
  * and a module-level copy then had no text, so it passed for the user's
  * message.
  */
-const nextAfterSummary = (): ChatHistoryItem[] => [
-  {
-    message: { role: "user", content: COMPACTION_NEXT_PROMPT },
-    contextItems: [],
-  },
-];
+const nextAfterSummary = (ownHistory: boolean | undefined): ChatHistoryItem[] =>
+  [COMPACTION_NEXT_PROMPT, ownHistory ? undefined : stillRunningMessage()]
+    .filter((content) => content !== undefined)
+    .map((content) => ({
+      message: { role: "user", content },
+      contextItems: [],
+    }));
 
 /**
  * Makes a compacted history the conversation: writes it to the history
@@ -85,7 +89,10 @@ function commitCompacted(
     chatHistorySvc.setHistory([...compacted, ...notices]);
     base = chatHistorySvc.getHistory();
   }
-  return keptMessages ? base : resumeAfterCompaction(base, ownHistory);
+  const resumed = keptMessages ? base : resumeAfterCompaction(base, ownHistory);
+  // The calls that started them may be in the summary only
+  const running = ownHistory ? undefined : stillRunningMessage();
+  return running ? addUserMessage([...resumed], running) : resumed;
 }
 
 /** Where the notices a compaction is about to add will start */
@@ -131,7 +138,7 @@ export async function handlePreApiCompaction(
     tools,
     abortController,
     budget,
-    followedBy: nextAfterSummary(),
+    followedBy: nextAfterSummary(options.ownHistory),
     checkpoint: options.checkpoint,
   });
 
@@ -217,7 +224,7 @@ export async function handlePostToolValidation(
       tools,
       abortController,
       budget,
-      followedBy: nextAfterSummary(),
+      followedBy: nextAfterSummary(options.ownHistory),
       checkpoint: options.checkpoint,
     });
 
@@ -295,7 +302,7 @@ export async function handleNormalAutoCompaction(
     tools,
     abortController,
     budget,
-    followedBy: nextAfterSummary(),
+    followedBy: nextAfterSummary(options.ownHistory),
     checkpoint: options.checkpoint,
   });
 

@@ -261,6 +261,9 @@ export function checkAgentLoopLimits(
   return undefined;
 }
 
+/** The part of --max-time kept for the final answer */
+const FINAL_ANSWER_TIME_SHARE = 0.1;
+
 /**
  * Decides whether the next model call must be the last one under --max-time:
  * the time left wouldn't cover another turn as long as the last one (its
@@ -278,7 +281,10 @@ function checkTimeLimit(
     return undefined;
   }
   const secondsLeft = (limits.deadline - now) / 1000;
-  if (secondsLeft >= lastTurnSeconds + limits.maxSeconds * 0.1) {
+  if (
+    secondsLeft >=
+    lastTurnSeconds + limits.maxSeconds * FINAL_ANSWER_TIME_SHARE
+  ) {
     return undefined;
   }
   return {
@@ -375,10 +381,13 @@ export class AgentLoopBudget {
     );
   }
 
-  /** The subagents beside this one that still have to give their answer */
-  private unansweredSiblings(): AgentLoopBudget[] {
-    return [...(this.parent?.unanswered ?? [])].filter(
-      (sibling) => sibling !== this,
+  /**
+   * The subagents beside this run that still have to give their answer: a
+   * subagent's siblings, or the ones the run left in the background
+   */
+  private unansweredBeside(): AgentLoopBudget[] {
+    return [...(this.parent ?? this).unanswered].filter(
+      (subagent) => subagent !== this,
     );
   }
 
@@ -394,19 +403,20 @@ export class AgentLoopBudget {
         this.finalCallsCost(),
       );
     const wrapUp = checkAt(this.turnChecked(turn));
-    const siblings = this.unansweredSiblings();
-    if (wrapUp || siblings.length === 0) {
+    const others = this.unansweredBeside();
+    if (wrapUp || others.length === 0) {
       return wrapUp;
     }
-    // Each sibling needs one more call for its answer. When the limit doesn't
-    // cover those, this subagent answers now. It isn't stopped for them.
-    for (const sibling of siblings) {
+    // Each of the others needs one more call for its answer. When the limit
+    // doesn't cover those, this run is at its limit now. It isn't stopped for
+    // them.
+    for (const other of others) {
       addUsage(used, {
-        tokens: sibling.estimateNextCall().tokens,
-        cost: sibling.estimateFinalCallCost?.() ?? 0,
+        tokens: other.estimateNextCall().tokens,
+        cost: other.estimateFinalCallCost?.() ?? 0,
       });
     }
-    const early = checkAt(this.turnChecked(turn) + siblings.length);
+    const early = checkAt(this.turnChecked(turn) + others.length);
     return early && { limit: early.limit, description: early.description };
   }
 
@@ -449,6 +459,41 @@ export class AgentLoopBudget {
     };
   }
 
+  /** The limit that makes a call at `now` the run's last one */
+  private wrapUpAt(now: number): LimitWrapUp | undefined {
+    const lastTurnSeconds =
+      this.lastTurnStartedAt === undefined
+        ? 0
+        : (now - this.lastTurnStartedAt) / 1000;
+    return (
+      this.check(this.calls.count + 1) ??
+      this.checkOwnTurns(this.ownCalls + 1) ??
+      (this.timed
+        ? checkTimeLimit(this.limits, lastTurnSeconds, now)
+        : undefined)
+    );
+  }
+
+  /**
+   * Whether the run's next call would be its last, or would take the room its
+   * background subagents need for their answers
+   */
+  atLimit(): boolean {
+    return this.wrapUpAt(Date.now()) !== undefined;
+  }
+
+  /**
+   * How long the run may wait for its background subagents under --max-time,
+   * in milliseconds since the epoch: until only the time kept for its final
+   * answer is left
+   */
+  waitUntil(): number | undefined {
+    const { deadline, maxSeconds } = this.limits;
+    return deadline !== undefined && maxSeconds
+      ? deadline - maxSeconds * FINAL_ANSWER_TIME_SHARE * 1000
+      : undefined;
+  }
+
   /**
    * Call before each model call. Returns the limit when this call must be
    * the last one, and records it for the headless exit code, or a
@@ -458,17 +503,8 @@ export class AgentLoopBudget {
   nextTurn(): LimitWrapUp | undefined {
     const turn = this.calls.count + 1;
     const now = Date.now();
-    const lastTurnSeconds =
-      this.lastTurnStartedAt === undefined
-        ? 0
-        : (now - this.lastTurnStartedAt) / 1000;
+    const wrapUp = this.wrapUpAt(now);
     this.lastTurnStartedAt = now;
-    const wrapUp =
-      this.check(turn) ??
-      this.checkOwnTurns(this.ownCalls + 1) ??
-      (this.timed
-        ? checkTimeLimit(this.limits, lastTurnSeconds, now)
-        : undefined);
     // A call that is stopped isn't made: a subagent stopped at the limit
     // leaves the run's next call to its parent
     if (!wrapUp?.stop) {
@@ -527,7 +563,9 @@ export class AgentLoopBudget {
     if (!this.limits.maxCostUsd) {
       return undefined;
     }
-    return this.unansweredSiblings().reduce(
+    // A run's own subagents have all ended by its last call
+    const siblings = this.parent ? this.unansweredBeside() : [];
+    return siblings.reduce(
       (left, sibling) => left - (sibling.estimateFinalCallCost?.() ?? 0),
       this.limits.maxCostUsd -
         this.ledger.usedBeside(this).cost -

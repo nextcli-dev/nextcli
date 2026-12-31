@@ -2,6 +2,7 @@ import path from "path";
 
 import {
   CLI_SUBAGENT_TOOL_NAME,
+  isSubagentStarted,
   parseSubagentResult,
   SubagentStatus,
 } from "@nextcli/subagent";
@@ -23,6 +24,14 @@ interface ToolResultSummaryProps {
   content: string;
   /** The most of a subagent's lines to show */
   subagentLines?: number;
+}
+
+/** The line shown for a Subagent call with no progress or result of its own */
+function subagentNotice(content: string): string | undefined {
+  if (isSubagentStarted(content)) {
+    return "Started in the background";
+  }
+  return content === SUBAGENT_WAITING ? content : undefined;
 }
 
 const ToolResultSummary: React.FC<ToolResultSummaryProps> = ({
@@ -128,11 +137,12 @@ const ToolResultSummary: React.FC<ToolResultSummaryProps> = ({
 
   // A running subagent's progress, or its result by how it ended
   if (toolName === CLI_SUBAGENT_TOOL_NAME) {
-    if (content === SUBAGENT_WAITING) {
+    const notice = subagentNotice(content);
+    if (notice) {
       return (
         <Box>
           <Text color="dim">⎿ </Text>
-          <Text color="dim"> {content}</Text>
+          <Text color="dim"> {notice}</Text>
         </Box>
       );
     }

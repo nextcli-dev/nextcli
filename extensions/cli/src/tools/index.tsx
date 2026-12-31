@@ -33,7 +33,8 @@ import { reportFailureTool } from "./reportFailure.js";
 import { runTerminalCommandTool } from "./runTerminalCommand.js";
 import { checkIfRipgrepIsInstalled, searchCodeTool } from "./searchCode.js";
 import { skillsTool } from "./skills.js";
-import { subagentTool } from "./subagent.js";
+import { stopSubagentTool } from "./stopSubagent.js";
+import { offersBackgroundSubagents, subagentTool } from "./subagent.js";
 import { ToolInterruptedError } from "./toolInterruptedError.js";
 import { isBetaUploadArtifactToolEnabled } from "./toolsConfig.js";
 import {
@@ -153,9 +154,13 @@ export async function getAllAvailableTools(
       isHeadless,
     )
   ) {
-    const subagent = await subagentTool();
+    const background = offersBackgroundSubagents(isHeadless);
+    const subagent = await subagentTool(background);
     if (subagent) {
       tools.push(subagent);
+      if (background) {
+        tools.push(stopSubagentTool);
+      }
     }
   }
 

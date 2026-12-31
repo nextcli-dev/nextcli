@@ -80,6 +80,7 @@ const TOOL_DEFAULTS: Record<string, Defaults> = {
   ReadHistory: recall,
   Skills: allow,
   Status: allow,
+  StopSubagent: allow,
   Fetch: network,
   UploadArtifact: network,
   Bash: {

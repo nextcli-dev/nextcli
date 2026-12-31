@@ -1,5 +1,6 @@
 import {
   formatSubagentResult,
+  subagentStarted,
   type SubagentOutcome,
   SubagentStatus,
 } from "@nextcli/subagent";
@@ -97,6 +98,16 @@ describe("ToolResultSummary for a Subagent call", () => {
 
     expect(shown).toContain(SUBAGENT_WAITING);
     expect(shown).not.toContain("working");
+  });
+
+  it("says that a child was started in the background, without the text for the model", () => {
+    const shown = frame(
+      subagentStarted({ id: "subagent_1", name: "reader", task: "Read" }),
+    );
+
+    expect(shown).toContain("Started in the background");
+    expect(shown).not.toContain("working");
+    expect(shown).not.toContain("report");
   });
 
   it("shows a running child's progress", () => {
