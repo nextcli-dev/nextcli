@@ -1,7 +1,24 @@
-import { InvalidArgumentError } from "commander";
+import { Command, InvalidArgumentError } from "commander";
 import { describe, expect, it } from "vitest";
 
-import { parseEffortOption } from "./shared-options.js";
+import {
+  addCommonOptions,
+  mergeParentOptions,
+  parseEffortOption,
+} from "./shared-options.js";
+
+describe("--max-subagents", () => {
+  it("reaches a subcommand such as cn serve", () => {
+    const program = addCommonOptions(new Command());
+    let options: unknown;
+    program.command("serve").action((own) => {
+      options = mergeParentOptions(program, own);
+    });
+    program.parse(["serve", "--max-subagents", "2"], { from: "user" });
+
+    expect(options).toMatchObject({ maxSubagents: "2" });
+  });
+});
 
 describe("--effort", () => {
   it("accepts known levels in any case", () => {

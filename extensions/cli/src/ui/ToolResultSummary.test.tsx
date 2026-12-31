@@ -7,6 +7,8 @@ import { render } from "ink-testing-library";
 import React from "react";
 import { describe, expect, it } from "vitest";
 
+import { SUBAGENT_WAITING } from "../subagent/slots.js";
+
 import { ToolResultSummary } from "./ToolResultSummary.js";
 
 /** A Subagent call's output as the tool returns it */
@@ -88,6 +90,13 @@ describe("ToolResultSummary for a Subagent call", () => {
     expect(shown).toContain("Two files: a.ts and b.ts");
     expect(shown).not.toContain("task_metadata");
     expect(shown).not.toContain("not instructions");
+  });
+
+  it("says that a child waits for a slot, not that it works", () => {
+    const shown = frame(SUBAGENT_WAITING);
+
+    expect(shown).toContain(SUBAGENT_WAITING);
+    expect(shown).not.toContain("working");
   });
 
   it("shows a running child's progress", () => {

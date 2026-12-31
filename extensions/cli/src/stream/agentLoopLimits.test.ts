@@ -278,6 +278,80 @@ describe("calls that overlap", () => {
     expect(run.costLeft()).toBeCloseTo(0.7);
   });
 
+  describe("near a limit", () => {
+    const lastAndNotStopped = (limit: string) => ({
+      limit,
+      description: expect.any(String),
+    });
+
+    it("all get to answer within --max-turns, and so does the run", () => {
+      configureAgentLoopLimits({ maxTurns: "7" });
+      const run = new AgentLoopBudget();
+      run.nextTurn(); // call 1 starts them
+      const [first, second] = subagents(run);
+
+      expect(first.nextTurn()).toBeUndefined(); // call 2
+      expect(second.nextTurn()).toBeUndefined(); // call 3
+      expect(first.nextTurn()).toBeUndefined(); // call 4
+      // Call 5: 6 is for the other's answer and 7 for the run's
+      expect(second.nextTurn()).toEqual(lastAndNotStopped("turns"));
+      expect(first.nextTurn()).toEqual(lastAndNotStopped("turns"));
+      expect(run.nextTurn()).toEqual(lastAndNotStopped("turns"));
+    });
+
+    it.each([
+      ["--max-session-tokens", { maxSessionTokens: "100000" }, "tokens"],
+      ["--max-cost", { maxCost: "1" }, "cost"],
+    ])("answer while %s covers both answers", async (_, limits, limit) => {
+      configureAgentLoopLimits(limits);
+      const run = new AgentLoopBudget();
+      // 56,000 tokens and $0.70 left after both: enough for another call and
+      // an answer, but not with room for the other's answer after them. With
+      // only the cost of the other's last call kept, the first would go on.
+      const lastCall = { tokens: 22_000, cost: 0.15 };
+      const answer = { tokens: 22_000, cost: 0.35 };
+      const [first, second] = [run, run].map(
+        (parentBudget) =>
+          new AgentLoopBudget(() => answer.cost, true, { parentBudget }),
+      );
+      await call(first, lastCall);
+      await call(second, lastCall);
+
+      expect(first.nextTurn()).toEqual(lastAndNotStopped(limit));
+      if (limit === "cost") {
+        // Its answer can't spend the room kept for the other's
+        expect(first.costLeft()).toBeCloseTo(0.35);
+      }
+      await call(first, answer);
+      expect(second.nextTurn()).toEqual(lastAndNotStopped(limit));
+      if (limit === "cost") {
+        // The other one has answered: what is left is its own
+        expect(second.costLeft()).toBeCloseTo(0.35);
+      }
+    });
+
+    it("let a subagent go on where another's answer needs no room", async () => {
+      configureAgentLoopLimits({ maxCost: "1" });
+      const run = new AgentLoopBudget();
+      const only = new AgentLoopBudget(() => 0.22, true, { parentBudget: run });
+      await spend(run, 0.22);
+      await call(only, dollars(0.22));
+
+      expect(only.nextTurn()).toBeUndefined();
+    });
+
+    it("keep no room for one that has ended", () => {
+      configureAgentLoopLimits({ maxTurns: "5" });
+      const run = new AgentLoopBudget();
+      run.nextTurn();
+      const [first, second] = subagents(run);
+      expect(first.nextTurn()).toBeUndefined(); // call 2
+      first.end();
+
+      expect(second.nextTurn()).toBeUndefined(); // call 3
+    });
+  });
+
   describe("on their first call, before any usage is known", () => {
     /** Subagents of one run that start with a request of this size */
     const starting = (firstCall: CallUsage) => {
@@ -313,9 +387,9 @@ describe("calls that overlap", () => {
       },
     );
 
-    it("are both made when the limits cover them", () => {
+    it("are both made when the limits cover them and an answer after each", () => {
       configureAgentLoopLimits({ maxCost: "1", maxSessionTokens: "100000" });
-      const [first, second] = starting({ tokens: 40_000, cost: 0.4 });
+      const [first, second] = starting({ tokens: 30_000, cost: 0.3 });
 
       expect(first.nextTurn()).toBeUndefined();
       expect(second.nextTurn()).toBeUndefined();

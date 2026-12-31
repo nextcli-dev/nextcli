@@ -27,6 +27,17 @@ describe("the Subagent tool", () => {
     );
   });
 
+  it("says how to run several at once, unless they run one by one", () => {
+    const agents = [{ name: "reader", description: "Reads files" }];
+
+    expect(subagentToolDescription(agents, 4)).toContain(
+      "call this tool several times in one response: up to 4 subagents run at once",
+    );
+    expect(subagentToolDescription(agents, 1)).toBe(
+      subagentToolDescription(agents),
+    );
+  });
+
   it("names the subagents in the subagent_name parameter", () => {
     expect(subagentNameDescription(["reader", "writer"])).toBe(
       "The type of specialized agent to use for this task. Available agents: reader, writer",

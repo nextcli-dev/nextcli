@@ -162,6 +162,10 @@ export function addCommonOptions(command: Command): Command {
       "Seconds cn may run; near the limit the model gives a final answer (off by default)",
     )
     .option(
+      "--max-subagents <n>",
+      "Subagents that run at the same time; further ones wait. 1 runs them one after the other (default 4, also NEXTCLI_MAX_SUBAGENTS)",
+    )
+    .option(
       "--effort <level>",
       "Effort level for this run, for example low, medium or high (see the model menu)",
       parseEffortOption,
@@ -196,6 +200,7 @@ export function mergeParentOptions(parentCommand: Command, options: any): any {
     "maxSessionTokens",
     "maxCost",
     "maxTime",
+    "maxSubagents",
     "effort",
   ];
 

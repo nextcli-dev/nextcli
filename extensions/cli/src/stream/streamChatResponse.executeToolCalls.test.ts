@@ -400,7 +400,7 @@ describe("executeStreamedToolCalls after an interrupt", () => {
   });
 });
 
-describe("executeStreamedToolCalls with a call that runs alone", () => {
+describe("executeStreamedToolCalls with Subagent calls", () => {
   const callOf = (id: string, tool: Tool): PreprocessedToolCall => ({
     id,
     name: tool.name,
@@ -450,9 +450,9 @@ describe("executeStreamedToolCalls with a call that runs alone", () => {
     ]);
   });
 
-  it("runs two Subagent calls one after the other", async () => {
-    await executeStreamedToolCalls(
-      [subagent("call_1"), subagent("call_2")],
+  it("runs Subagent calls side by side, once the calls before them are done", async () => {
+    const { chatHistoryEntries } = await executeStreamedToolCalls(
+      [bash("call_1"), subagent("call_2"), subagent("call_3")],
       undefined,
       true,
     );
@@ -461,7 +461,14 @@ describe("executeStreamedToolCalls with a call that runs alone", () => {
       "start call_1",
       "end call_1",
       "start call_2",
+      "start call_3",
       "end call_2",
+      "end call_3",
+    ]);
+    expect(chatHistoryEntries.map((e) => [e.tool_call_id, e.status])).toEqual([
+      ["call_1", "done"],
+      ["call_2", "done"],
+      ["call_3", "done"],
     ]);
   });
 
@@ -574,7 +581,7 @@ describe("executeStreamedToolCalls for a subagent of the terminal UI", () => {
 
 // A subagent may change files, and an Edit computes the new file content when
 // it is preprocessed, so the calls after a subagent are left for later
-describe("preprocessStreamedToolCalls with a call that runs alone", () => {
+describe("preprocessStreamedToolCalls with Subagent calls", () => {
   const toolCall = (id: string, name: string) => ({
     id,
     name,
@@ -583,32 +590,56 @@ describe("preprocessStreamedToolCalls with a call that runs alone", () => {
     startNotified: false,
   });
   const editPreprocess = vi.fn(async () => ({ args: {} }));
+  const subagentPreprocess = vi.fn(async () => ({ args: {} }));
 
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(getAllAvailableTools).mockResolvedValue([
       { name: "Read" } as Tool,
       // The real Subagent tool definition, so the test follows its flag
-      SUBAGENT_TOOL_META,
+      { ...SUBAGENT_TOOL_META, preprocess: subagentPreprocess },
       { name: "Edit", preprocess: editPreprocess } as unknown as Tool,
     ]);
   });
 
-  it("leaves the calls after a Subagent call unprocessed", async () => {
+  it("leaves the calls after neighbouring Subagent calls unprocessed", async () => {
     const { preprocessedCalls, deferredCalls } =
       await preprocessStreamedToolCalls(true, [
         toolCall("call_1", "Read"),
         toolCall("call_2", "Subagent"),
-        toolCall("call_3", "Edit"),
-        toolCall("call_4", "Read"),
+        toolCall("call_3", "Subagent"),
+        toolCall("call_4", "Edit"),
+        toolCall("call_5", "Subagent"),
       ]);
 
-    expect(preprocessedCalls.map((c) => c.id)).toEqual(["call_1", "call_2"]);
-    expect(deferredCalls.map((c) => c.id)).toEqual(["call_3", "call_4"]);
+    expect(preprocessedCalls.map((c) => c.id)).toEqual([
+      "call_1",
+      "call_2",
+      "call_3",
+    ]);
+    expect(deferredCalls.map((c) => c.id)).toEqual(["call_4", "call_5"]);
     expect(editPreprocess).not.toHaveBeenCalled();
   });
 
-  it("preprocesses every call when none runs alone", async () => {
+  it("still leaves them when the last of the Subagent calls is invalid", async () => {
+    // As the real one does for a subagent it doesn't know
+    subagentPreprocess
+      .mockResolvedValueOnce({ args: {} })
+      .mockRejectedValueOnce(new Error("Unknown agent type"));
+    const { preprocessedCalls, errorChatEntries, deferredCalls } =
+      await preprocessStreamedToolCalls(true, [
+        toolCall("call_1", "Subagent"),
+        toolCall("call_2", "Subagent"),
+        toolCall("call_3", "Edit"),
+      ]);
+
+    expect(preprocessedCalls.map((c) => c.id)).toEqual(["call_1"]);
+    expect(errorChatEntries.map((e) => e.tool_call_id)).toEqual(["call_2"]);
+    expect(deferredCalls.map((c) => c.id)).toEqual(["call_3"]);
+    expect(editPreprocess).not.toHaveBeenCalled();
+  });
+
+  it("preprocesses every call when there is no Subagent call", async () => {
     const { preprocessedCalls, deferredCalls } =
       await preprocessStreamedToolCalls(true, [
         toolCall("call_1", "Read"),

@@ -319,8 +319,8 @@ export class AgentLoopBudget {
    * @param subagent a subagent's run. Its calls count against the limits of
    * the run that started it, whose next call and final answer are kept for
    * it: a subagent stops one call early and reserves the run's final answer
-   * as well as its own. The limit it reaches is recorded on it, not for the
-   * process.
+   * as well as its own, and those of the subagents that run beside it. The
+   * limit it reaches is recorded on it, not for the process.
    * @param options.compacts the run whose history a compaction summarizes.
    * The summary is checked as a run of its own, and that run pays for it.
    * @param options.firstCall the size of the run's first call, before any
@@ -339,6 +339,7 @@ export class AgentLoopBudget {
     this.ledger = this.parent?.ledger ?? new UsageLedger();
     this.payer = options.compacts ?? this;
     this.calls = this.parent?.calls ?? { count: 0 };
+    this.parent?.unanswered.add(this);
   }
 
   /** The Subagent call this run is for, when it is a subagent's */
@@ -354,6 +355,8 @@ export class AgentLoopBudget {
   private readonly payer: AgentLoopBudget;
   /** The run's model calls so far; a subagent's count with its parent's */
   private readonly calls: { count: number };
+  /** The run's subagents that still have to make their final call */
+  private readonly unanswered = new Set<AgentLoopBudget>();
   /** A subagent's own model calls, for its maxTurns */
   private ownCalls = 0;
   private lastCall: CallUsage | undefined;
@@ -372,6 +375,13 @@ export class AgentLoopBudget {
     );
   }
 
+  /** The subagents beside this one that still have to give their answer */
+  private unansweredSiblings(): AgentLoopBudget[] {
+    return [...(this.parent?.unanswered ?? [])].filter(
+      (sibling) => sibling !== this,
+    );
+  }
+
   private check(turn: number, lastCall = this.lastCall) {
     const used = this.ledger.usedBeside(this);
     // The reserve is sized by the last call. A first call has none, so
@@ -379,13 +389,25 @@ export class AgentLoopBudget {
     if (!this.lastCall && this.ledger.heldBeside(this).length > 0) {
       addUsage(used, this.estimateNextCall());
     }
-    return checkAgentLoopLimits(
-      this.limits,
-      this.turnChecked(turn),
-      used,
-      lastCall,
-      () => this.finalCallsCost(),
-    );
+    const checkAt = (atTurn: number) =>
+      checkAgentLoopLimits(this.limits, atTurn, used, lastCall, () =>
+        this.finalCallsCost(),
+      );
+    const wrapUp = checkAt(this.turnChecked(turn));
+    const siblings = this.unansweredSiblings();
+    if (wrapUp || siblings.length === 0) {
+      return wrapUp;
+    }
+    // Each sibling needs one more call for its answer. When the limit doesn't
+    // cover those, this subagent answers now. It isn't stopped for them.
+    for (const sibling of siblings) {
+      addUsage(used, {
+        tokens: sibling.estimateNextCall().tokens,
+        cost: sibling.estimateFinalCallCost?.() ?? 0,
+      });
+    }
+    const early = checkAt(this.turnChecked(turn) + siblings.length);
+    return early && { limit: early.limit, description: early.description };
   }
 
   /** The next call's likely size: the last one's, or a first call's estimate */
@@ -403,6 +425,12 @@ export class AgentLoopBudget {
   /** Gives back the room of a call that settled, or was never made */
   release(): void {
     this.payer.ledger.release(this);
+  }
+
+  /** The run is over and makes no more calls */
+  end(): void {
+    this.release();
+    this.parent?.unanswered.delete(this);
   }
 
   /**
@@ -448,6 +476,9 @@ export class AgentLoopBudget {
       this.ownCalls++;
       this.hold();
     }
+    if (wrapUp) {
+      this.parent?.unanswered.delete(this);
+    }
     if (wrapUp && this.subagent) {
       this.subagent.limitReached = wrapUp.limit;
     } else if (wrapUp) {
@@ -490,16 +521,17 @@ export class AgentLoopBudget {
 
   /**
    * Dollars left under --max-cost, or undefined without a cost limit. For a
-   * subagent, its parent's final answer is taken off.
+   * subagent, the final answers of its parent and its siblings are taken off.
    */
   costLeft(): number | undefined {
     if (!this.limits.maxCostUsd) {
       return undefined;
     }
-    return (
+    return this.unansweredSiblings().reduce(
+      (left, sibling) => left - (sibling.estimateFinalCallCost?.() ?? 0),
       this.limits.maxCostUsd -
-      this.ledger.usedBeside(this).cost -
-      (this.parent?.finalCallsCost() ?? 0)
+        this.ledger.usedBeside(this).cost -
+        (this.parent?.finalCallsCost() ?? 0),
     );
   }
 

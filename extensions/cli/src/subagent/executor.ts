@@ -136,6 +136,8 @@ export async function executeSubAgent(
     },
   ] as ChatHistoryItem[];
   let child: ChildRun | undefined;
+  // Shown under the Subagent call while the child runs
+  const progress = new SubagentProgress(onOutputUpdate);
   const ended = (
     result: Omit<SubAgentResult, "usage" | "transcript">,
   ): SubAgentResult => ({
@@ -193,10 +195,6 @@ export async function executeSubAgent(
       call,
     };
 
-    // Shown under the Subagent call while the child runs
-    const progress = new SubagentProgress();
-    const showProgress = () => onOutputUpdate?.(progress.render());
-
     // The prompt says which subagent asks
     const subagent: SubagentAsk = {
       name: definition.name,
@@ -214,22 +212,13 @@ export async function executeSubAgent(
       llmApi,
       abortController,
       {
-        onContent: (content: string) => {
-          progress.text(content);
-          showProgress();
-        },
-        onToolStart: (toolName, toolArgs, toolCallId) => {
-          progress.toolStarted(toolCallId, toolName, toolArgs);
-          showProgress();
-        },
-        onToolResult: (_result, _toolName, status, toolCallId) => {
-          progress.toolEnded(toolCallId, status);
-          showProgress();
-        },
-        onToolError: (_error, _toolName, toolCallId) => {
-          progress.toolEnded(toolCallId, "errored");
-          showProgress();
-        },
+        onContent: (content: string) => progress.text(content),
+        onToolStart: (toolName, toolArgs, toolCallId) =>
+          progress.toolStarted(toolCallId, toolName, toolArgs),
+        onToolResult: (_result, _toolName, status, toolCallId) =>
+          progress.toolEnded(toolCallId, status),
+        onToolError: (_error, _toolName, toolCallId) =>
+          progress.toolEnded(toolCallId, "errored"),
         onToolPermissionRequest: askUser,
       },
       false, // Not compacting
@@ -289,5 +278,7 @@ export async function executeSubAgent(
       limitReached:
         error instanceof AgentLoopLimitError ? error.limit : undefined,
     });
+  } finally {
+    progress.end();
   }
 }

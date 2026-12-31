@@ -29,6 +29,7 @@ import {
 } from "../session.js";
 import { configureAgentLoopLimits } from "../stream/agentLoopLimits.js";
 import { messageQueue } from "../stream/messageQueue.js";
+import { configureMaxSubagents } from "../subagent/slots.js";
 import { constructSystemMessage } from "../systemMessage.js";
 import { telemetryService } from "../telemetry/telemetryService.js";
 import { reportFailureTool } from "../tools/reportFailure.js";
@@ -79,18 +80,21 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
   // The id names the session's file: not a path, the index's name or a
   // Windows device name
   const trimmedId = options.id?.trim();
-  if (trimmedId && !isValidSessionId(trimmedId)) {
-    console.error(
-      chalk.red(
+  try {
+    if (trimmedId && !isValidSessionId(trimmedId)) {
+      throw new Error(
         `--id ${JSON.stringify(trimmedId)} can't name a session: ${SESSION_ID_RULE}`,
-      ),
-    );
+      );
+    }
+    configureAgentLoopLimits(options);
+    configureMaxSubagents(options.maxSubagents);
+  } catch (error) {
+    console.error(chalk.red(formatError(error)));
     await gracefulExit(1);
     return;
   }
   // Set agent ID for error reporting if provided
   setAgentId(options.id);
-  configureAgentLoopLimits(options);
   setSessionEffort(options.effort?.toLowerCase());
 
   // Check if prompt should come from stdin instead of parameter

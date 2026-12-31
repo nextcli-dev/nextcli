@@ -1,4 +1,5 @@
 import type { ChatHistoryItem } from "@nextcli/chat-contracts";
+import { CLI_SUBAGENT_TOOL_NAME } from "@nextcli/subagent";
 import { Box, Text } from "ink";
 import React, { memo } from "react";
 
@@ -8,6 +9,18 @@ import { services } from "../../services/index.js";
 import { shouldShowReasoning } from "../../util/modelSettings.js";
 import { MarkdownRenderer } from "../MarkdownRenderer.js";
 import { ToolResultSummary } from "../ToolResultSummary.js";
+
+import { hasUnfinishedTools } from "./StaticChatContent.js";
+
+/** While a step's several subagents share the live area, 3 lines for each */
+function subagentLineLimit(item: ChatHistoryItem): number | undefined {
+  const subagents = item.toolCallStates?.filter(
+    (state) => state.toolCall.function.name === CLI_SUBAGENT_TOOL_NAME,
+  );
+  return (subagents?.length ?? 0) > 1 && hasUnfinishedTools(item)
+    ? 3
+    : undefined;
+}
 
 /**
  * Formats message content for display, converting message parts array back to
@@ -113,6 +126,7 @@ export const MemoizedMessage = memo<MemoizedMessageProps>(
 
     // Handle tool calls
     if (toolCallStates && toolCallStates.length > 0) {
+      const subagentLines = subagentLineLimit(item);
       return (
         <Box key={index} flexDirection="column">
           {reasoningShown && <ReasoningBlock text={reasoning?.text} />}
@@ -177,6 +191,7 @@ export const MemoizedMessage = memo<MemoizedMessageProps>(
                     <Box marginLeft={2}>
                       <ToolResultSummary
                         toolName={toolName}
+                        subagentLines={subagentLines}
                         content={toolState.output
                           .map((o) => o.content)
                           .join("\n")}

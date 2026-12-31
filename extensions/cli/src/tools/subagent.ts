@@ -11,6 +11,11 @@ import { getCurrentSession } from "../session.js";
 import { executeSubAgent } from "../subagent/executor.js";
 import { listSubagents } from "../subagent/get-agents.js";
 import { SUBAGENT_TOOL_META } from "../subagent/index.js";
+import {
+  getMaxSubagents,
+  SUBAGENT_WAITING,
+  withSubagentSlot,
+} from "../subagent/slots.js";
 import { writeSubagentTranscript } from "../subagent/transcript.js";
 import { recordSubagentRun } from "../subagent/usage.js";
 import { logger } from "../util/logger.js";
@@ -38,6 +43,7 @@ export const subagentTool = async (): Promise<Tool | undefined> => {
 
     description: subagentToolDescription(
       subagents.map(({ definition }) => definition),
+      getMaxSubagents(),
     ),
 
     parameters: {
@@ -93,18 +99,28 @@ export const subagentTool = async (): Promise<Tool | undefined> => {
         stop();
       }
 
-      const startedAt = new Date().toISOString();
-      const result = await executeSubAgent({
-        ...subagent,
-        prompt,
-        parentSessionId,
-        abortController,
-        onOutputUpdate: context?.showOutput,
-        parentBudget: context?.budget,
-        onPermissionRequest: context?.onPermissionRequest,
-        toolCallId: context?.toolCallId,
-      });
-      // It never throws: a failure comes back as its result
+      let startedAt = "";
+      const result = await withSubagentSlot(
+        () => {
+          startedAt = new Date().toISOString();
+          return executeSubAgent({
+            ...subagent,
+            prompt,
+            parentSessionId,
+            abortController,
+            onOutputUpdate: context?.showOutput,
+            parentBudget: context?.budget,
+            onPermissionRequest: context?.onPermissionRequest,
+            toolCallId: context?.toolCallId,
+          });
+        },
+        {
+          signal: context?.signal,
+          onWait: () => context?.showOutput?.(SUBAGENT_WAITING),
+        },
+      );
+      // Reached after a failure too: it comes back as the result. Only an
+      // interrupted wait throws, and that abort has removed the listener.
       context?.signal?.removeEventListener("abort", stop);
 
       logger.debug("subagent result", { result });

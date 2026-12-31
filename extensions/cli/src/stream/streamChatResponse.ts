@@ -609,7 +609,7 @@ async function runAgentLoop(
     // Otherwise, return the full response
     return isHeadless ? finalResponse : fullResponse;
   } finally {
-    budget.release();
+    budget.end();
     await checkpointRun.end().finally(unregisterAbort);
   }
 }

@@ -37,17 +37,30 @@ export interface SubagentListing {
   description: string;
 }
 
-/** The tool's description, listing the subagents the model can pick */
-export function subagentToolDescription(agents: SubagentListing[]): string {
+/**
+ * The tool's description, listing the subagents the model can pick, and
+ * saying how to run several at once when `maxParallel` allows it
+ */
+export function subagentToolDescription(
+  agents: SubagentListing[],
+  maxParallel = 1,
+): string {
   const agentList = agents
     .map((agent) => `  - ${agent.name}: ${agent.description}`)
     .join("\n");
+
+  const parallel =
+    maxParallel > 1
+      ? `
+To work on independent tasks at the same time, call this tool several times in one response: up to ${maxParallel} subagents run at once, and further ones wait. They share one working directory, so never give two of them the same files to change. Start tasks that need another task's result in a later response.
+`
+      : "";
 
   return `Launch a specialized subagent to handle a specific task.
 
 Here are the available subagents:
 ${agentList}
-`;
+${parallel}`;
 }
 
 /** The subagent_name parameter's description, naming the subagents */

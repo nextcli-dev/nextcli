@@ -88,11 +88,27 @@ The `Subagent` tool itself asks in the TUI and is excluded in `cn -p`, so a head
 
 In the TUI, a subagent's call that needs approval shows in the same prompt as the main agent's, with the subagent's name. In `cn -p` nobody can approve it, so the call is refused and the subagent goes on without it.
 
+## Several at once
+
+The main agent can call `Subagent` several times in one response. Those subagents run at the same time, up to four of them, and further ones wait for one to finish. The main agent goes on once all of them are done. A call after them in the same response, such as an `Edit`, waits for them too.
+
+Set the number with `--max-subagents` or `NEXTCLI_MAX_SUBAGENTS`. With `1` they run one after the other, which suits a local model server that handles one request at a time:
+
+```bash
+cn --max-subagents 1
+```
+
+- They all work in the same folder. When a file changed after a subagent prepared its edit, the edit is refused and the subagent has to read the file again. Shell commands have no such check, and one subagent's tests can see another's half-finished change.
+- They cost more than the same subagents run in turn, since they start before the provider has cached the prompt they share. They also reach the provider's rate limits sooner.
+- In the TUI, each shows its last three lines under its own call until all are done. When several need approval, they ask one at a time, in order: `Subagent test-runner asks (1 of 2):`.
+
+<kbd>Esc</kbd> or <kbd>Ctrl</kbd>+<kbd>C</kbd> stops all of them with the rest of the turn.
+
 ## Limits
 
 A subagent's model calls count against the run's `--max-turns`, `--max-session-tokens`, `--max-cost` and `--max-time`. It stops one call early, so the main agent keeps a call for its own answer. `maxTurns` caps the subagent's own calls on top of that.
 
-The main agent runs one subagent at a time, and nothing else runs beside it. <kbd>Esc</kbd> or <kbd>Ctrl</kbd>+<kbd>C</kbd> stops the subagent with the rest of the turn.
+Subagents that run at the same time also keep room for each other's final answers. Near a limit, each one wraps up with what it has found.
 
 ## Results and transcripts
 

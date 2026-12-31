@@ -85,12 +85,12 @@ export interface Tool {
    */
   requiresHumanApproval?: (parsedArgs: Record<string, unknown>) => boolean;
   /**
-   * True when no other call of the same response may run beside this one: it
-   * starts once the calls before it are done, and the calls after it are
-   * preprocessed and started once it is done, since it may change what they
-   * act on.
+   * True when only calls of this same tool may run beside a call of it. Such
+   * calls, next to each other in a response, run together: they start once
+   * the calls before them are done, and the calls after them are preprocessed
+   * and started once they are done, since they may change what those act on.
    */
-  runsAlone?: boolean;
+  runsApart?: boolean;
 }
 
 export interface ToolCall {

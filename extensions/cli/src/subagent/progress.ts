@@ -12,6 +12,9 @@ const STATUS_MARKS: Partial<Record<ToolStatus, string>> = {
   canceled: "✗ refused",
 };
 
+/** Each update redraws the terminal, and several subagents stream at once */
+const SHOW_EVERY_MS = 100;
+
 /**
  * What a running subagent shows under its Subagent call: the text it writes
  * and one line per tool call, marked when the call ends. Tool output stays
@@ -19,6 +22,43 @@ const STATUS_MARKS: Partial<Record<ToolStatus, string>> = {
  */
 export class SubagentProgress {
   private readonly entries: Entry[] = [];
+  private timer: NodeJS.Timeout | undefined;
+  private changed = false;
+  private ended = false;
+
+  constructor(private readonly show: (output: string) => void = () => {}) {}
+
+  /** Shows a change at once, or with the others made within SHOW_EVERY_MS */
+  private update(): void {
+    if (this.ended) return;
+    this.changed = true;
+    if (!this.timer) {
+      this.showChanges();
+      this.timer = setTimeout(() => {
+        this.timer = undefined;
+        if (this.changed) {
+          this.update();
+        }
+      }, SHOW_EVERY_MS);
+    }
+  }
+
+  private showChanges(): void {
+    if (this.changed) {
+      this.changed = false;
+      this.show(this.render());
+    }
+  }
+
+  /**
+   * Shows what is still to be shown. Nothing may come later: the call's
+   * result takes the place of its progress.
+   */
+  end(): void {
+    this.ended = true;
+    clearTimeout(this.timer);
+    this.showChanges();
+  }
 
   text(chunk: string): void {
     const last = this.entries.at(-1);
@@ -27,6 +67,7 @@ export class SubagentProgress {
     } else {
       this.entries.push({ kind: "text", text: chunk });
     }
+    this.update();
   }
 
   toolStarted(id: string | undefined, name: string, args: unknown): void {
@@ -36,6 +77,7 @@ export class SubagentProgress {
       id,
       title: argument ? `${name}(${argument})` : name,
     });
+    this.update();
   }
 
   /**
@@ -48,10 +90,11 @@ export class SubagentProgress {
     );
     if (entry?.kind === "tool") {
       entry.status = status;
+      this.update();
     }
   }
 
-  render(): string {
+  private render(): string {
     return this.entries
       .map((entry) => {
         if (entry.kind === "text") {

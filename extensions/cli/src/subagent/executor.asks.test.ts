@@ -198,7 +198,7 @@ describe("a subagent's call that needs approval", () => {
     expect(shown.at(-1)).toBe("● Write(notes.txt) ✗ refused");
   });
 
-  // Calls that don't run alone run in parallel, and end in any order
+  // The child's own calls run in parallel, and end in any order
   it("marks each of the child's parallel calls of one tool as it ends", async () => {
     parent.permissions = { policies: [{ tool: "Read", permission: "allow" }] };
     const read = (id: string, filepath: string): PreprocessedToolCall => ({

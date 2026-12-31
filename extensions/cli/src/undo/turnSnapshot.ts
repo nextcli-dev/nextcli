@@ -48,11 +48,12 @@ async function preserveBeforeWrite(
   turn: OpenTurn,
   paths: string[],
 ): Promise<void> {
-  const before = turn.start;
-  const checkpoint = await services.snapshot.preserve(turn, paths);
-  if (!checkpoint) return;
-  const index = messageWithStart(before);
-  if (index >= 0) services.chatHistory.setCheckpoint(index, checkpoint);
+  const preserved = await services.snapshot.preserve(turn, paths);
+  if (!preserved) return;
+  const index = messageWithStart(preserved.replaces);
+  if (index >= 0) {
+    services.chatHistory.setCheckpoint(index, preserved.checkpoint);
+  }
 }
 
 export async function finishTurnSnapshot(turn: OpenTurn): Promise<void> {

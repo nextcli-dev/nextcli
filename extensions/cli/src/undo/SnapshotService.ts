@@ -160,11 +160,14 @@ export class SnapshotService extends BaseService<SnapshotServiceState> {
     }
   }
 
-  /** Before a file tool writes; returns the checkpoint if it changed. */
+  /**
+   * Before a file tool writes; returns the checkpoint if it changed, and the
+   * start it replaces. Another write may have changed it while this one waited.
+   */
   preserve(
     turn: OpenTurn,
     paths: string[],
-  ): Promise<TurnCheckpoint | undefined> {
+  ): Promise<{ replaces: string; checkpoint: TurnCheckpoint } | undefined> {
     const next = this.preserving.then(async () => {
       const snapshotter = this.snapshotter;
       if (!snapshotter) return undefined;
@@ -180,17 +183,21 @@ export class SnapshotService extends BaseService<SnapshotServiceState> {
       ) {
         return undefined;
       }
+      const replaces = turn.start;
       turn.start = result.start;
       turn.written = result.written;
       return {
-        v: 1 as const,
-        roots: [
-          {
-            root: snapshotter.toplevel,
-            start: turn.start,
-            written: turn.written,
-          },
-        ],
+        replaces,
+        checkpoint: {
+          v: 1 as const,
+          roots: [
+            {
+              root: snapshotter.toplevel,
+              start: turn.start,
+              written: turn.written,
+            },
+          ],
+        },
       };
     });
     this.preserving = next.catch(() => {});

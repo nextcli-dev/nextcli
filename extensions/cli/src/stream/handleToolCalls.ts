@@ -261,8 +261,8 @@ export async function handleToolCalls(
     writeResult(tc.id, "canceled", message);
   }
 
-  // Preprocess, then run, the tool calls. The calls after one that runs alone
-  // (a subagent, which may change files) come back deferred, and are
+  // Preprocess, then run, the tool calls. The calls after a group that runs
+  // apart (subagents, which may change files) come back deferred, and are
   // preprocessed and run once it is done.
   let pending = toolCalls.filter((tc) => !repeatedCallIds.has(tc.id));
   let hasRejection = false;
