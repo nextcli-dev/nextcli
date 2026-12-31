@@ -265,6 +265,33 @@ describe("ToolPermissionManager", () => {
     });
   });
 
+  describe("approveAllowed", () => {
+    const toolCall: ToolCallRequest = {
+      name: "Write",
+      arguments: { filepath: "a.txt", content: "a" },
+    };
+
+    it("leaves a request alone that was refused during its check", async () => {
+      const responses: unknown[] = [];
+      manager.on("permissionResponse", (event) => responses.push(event));
+      let finishCheck!: (allowed: boolean) => void;
+      const promise = manager.requestPermission(
+        toolCall,
+        undefined,
+        () => new Promise((resolve) => (finishCheck = resolve)),
+      );
+      const [requestId] = manager.getPendingRequestIds();
+
+      const approving = manager.approveAllowed();
+      manager.rejectRequest(requestId);
+      finishCheck(true);
+      await approving;
+
+      expect((await promise).approved).toBe(false);
+      expect(responses).toEqual([{ requestId, approved: false }]);
+    });
+  });
+
   // A turn interrupted while the user is asked: cn serve's /pause, or a
   // subagent's ask once the user stops the turn
   describe("An interrupted turn", () => {

@@ -188,8 +188,19 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
     lastActivity: Date.now(),
     currentAbortController: null,
     serverRunning: true,
-    pendingPermission: null,
+    pendingPermissions: [],
   };
+
+  // A request is no longer pending once it is answered, or its run is
+  // interrupted
+  toolPermissionManager.on(
+    "permissionResponse",
+    ({ requestId }: { requestId: string }) => {
+      state.pendingPermissions = state.pendingPermissions.filter(
+        (pending) => pending.requestId !== requestId,
+      );
+    },
+  );
 
   const syncSessionHistory = () => {
     try {
@@ -211,7 +222,7 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
         state.session,
         state.isProcessing,
         messageQueue.getQueueLength(),
-        state.pendingPermission,
+        state.pendingPermissions,
       ),
     isActive: () => state.serverRunning,
   });
@@ -238,7 +249,7 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
       state.session,
       state.isProcessing,
       messageQueue.getQueueLength(),
-      state.pendingPermission,
+      state.pendingPermissions,
     );
     res.json(stateSnapshot);
   });
@@ -272,11 +283,11 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
 
     const { requestId, approved } = req.body;
 
-    if (!state.pendingPermission) {
+    if (state.pendingPermissions.length === 0) {
       return res.status(400).json({ error: "No pending permission request" });
     }
 
-    if (state.pendingPermission.requestId !== requestId) {
+    if (!state.pendingPermissions.some((p) => p.requestId === requestId)) {
       return res.status(400).json({ error: "Invalid request ID" });
     }
 
@@ -289,9 +300,6 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
     } else {
       toolPermissionManager.rejectRequest(requestId);
     }
-
-    // Clear pending permission state
-    state.pendingPermission = null;
 
     res.json({
       success: true,
@@ -311,12 +319,11 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
       });
     }
 
-    // Abort the current processing. That also takes back a pending
-    // permission request, so it no longer waits for an answer
+    // Abort the current processing. That also takes back its pending
+    // permission requests, so they no longer wait for an answer
     if (state.currentAbortController) {
       state.currentAbortController.abort();
     }
-    state.pendingPermission = null;
 
     // Set isProcessing to false
     state.isProcessing = false;

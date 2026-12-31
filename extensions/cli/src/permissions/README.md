@@ -76,8 +76,8 @@ A saved rule applies from the next call.
 1. **Building rules**: `ToolPermissionService.buildPolicies` combines the flags, the agent file, `permissions.yaml` and the defaults.
 2. **Offering**: `getRequestTools` (`stream/handleToolCalls.ts`) keeps the tools `isToolOffered` accepts.
 3. **Checking**: `executeStreamedToolCalls` (`stream/streamChatResponse.helpers.ts`) calls `checkToolPermission` for each call.
-4. **Asking**: `requestUserPermission` sends an **ask** to `toolPermissionManager`, which shows it in the UI or sends it to `cn serve`.
-5. **Remembering**: **don't ask again** calls `rememberToolApproval` (`policyWriter.ts`), then `reloadPermissions`.
+4. **Asking**: `requestUserPermission` sends an **ask** to `toolPermissionManager`. The UI and `cn serve` each keep a queue of the waiting requests.
+5. **Remembering**: **don't ask again** calls `rememberToolApproval` (`policyWriter.ts`), then `reloadPermissions`, then `approveAllowed` for the requests that already wait.
 
 ## Tests
 

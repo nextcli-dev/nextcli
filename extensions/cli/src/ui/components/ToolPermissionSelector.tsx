@@ -30,6 +30,8 @@ interface ToolPermissionSelectorProps {
   hasDynamicEvaluation?: boolean;
   /** The subagent that asks, when it isn't the main session */
   subagent?: string;
+  /** How many calls wait for approval, this one included */
+  waiting?: number;
   onResponse: (
     requestId: string,
     approved: boolean,
@@ -65,6 +67,7 @@ export const ToolPermissionSelector: React.FC<ToolPermissionSelectorProps> = ({
   toolCallPreview,
   hasDynamicEvaluation = false,
   subagent,
+  waiting = 1,
   onResponse,
 }) => {
   const permissionOptions = getPermissionOptions();
@@ -139,7 +142,11 @@ export const ToolPermissionSelector: React.FC<ToolPermissionSelectorProps> = ({
 
   return (
     <Box {...defaultBoxStyles("magenta")}>
-      {subagent && <Text color="magenta">Subagent {subagent} asks:</Text>}
+      {subagent && (
+        <Text color="magenta">
+          Subagent {subagent} asks{waiting > 1 && ` (1 of ${waiting})`}:
+        </Text>
+      )}
       <Text color="magenta" bold>
         <ToolCallTitle toolName={toolName} args={toolArgs} />
       </Text>

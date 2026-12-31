@@ -32,7 +32,6 @@ import {
 } from "../permissions/permissionManager.js";
 import {
   ToolCallRequest,
-  ToolPermissions,
   ToolPermissionsSource,
 } from "../permissions/types.js";
 import { SERVICE_NAMES, serviceContainer } from "../services/index.js";
@@ -118,6 +117,7 @@ export async function requestUserPermission(
   toolCall: PreprocessedToolCall,
   callbacks?: StreamCallbacks,
   signal?: AbortSignal,
+  isAllowed?: () => Promise<boolean>,
 ): Promise<PermissionRequestResult> {
   if (!callbacks?.onToolPermissionRequest) {
     return { approved: false };
@@ -155,6 +155,7 @@ export async function requestUserPermission(
   const permissionResult = await toolPermissionManager.requestPermission(
     toolCallRequest,
     signal,
+    isAllowed,
   );
 
   // Clean up listener in case the condition above was never met
@@ -174,15 +175,22 @@ export const readSessionPermissions: ToolPermissionsSource = async () => {
 
 // Helper function to check if tool permission is needed
 export async function checkToolPermissionApproval(
-  permissions: ToolPermissions,
+  getPermissions: ToolPermissionsSource,
   toolCall: PreprocessedToolCall,
   callbacks?: StreamCallbacks,
   isHeadless?: boolean,
   signal?: AbortSignal,
 ): Promise<{
   approved: boolean;
-  denialReason?: "user" | "policy" | "outsideWorkingDirectory" | "interrupted";
+  denialReason?:
+    | "user"
+    | "policy"
+    | "unattended"
+    | "outsideWorkingDirectory"
+    | "interrupted";
 }> {
+  const permissions = await getPermissions();
+  const unattended = isHeadless || permissions.unattended;
   const permissionCheck = checkToolPermission(toolCall, permissions);
   if (permissionCheck.outsideWorkingDirectory) {
     return { approved: false, denialReason: "outsideWorkingDirectory" };
@@ -194,10 +202,17 @@ export async function checkToolPermissionApproval(
     // Nobody can approve a call in a headless run, or in a subagent's with no
     // prompt to ask through. "ask" tools aren't offered there, so it can only
     // get here by policy evaluation
-    if (isHeadless || permissions.unattended) {
-      return { approved: false, denialReason: "policy" };
+    if (unattended) {
+      return { approved: false, denialReason: "unattended" };
     }
-    const answer = await requestUserPermission(toolCall, callbacks, signal);
+    const answer = await requestUserPermission(
+      toolCall,
+      callbacks,
+      signal,
+      async () =>
+        checkToolPermission(toolCall, await getPermissions()).permission ===
+        "allow",
+    );
     if (answer.approved) {
       return { approved: true };
     }
@@ -205,12 +220,13 @@ export async function checkToolPermissionApproval(
       approved: false,
       denialReason: answer.interrupted ? "interrupted" : "user",
     };
-  } else if (permissionCheck.permission === "exclude") {
-    // Tool blocked by security policy
-    return { approved: false, denialReason: "policy" };
   }
 
-  return { approved: false, denialReason: "policy" };
+  // Tool blocked by security policy
+  return {
+    approved: false,
+    denialReason: unattended ? "unattended" : "policy",
+  };
 }
 
 type DenialReason = NonNullable<
@@ -221,7 +237,7 @@ const INTERRUPTED_MESSAGE =
   "Canceled: the session was interrupted before this tool ran";
 
 /** What the model is told about a tool call that didn't run */
-function deniedMessage(reason: DenialReason, isHeadless?: boolean): string {
+function deniedMessage(reason: DenialReason): string {
   if (reason === "interrupted") {
     return INTERRUPTED_MESSAGE;
   }
@@ -231,7 +247,7 @@ function deniedMessage(reason: DenialReason, isHeadless?: boolean): string {
   if (reason === "user") {
     return `Permission denied by user`;
   }
-  return isHeadless
+  return reason === "unattended"
     ? `Blocked by security policy: this tool call isn't allowed in an unattended run. Use a different approach. An operator can allow it with --allow.`
     : `Command blocked by security policy`;
 }
@@ -1139,9 +1155,8 @@ export async function executeStreamedToolCalls(
       callbacks?.onToolStart?.(call.name, call.arguments, call.id);
 
       // Check tool permissions using helper
-      const permissions = await getPermissions();
       const permissionResult = await checkToolPermissionApproval(
-        permissions,
+        getPermissions,
         call,
         callbacks,
         isHeadless,
@@ -1153,10 +1168,7 @@ export async function executeStreamedToolCalls(
         cancelCall(
           index,
           call,
-          deniedMessage(
-            permissionResult.denialReason ?? "user",
-            isHeadless || permissions.unattended,
-          ),
+          deniedMessage(permissionResult.denialReason ?? "user"),
         );
         continue;
       }

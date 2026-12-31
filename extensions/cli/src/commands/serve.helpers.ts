@@ -85,15 +85,14 @@ export async function streamChatResponseWithInterruption(
       toolCallPreview?: any[],
       subagent?: SubagentAsk,
     ) => {
-      // Set pending permission state
-      state.pendingPermission = {
+      state.pendingPermissions.push({
         toolName,
         toolArgs,
         requestId,
         timestamp: Date.now(),
         toolCallPreview,
         ...(subagent && { subagent }),
-      };
+      });
 
       // Add a system message indicating permission is needed via service
       try {
@@ -159,7 +158,8 @@ export interface ServerState {
   lastActivity: number;
   currentAbortController: AbortController | null;
   serverRunning: boolean;
-  pendingPermission: PendingPermission | null;
+  /** The calls waiting for approval, oldest first */
+  pendingPermissions: PendingPermission[];
   systemMessage?: string;
 }
 
