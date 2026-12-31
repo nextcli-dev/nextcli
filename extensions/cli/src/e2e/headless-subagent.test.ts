@@ -121,11 +121,25 @@ const subagentArgs = (prompt: string) => ({
   subagent_name: "reader",
 });
 
+/** The task a request is about: a subagent's, or undefined for the parent */
+const taskOf = (body: RequestBody) =>
+  [CHILD_TASK, CHILD_TASK_C].find((task) => firstUserText(body).includes(task));
+
+/** Holds the replies that wait for it until `count` of them do */
+function meetingOf(count: number) {
+  let missing = count;
+  const { promise, resolve } = Promise.withResolvers<void>();
+  return () => {
+    if (--missing === 0) resolve();
+    return promise;
+  };
+}
+
 // Starts the mock model; respond() returns the stream chunks for a request,
 // usage() what the request used. modelFields go into both models' config.
 async function startMockModel(
   context: CLITestContext,
-  respond: (body: RequestBody) => string,
+  respond: (body: RequestBody) => string | Promise<string>,
   options: { usage?: (body: RequestBody) => Usage; modelFields?: string } = {},
 ): Promise<MockLLMServer> {
   const { usage = () => ({ prompt_tokens: 10, completion_tokens: 20 }) } =
@@ -137,7 +151,7 @@ async function startMockModel(
       req.on("data", (chunk) => {
         body += chunk;
       });
-      req.on("end", () => {
+      req.on("end", async () => {
         if (req.method !== "POST" || req.url !== "/chat/completions") {
           res.writeHead(404);
           res.end("Not found");
@@ -145,7 +159,7 @@ async function startMockModel(
         }
         res.writeHead(200, { "Content-Type": "text/event-stream" });
         const request = JSON.parse(body);
-        res.write(respond(request));
+        res.write(await respond(request));
         res.write(`data: ${JSON.stringify({ usage: usage(request) })}\n\n`);
         res.write(`data: [DONE]\n\n`);
         res.end();
@@ -174,7 +188,15 @@ ${modelFields}`,
 }
 
 const runWithSubagents = (context: CLITestContext, ...extraArgs: string[]) =>
+  runWithEnv(context, {}, ...extraArgs);
+
+const runWithEnv = (
+  context: CLITestContext,
+  env: Record<string, string>,
+  ...extraArgs: string[]
+) =>
   runCLI(context, {
+    env,
     args: [
       "-p",
       "--allow",
@@ -378,11 +400,13 @@ describe("E2E: headless subagent", () => {
 
   // Run side by side, the second child got the parent's conversation, and the
   // parent's last request lost both answers
-  it("runs two subagents from one response one after the other", async () => {
+  it("runs two subagents from one response at the same time", async () => {
     const parentBodies: RequestBody[] = [];
     const childBodies: Record<string, RequestBody[]> = { b: [], c: [] };
+    // Neither gets its first reply before both have asked
+    const bothAsked = meetingOf(2);
 
-    mockServer = await startMockModel(context, (body) => {
+    mockServer = await startMockModel(context, async (body) => {
       const task = firstUserText(body);
       const child = task.includes(CHILD_TASK)
         ? "b"
@@ -392,6 +416,7 @@ describe("E2E: headless subagent", () => {
       if (child) {
         const bodies = childBodies[child];
         bodies.push(body);
+        if (bodies.length === 1) await bothAsked();
         return bodies.length === 1
           ? toolCallChunk(`call_${child}`, "Read", { filepath: `${child}.txt` })
           : contentChunk(`ANSWER-${child.toUpperCase()}`);
@@ -440,18 +465,72 @@ describe("E2E: headless subagent", () => {
     expect(result.exitCode).toBe(0);
   }, 40000);
 
+  it("runs them one after the other with NEXTCLI_MAX_SUBAGENTS=1", async () => {
+    const events: string[] = [];
+    const childRequests: Record<string, number> = {};
+    const descriptions: string[] = [];
+
+    mockServer = await startMockModel(context, (body) => {
+      const task = taskOf(body);
+      if (task) {
+        childRequests[task] = (childRequests[task] ?? 0) + 1;
+        if (childRequests[task] === 1) {
+          events.push(`start ${task}`);
+          return toolCallChunk("call_r", "Read", { filepath: "a.txt" });
+        }
+        events.push(`end ${task}`);
+        return contentChunk("CHILD-ANSWER");
+      }
+      descriptions.push(JSON.stringify(body.tools));
+      return toolMessages(body).length === 0
+        ? toolCallChunk("call_1", "Subagent", subagentArgs(CHILD_TASK), 0) +
+            toolCallChunk("call_2", "Subagent", subagentArgs(CHILD_TASK_C), 1)
+        : contentChunk("PARENT-ANSWER");
+    });
+
+    const result = await runWithEnv(context, { NEXTCLI_MAX_SUBAGENTS: "1" });
+
+    expect(events).toEqual([
+      `start ${CHILD_TASK}`,
+      `end ${CHILD_TASK}`,
+      `start ${CHILD_TASK_C}`,
+      `end ${CHILD_TASK_C}`,
+    ]);
+    expect(descriptions[0]).not.toContain("at the same time");
+    expect(result.stdout).toContain("PARENT-ANSWER");
+    expect(result.exitCode).toBe(0);
+  }, 40000);
+
+  it("refuses a --max-subagents that isn't a whole number", async () => {
+    mockServer = await startMockModel(context, () => contentChunk("ANSWER"));
+
+    const result = await runWithSubagents(context, "--max-subagents", "0.5");
+
+    expect(result.stderr).toContain(
+      "--max-subagents must be a whole number above 0 (got 0.5)",
+    );
+    expect(result.exitCode).toBe(1);
+  }, 40000);
+
   // An edit computes the new file content when it is preprocessed. Done before
-  // the subagent ran, the parent's edit wrote the old content back over the
-  // subagent's.
-  it("keeps a subagent's edit when the parent edits the same file after it", async () => {
+  // both subagents ran, the parent's edit would have the old content.
+  it("keeps a subagent's edit when the parent edits the same file after two of them", async () => {
     const notes = path.join(context.testDir, "notes.txt");
     await fs.writeFile(notes, "LINE-1\nLINE-2\n");
     let parentRequests = 0;
     let childRequests = 0;
+    const otherAnswered = Promise.withResolvers<void>();
 
-    mockServer = await startMockModel(context, (body) => {
-      if (firstUserText(body).includes(CHILD_TASK)) {
+    mockServer = await startMockModel(context, async (body) => {
+      const task = taskOf(body);
+      if (task === CHILD_TASK_C) {
+        otherAnswered.resolve();
+        return contentChunk("OTHER-ANSWER");
+      }
+      if (task === CHILD_TASK) {
         childRequests++;
+        // It edits once the other one is done
+        await otherAnswered.promise;
         return childRequests === 1
           ? editChunk("call_c", body, {
               file_path: notes,
@@ -467,15 +546,16 @@ describe("E2E: headless subagent", () => {
       }
       return parentRequests === 2
         ? toolCallChunk("call_2", "Subagent", subagentArgs(CHILD_TASK), 0) +
+            toolCallChunk("call_3", "Subagent", subagentArgs(CHILD_TASK_C), 1) +
             editChunk(
-              "call_3",
+              "call_4",
               body,
               {
                 file_path: notes,
                 old_string: "LINE-2",
                 new_string: "PARENT-2",
               },
-              1,
+              2,
             )
         : contentChunk("PARENT-ANSWER");
     });
@@ -594,6 +674,50 @@ describe("E2E: headless subagent", () => {
     expect(text(subagentResult.content)).toContain("limit: turns");
     expect(result.stdout).toContain("PARENT-ANSWER");
     // The parent's own last call was at the limit
+    expect(result.exitCode).toBe(3);
+  }, 40000);
+
+  it("gets an answer from both subagents at the run's turn limit", async () => {
+    const parentBodies: RequestBody[] = [];
+    const lastTools: Record<string, string[]> = {};
+    let requests = 0;
+    const bothAsked = meetingOf(2);
+
+    mockServer = await startMockModel(context, async (body) => {
+      requests++;
+      const task = taskOf(body);
+      if (task) {
+        if (!lastTools[task]) {
+          lastTools[task] = offeredTools(body);
+          await bothAsked();
+        }
+        lastTools[task] = offeredTools(body);
+        // Each would read on until it is asked for its answer
+        return lastTools[task].includes("Read")
+          ? toolCallChunk(`call_${requests}`, "Read", {
+              filepath: requests % 2 ? "b.txt" : "c.txt",
+            })
+          : contentChunk("CHILD-PARTIAL");
+      }
+      parentBodies.push(body);
+      return parentBodies.length === 1
+        ? toolCallChunk("call_1", "Subagent", subagentArgs(CHILD_TASK), 0) +
+            toolCallChunk("call_2", "Subagent", subagentArgs(CHILD_TASK_C), 1)
+        : contentChunk("PARENT-ANSWER");
+    });
+
+    const result = await runWithSubagents(context, "--max-turns", "8");
+
+    // Calls 6 and 7 are their answers, and call 8 is the parent's
+    expect(requests).toBe(8);
+    expect(lastTools).toEqual({ [CHILD_TASK]: [], [CHILD_TASK_C]: [] });
+    const results = toolMessages(parentBodies[1]);
+    expect(results).toHaveLength(2);
+    for (const { content } of results) {
+      expect(text(content)).toContain("CHILD-PARTIAL");
+      expect(text(content)).toContain("limit: turns");
+    }
+    expect(result.stdout).toContain("PARENT-ANSWER");
     expect(result.exitCode).toBe(3);
   }, 40000);
 

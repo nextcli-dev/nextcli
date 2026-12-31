@@ -23,6 +23,7 @@ import {
 } from "../session.js";
 import { configureAgentLoopLimits } from "../stream/agentLoopLimits.js";
 import { streamChatResponse } from "../stream/streamChatResponse.js";
+import { configureMaxSubagents } from "../subagent/slots.js";
 import { telemetryService } from "../telemetry/telemetryService.js";
 import { startTUIChat } from "../ui/index.js";
 import { gracefulExit } from "../util/exit.js";
@@ -566,6 +567,7 @@ export async function chat(prompt?: string, options: ChatOptions = {}) {
 
   try {
     configureAgentLoopLimits(options);
+    configureMaxSubagents(options.maxSubagents);
     setSessionEffort(options.effort?.toLowerCase());
 
     // Record session start

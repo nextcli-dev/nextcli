@@ -29,6 +29,7 @@ import {
 } from "../session.js";
 import { configureAgentLoopLimits } from "../stream/agentLoopLimits.js";
 import { messageQueue } from "../stream/messageQueue.js";
+import { configureMaxSubagents } from "../subagent/slots.js";
 import { constructSystemMessage } from "../systemMessage.js";
 import { telemetryService } from "../telemetry/telemetryService.js";
 import { reportFailureTool } from "../tools/reportFailure.js";
@@ -86,6 +87,7 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
       );
     }
     configureAgentLoopLimits(options);
+    configureMaxSubagents(options.maxSubagents);
   } catch (error) {
     console.error(chalk.red(formatError(error)));
     await gracefulExit(1);

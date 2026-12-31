@@ -10,19 +10,25 @@ import React from "react";
 
 import { getToolDisplayName } from "src/tools/index.js";
 
+import { SUBAGENT_WAITING } from "../subagent/slots.js";
+
 import { ColoredDiff } from "./ColoredDiff.js";
 import { ChecklistDisplay } from "./components/ChecklistDisplay.js";
 
 const MAX_BASH_OUTPUT_LINES = 4;
+const MAX_SUBAGENT_OUTPUT_LINES = 20;
 
 interface ToolResultSummaryProps {
   toolName?: string;
   content: string;
+  /** The most of a subagent's lines to show */
+  subagentLines?: number;
 }
 
 const ToolResultSummary: React.FC<ToolResultSummaryProps> = ({
   toolName,
   content,
+  subagentLines = MAX_SUBAGENT_OUTPUT_LINES,
 }) => {
   if (!content) {
     return (
@@ -122,6 +128,14 @@ const ToolResultSummary: React.FC<ToolResultSummaryProps> = ({
 
   // A running subagent's progress, or its result by how it ended
   if (toolName === CLI_SUBAGENT_TOOL_NAME) {
+    if (content === SUBAGENT_WAITING) {
+      return (
+        <Box>
+          <Text color="dim">⎿ </Text>
+          <Text color="dim"> {content}</Text>
+        </Box>
+      );
+    }
     const result = parseSubagentResult(content);
     const failed = result.status === SubagentStatus.Failed;
     const heading =
@@ -146,8 +160,7 @@ const ToolResultSummary: React.FC<ToolResultSummaryProps> = ({
     }
 
     const outputLines = result.text.split("\n");
-    const MAX_TASK_OUTPUT_LINES = 20;
-    const hidden = outputLines.length - MAX_TASK_OUTPUT_LINES;
+    const hidden = outputLines.length - subagentLines;
 
     return (
       <Box flexDirection="column">
@@ -161,9 +174,7 @@ const ToolResultSummary: React.FC<ToolResultSummaryProps> = ({
           </Box>
         )}
         <Box paddingLeft={2}>
-          <Text>
-            {outputLines.slice(-MAX_TASK_OUTPUT_LINES).join("\n").trimEnd()}
-          </Text>
+          <Text>{outputLines.slice(-subagentLines).join("\n").trimEnd()}</Text>
         </Box>
       </Box>
     );

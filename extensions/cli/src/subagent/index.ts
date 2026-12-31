@@ -12,9 +12,9 @@ export const SUBAGENT_TOOL_META: Tool = {
   description: SUBAGENT_TOOL_DESCRIPTION,
   readonly: false,
   isBuiltIn: true,
-  // A child can change what the calls beside it act on, and it asks through
-  // the run's one prompt, so nothing may run beside it, another child included
-  runsAlone: true,
+  // A child can change the files the calls beside it were prepared from.
+  // Another child prepares its calls as it goes.
+  runsApart: true,
   parameters: SUBAGENT_TOOL_PARAMETERS,
   run: async () => "",
 };

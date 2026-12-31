@@ -41,6 +41,8 @@ export interface BaseCommandOptions {
   maxCost?: string;
   /** Give a final answer before cn has run this many seconds (--max-time) */
   maxTime?: string;
+  /** Run at most this many subagents at the same time (--max-subagents) */
+  maxSubagents?: string;
   /** Effort level for this run, for example low, medium or high (--effort) */
   effort?: string;
 }

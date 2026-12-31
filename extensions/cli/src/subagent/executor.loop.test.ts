@@ -11,6 +11,11 @@ import {
 } from "../context/lastUsage.js";
 import { services } from "../services/index.js";
 import type { ModelServiceState } from "../services/types.js";
+import {
+  AgentLoopBudget,
+  configureAgentLoopLimits,
+  resetAgentLoopLimits,
+} from "../stream/agentLoopLimits.js";
 import { handlePreApiCompaction } from "../stream/streamChatResponse.compactionHelpers.js";
 import { streamChatResponse } from "../stream/streamChatResponse.js";
 import { outputCapMessage } from "../stream/turnContinuation.js";
@@ -148,7 +153,10 @@ const llmApi = {
   }),
 } as unknown as BaseLlmApi;
 
-const runChild = (narrowed: Partial<SubagentDefinition> = {}) =>
+const runChild = (
+  narrowed: Partial<SubagentDefinition> = {},
+  parentBudget?: AgentLoopBudget,
+) =>
   executeSubAgent({
     definition: {
       name: "reader",
@@ -163,6 +171,7 @@ const runChild = (narrowed: Partial<SubagentDefinition> = {}) =>
     prompt: "Read a.ts",
     parentSessionId: "parent-session",
     abortController: new AbortController(),
+    parentBudget,
   });
 
 describe("a subagent through the agent loop", () => {
@@ -202,6 +211,22 @@ describe("a subagent through the agent loop", () => {
     expect(JSON.stringify(lastRequest.messages.at(-1))).toContain(
       "limit of 2 model calls (maxTurns)",
     );
+  });
+
+  it("keeps room for another child's answer only while that one runs", async () => {
+    configureAgentLoopLimits({ maxTurns: "5" });
+    try {
+      const run = new AgentLoopBudget();
+      run.nextTurn();
+      const answer: Reply = { delta: { content: "A" }, finishReason: "stop" };
+      replies = [answer, answer];
+
+      // Calls 2 and 3 of 5: the run's answer is the only one still to come
+      expect((await runChild({}, run)).limitReached).toBeUndefined();
+      expect((await runChild({}, run)).limitReached).toBeUndefined();
+    } finally {
+      resetAgentLoopLimits();
+    }
   });
 
   it("fails a child whose last reply was empty, even after earlier text", async () => {

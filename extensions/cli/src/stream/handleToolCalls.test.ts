@@ -808,7 +808,7 @@ describe("handleToolCalls - a subagent's own history", () => {
 
 // A subagent may change files, and an Edit computes the new file content when
 // it is preprocessed, so the calls after a subagent wait for it to run
-describe("handleToolCalls - calls after one that runs alone", () => {
+describe("handleToolCalls - calls after a Subagent call", () => {
   const call = (id: string, name: string) => ({
     id,
     name,

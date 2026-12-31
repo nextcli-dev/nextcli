@@ -32,7 +32,7 @@ function sameItem(
 }
 
 /** A tool call in the item hasn't finished, so its state can still change */
-function hasUnfinishedTools(item: ChatHistoryItem | undefined): boolean {
+export function hasUnfinishedTools(item: ChatHistoryItem | undefined): boolean {
   return !!item?.toolCallStates?.some(
     (state) => !FINISHED_TOOL_STATUSES.has(state.status),
   );

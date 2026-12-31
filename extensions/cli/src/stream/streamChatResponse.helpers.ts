@@ -983,8 +983,8 @@ export function recordFailedCall(options: {
  * @param toolCalls - The raw tool calls from the LLM
  * @param callbacks - Optional callbacks for notifying of events
  * @returns - Preprocessed tool calls that are ready for execution, and the
- * calls after the first one that runs alone, left unprocessed. That call may
- * change files (a subagent), and an Edit computes the new file content when
+ * calls after the first group that runs apart, left unprocessed. That group
+ * may change files (subagents), and an Edit computes the new file content when
  * it is preprocessed, so they are preprocessed once it is done.
  */
 export async function preprocessStreamedToolCalls(
@@ -1001,6 +1001,15 @@ export async function preprocessStreamedToolCalls(
 
   // Process each tool call
   for (const [index, toolCall] of toolCalls.entries()) {
+    const previous = preprocessedCalls.at(-1)?.tool;
+    if (previous?.runsApart && previous.name !== toolCall.name) {
+      return {
+        preprocessedCalls,
+        errorChatEntries,
+        deferredCalls: toolCalls.slice(index),
+      };
+    }
+
     const startTime = Date.now();
     try {
       const availableTools: Tool[] = await getAllAvailableTools(isHeadless);
@@ -1026,13 +1035,6 @@ export async function preprocessStreamedToolCalls(
       }
 
       preprocessedCalls.push(preprocessedCall);
-      if (tool.runsAlone) {
-        return {
-          preprocessedCalls,
-          errorChatEntries,
-          deferredCalls: toolCalls.slice(index + 1),
-        };
-      }
     } catch (error) {
       // Notify the UI about the tool start, even though it failed
       callbacks?.onToolStart?.(toolCall.name, toolCall.arguments, toolCall.id);
@@ -1099,8 +1101,8 @@ export async function executeStreamedToolCalls(
   chatHistoryEntries: ToolResultWithStatus[];
 }> {
   // Strategy: queue permissions (preserve order), then run approved tools in parallel.
-  // A runsAlone tool waits for the calls before it, and the loop moves on only
-  // once it is done.
+  // Calls of a runsApart tool run beside each other only: they wait for the
+  // calls before them, and the calls after them wait for all of them.
   // If any permission is rejected, cancel the remaining tools in this batch.
   //
   // NOTE: parallelToolCallCount is passed to each tool so they can divide their
@@ -1115,6 +1117,7 @@ export async function executeStreamedToolCalls(
 
   const entriesByIndex = new Map<number, ToolResultWithStatus>();
   const execPromises: Promise<void>[] = [];
+  const apartPromises: Promise<void>[] = [];
 
   let hasRejection = false;
 
@@ -1173,12 +1176,10 @@ export async function executeStreamedToolCalls(
         continue;
       }
 
-      if (call.tool.runsAlone) {
-        await Promise.all(execPromises);
-      }
+      await Promise.all(call.tool.runsApart ? execPromises : apartPromises);
 
-      // The permission prompt, or the calls before a runsAlone call, may have
-      // waited while the turn was interrupted
+      // The permission prompt, or the calls before it, may have waited while
+      // the turn was interrupted
       if (signal?.aborted) {
         cancelCall(index, call, INTERRUPTED_MESSAGE);
         continue;
@@ -1239,11 +1240,7 @@ export async function executeStreamedToolCalls(
           writeResult(call.id, "errored", errorMessage);
         }
       })();
-      if (call.tool.runsAlone) {
-        await execution;
-      } else {
-        execPromises.push(execution);
-      }
+      (call.tool.runsApart ? apartPromises : execPromises).push(execution);
     } catch (error) {
       const errorMessage = capToolResult(
         `Error checking permissions for ${call.name}: ${
@@ -1266,7 +1263,7 @@ export async function executeStreamedToolCalls(
     }
   }
 
-  await Promise.all(execPromises);
+  await Promise.all([...execPromises, ...apartPromises]);
 
   // Assemble final entries in original order
   const chatHistoryEntries: ToolResultWithStatus[] = preprocessedCalls
