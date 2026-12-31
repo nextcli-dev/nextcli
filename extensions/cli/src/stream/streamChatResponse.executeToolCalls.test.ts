@@ -160,7 +160,8 @@ describe("executeStreamedToolCalls", () => {
       getPermissions,
     );
 
-    expect(getPermissions).toHaveBeenCalled();
+    // The refusal is worded from the same read
+    expect(getPermissions).toHaveBeenCalledOnce();
     expect(hasRejection).toBe(true);
     expect(chatHistoryEntries[0]).toMatchObject({
       content: expect.stringContaining(

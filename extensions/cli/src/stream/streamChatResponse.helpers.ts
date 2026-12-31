@@ -182,9 +182,15 @@ export async function checkToolPermissionApproval(
   signal?: AbortSignal,
 ): Promise<{
   approved: boolean;
-  denialReason?: "user" | "policy" | "outsideWorkingDirectory" | "interrupted";
+  denialReason?:
+    | "user"
+    | "policy"
+    | "unattended"
+    | "outsideWorkingDirectory"
+    | "interrupted";
 }> {
   const permissions = await getPermissions();
+  const unattended = isHeadless || permissions.unattended;
   const permissionCheck = checkToolPermission(toolCall, permissions);
   if (permissionCheck.outsideWorkingDirectory) {
     return { approved: false, denialReason: "outsideWorkingDirectory" };
@@ -196,8 +202,8 @@ export async function checkToolPermissionApproval(
     // Nobody can approve a call in a headless run, or in a subagent's with no
     // prompt to ask through. "ask" tools aren't offered there, so it can only
     // get here by policy evaluation
-    if (isHeadless || permissions.unattended) {
-      return { approved: false, denialReason: "policy" };
+    if (unattended) {
+      return { approved: false, denialReason: "unattended" };
     }
     const answer = await requestUserPermission(
       toolCall,
@@ -214,12 +220,13 @@ export async function checkToolPermissionApproval(
       approved: false,
       denialReason: answer.interrupted ? "interrupted" : "user",
     };
-  } else if (permissionCheck.permission === "exclude") {
-    // Tool blocked by security policy
-    return { approved: false, denialReason: "policy" };
   }
 
-  return { approved: false, denialReason: "policy" };
+  // Tool blocked by security policy
+  return {
+    approved: false,
+    denialReason: unattended ? "unattended" : "policy",
+  };
 }
 
 type DenialReason = NonNullable<
@@ -230,7 +237,7 @@ const INTERRUPTED_MESSAGE =
   "Canceled: the session was interrupted before this tool ran";
 
 /** What the model is told about a tool call that didn't run */
-function deniedMessage(reason: DenialReason, isHeadless?: boolean): string {
+function deniedMessage(reason: DenialReason): string {
   if (reason === "interrupted") {
     return INTERRUPTED_MESSAGE;
   }
@@ -240,7 +247,7 @@ function deniedMessage(reason: DenialReason, isHeadless?: boolean): string {
   if (reason === "user") {
     return `Permission denied by user`;
   }
-  return isHeadless
+  return reason === "unattended"
     ? `Blocked by security policy: this tool call isn't allowed in an unattended run. Use a different approach. An operator can allow it with --allow.`
     : `Command blocked by security policy`;
 }
@@ -1161,10 +1168,7 @@ export async function executeStreamedToolCalls(
         cancelCall(
           index,
           call,
-          deniedMessage(
-            permissionResult.denialReason ?? "user",
-            isHeadless || (await getPermissions()).unattended,
-          ),
+          deniedMessage(permissionResult.denialReason ?? "user"),
         );
         continue;
       }
