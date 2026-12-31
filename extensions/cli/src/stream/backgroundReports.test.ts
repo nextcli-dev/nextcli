@@ -138,6 +138,27 @@ describe("the main session's run", () => {
     expect((await continueRun(run, ended, false)).continue).toBe(false);
   });
 
+  it("near --max-time, waits, then stops them for the final answer", async () => {
+    vi.useFakeTimers();
+    configureAgentLoopLimits({ maxTime: "100" });
+    const budget = new AgentLoopBudget();
+    const run = runOf(budget);
+    budget.nextTurn();
+    start();
+    await vi.advanceTimersByTimeAsync(40_000);
+    // Another turn of 40 s fits before the last 10 s
+    expect(await historyForCall([], run)).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    const waiting = historyForCall([], run);
+    await vi.advanceTimersByTimeAsync(39_999);
+    expect(takeReports()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(contents(await waiting)).toEqual(["PARTIAL"]);
+    expect(budget.nextTurn()).toMatchObject({ limit: "time" });
+  });
+
   it("stops them when --max-time leaves only the final answer's time", async () => {
     vi.useFakeTimers();
     configureAgentLoopLimits({ maxTime: "100" });
