@@ -38,7 +38,10 @@ function addReports(chatHistory: ChatHistoryItem[]): ChatHistoryItem[] {
 /**
  * The history a model call starts from: the session's, with the background
  * subagents' reports that came. Near a limit, the run first waits for all of
- * them, so each can still answer and the run's last call has every report.
+ * them, so its last call has every report. They keep their room to answer,
+ * except under --max-time: the ones that still run when only the time for the
+ * run's final answer is left are stopped, and report the last text they
+ * finished writing.
  */
 export async function historyForCall(
   chatHistory: ChatHistoryItem[],

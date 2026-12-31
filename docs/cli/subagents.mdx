@@ -113,7 +113,7 @@ In `cn -p`, the main agent can start a subagent in the background and go on with
 cn -p "Run the test suite with test-runner in the background. Meanwhile, update the README for the new --json flag." --allow Subagent --allow "Bash(npm test*)" --allow "Edit(README.md)"
 ```
 
-- **Reports:** a subagent's report reaches the main agent before its next model call. `cn` waits for every report before the final answer, so nothing a subagent found is missing from it.
+- **Reports:** a subagent's report reaches the main agent before its next model call. `cn` waits for every report before the final answer. When [`--max-time`](#limits) runs short, it stops the ones that still run.
 - **Stopping one:** the main agent has a `StopSubagent` tool. It returns the last text the subagent finished writing. Files it changed stay changed.
 - **A run that ends early,** at an error or a refused call, stops its subagents. Their transcripts are still saved.
 
