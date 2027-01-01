@@ -204,6 +204,20 @@ describe("a background subagent in cn serve", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it("starts a turn for a report that came during one, once it ends", async () => {
+    const release = hold("Go");
+    await send("Go");
+    await until(() => expect(asked).toHaveLength(1));
+    startTestSubagent().report("LATE");
+    await until(() => expect(runningSubagents()).toEqual([]));
+    expect(asked).toHaveLength(1);
+
+    release();
+    await answered(2);
+
+    expect(asked[1]).toEqual([expect.stringContaining("LATE")]);
+  });
+
   it("reports with the next message when one is queued", async () => {
     const release = hold("Go");
     await send("Go");
@@ -251,9 +265,10 @@ describe("a background subagent in cn serve", () => {
 
     subagent.report("DONE");
     await until(async () =>
-      expect((await getState()).subagents).toMatchObject([
-        { state: "reported" },
-      ]),
+      expect(await getState()).toMatchObject({
+        isProcessing: false,
+        subagents: [{ state: "reported" }],
+      }),
     );
     expect(asked).toHaveLength(1);
 
