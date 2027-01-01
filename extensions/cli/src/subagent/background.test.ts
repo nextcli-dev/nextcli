@@ -126,7 +126,7 @@ beforeEach(() => {
       // As the real stream: an abort ends it with the text written so far
       controller.signal.addEventListener("abort", () => resolve());
     });
-    (args[8] as ChildRun).answer = `ANSWER ${task}`;
+    (args[5] as { child: ChildRun }).child.answer = `ANSWER ${task}`;
     return controller.signal.aborted ? `PARTIAL ${task}` : `ANSWER ${task}`;
   });
 });

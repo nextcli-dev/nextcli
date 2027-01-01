@@ -310,14 +310,15 @@ export async function summarizeForCompaction(
       call.llmApi,
       controller,
       streamCallbacks,
-      true,
-      undefined,
       {
-        systemMessage: next.systemMessage,
-        tools: next.tools,
-        thinkingOff,
-        runBudget: call.budget,
-        preparation: call.preparation,
+        isCompacting: true,
+        summary: {
+          systemMessage: next.systemMessage,
+          tools: next.tools,
+          thinkingOff,
+          runBudget: call.budget,
+          preparation: call.preparation,
+        },
       },
     );
 

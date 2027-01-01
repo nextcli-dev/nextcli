@@ -274,9 +274,7 @@ describe("a subagent through the agent loop", () => {
           llmApi,
           new AbortController(),
           { onContent: () => {} },
-          true,
-          undefined,
-          { systemMessage: "BASE", tools: [] },
+          { isCompacting: true, summary: { systemMessage: "BASE", tools: [] } },
         );
         return { chatHistory, wasCompacted: false };
       });
@@ -331,9 +329,14 @@ describe("a subagent through the agent loop", () => {
           llmApi,
           new AbortController(),
           { onContent: () => {} },
-          true,
-          undefined,
-          { systemMessage: "BASE", tools: [], runBudget: compaction.budget },
+          {
+            isCompacting: true,
+            summary: {
+              systemMessage: "BASE",
+              tools: [],
+              runBudget: compaction.budget,
+            },
+          },
         );
         return { chatHistory, wasCompacted: false };
       },

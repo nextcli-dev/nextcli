@@ -174,9 +174,7 @@ describe("streamChatResponse trace chains", () => {
         llmApi,
         abort(),
         undefined,
-        true,
-        undefined,
-        { systemMessage: "System", tools: [] },
+        { isCompacting: true, summary: { systemMessage: "System", tools: [] } },
       );
       // A subagent: a loop of its own
       await streamChatResponse(
@@ -234,9 +232,10 @@ describe("streamChatResponse trace chains", () => {
       llmApi,
       abort(),
       undefined,
-      true,
-      undefined,
-      { systemMessage: "System", tools: [], preparation: "p1" },
+      {
+        isCompacting: true,
+        summary: { systemMessage: "System", tools: [], preparation: "p1" },
+      },
     );
     // The parent's next call extends its own last request, not the summary's
     await streamChatResponse(

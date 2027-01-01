@@ -224,10 +224,7 @@ export async function executeSubAgent(
           progress.toolEnded(toolCallId, "errored"),
         onToolPermissionRequest: askUser,
       },
-      false, // Not compacting
-      childPermissions,
-      undefined,
-      child,
+      { getPermissions: childPermissions, child },
     );
 
     // An interrupted stream returns what the child had written so far

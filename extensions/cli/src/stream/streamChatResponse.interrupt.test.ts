@@ -206,7 +206,7 @@ describe("streamChatResponse - interrupt", () => {
           llmApi,
           options.abortController!,
           undefined,
-          true,
+          { isCompacting: true },
         );
         return { chatHistory, wasCompacted: false };
       },

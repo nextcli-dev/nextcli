@@ -4,9 +4,11 @@ import type {
   ToolStatus,
 } from "@nextcli/chat-contracts";
 
+import type { ToolPermissionsSource } from "../permissions/types.js";
 import { services } from "../services/index.js";
 
-import type { SubagentRun } from "./agentLoopLimits.js";
+import type { AgentLoopBudget, SubagentRun } from "./agentLoopLimits.js";
+import type { SummaryRequest } from "./summaryResponse.js";
 import type { CallEnd } from "./turnContinuation.js";
 
 /**
@@ -29,6 +31,20 @@ export interface ChildRun extends SubagentRun {
   callEnds?: CallEnd[];
   /** The child's conversation as of its latest response, for its transcript */
   history?: ChatHistoryItem[];
+}
+
+/** What a run that isn't the main session's plain turn is given */
+export interface RunOptions {
+  /** The run is a compaction: one call, which writes the summary */
+  isCompacting?: boolean;
+  /** The permissions this session's tools run with; the main session's by default */
+  getPermissions?: ToolPermissionsSource;
+  /** A compaction's: the turn's prefix, which it was fit to, and its run */
+  summary?: SummaryRequest;
+  /** A subagent's run: its own history and system prompt */
+  child?: ChildRun;
+  /** An ended run whose limits this one goes on with: a wake-up's */
+  continues?: AgentLoopBudget;
 }
 
 /**

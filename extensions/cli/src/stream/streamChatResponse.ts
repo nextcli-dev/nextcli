@@ -10,7 +10,6 @@ import {
   fitHistory,
   REQUEST_SAFETY_BUFFER,
 } from "../fitHistory.js";
-import type { ToolPermissionsSource } from "../permissions/types.js";
 import { services } from "../services/index.js";
 import { ToolCall } from "../tools/index.js";
 import { withTraceChain } from "../trace/trace.js";
@@ -28,7 +27,7 @@ import {
   validateContextLength,
 } from "../util/tokenizer.js";
 
-import type { AgentLoopBudget, LimitWrapUp } from "./agentLoopLimits.js";
+import type { LimitWrapUp } from "./agentLoopLimits.js";
 import { continueRun, endRun, historyForCall } from "./backgroundReports.js";
 import {
   ContextOverflowError,
@@ -38,7 +37,7 @@ import { handleContentDisplay, saveFinalAnswer } from "./finalAnswer.js";
 import { handleToolCalls } from "./handleToolCalls.js";
 import { loopBudget } from "./loopBudget.js";
 import { ReasoningAccumulator } from "./reasoning.js";
-import { type ChildRun, recordChildResponse } from "./runHistory.js";
+import { recordChildResponse, type RunOptions } from "./runHistory.js";
 import { trackStreamAttempts } from "./streamAttempts.js";
 import { processChunk } from "./streamChatResponse.chunk.js";
 import {
@@ -62,7 +61,7 @@ import {
   type ProcessStreamingResponseOptions,
   StreamCallbacks,
 } from "./streamChatResponse.types.js";
-import { settleSummary, type SummaryRequest } from "./summaryResponse.js";
+import { settleSummary } from "./summaryResponse.js";
 import { type CallEnd, endCall, readCallEnd } from "./turnContinuation.js";
 import { turnPrefix } from "./turnPrefix.js";
 
@@ -335,15 +334,13 @@ async function runAgentLoop(
   llmApi: BaseLlmApi,
   abortController: AbortController,
   callbacks?: StreamCallbacks,
-  isCompacting = false,
-  /** The permissions this session's tools run with; the main session's by default */
-  getPermissions?: ToolPermissionsSource,
-  /** A compaction's: the turn's prefix, which it was fit to, and its run */
-  summary?: SummaryRequest,
-  /** A subagent's run: its own history and system prompt */
-  child?: ChildRun,
-  /** An ended run whose limits this one goes on with: a wake-up's */
-  continues?: AgentLoopBudget,
+  {
+    isCompacting = false,
+    getPermissions,
+    summary,
+    child,
+    continues,
+  }: RunOptions = {},
 ) {
   logger.debug("streamChatResponse called", {
     model: model.model,
@@ -621,6 +618,6 @@ async function runAgentLoop(
 /** The conversation loop. A subagent's calls are their own trace chain. */
 export const streamChatResponse = withTraceChain(
   runAgentLoop,
-  (...args) => args[5] === true,
-  (...args) => args[7]?.preparation !== undefined,
+  (...args) => args[5]?.isCompacting === true,
+  (...args) => args[5]?.summary?.preparation !== undefined,
 );

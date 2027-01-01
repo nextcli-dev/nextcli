@@ -394,7 +394,7 @@ describe("compaction", () => {
 
         expect(sentHistoryLength()).toBeLessThan(withoutTools);
         expect(
-          vi.mocked(streamChatResponse).mock.calls.at(-1)?.[7],
+          vi.mocked(streamChatResponse).mock.calls.at(-1)?.[5]?.summary,
         ).toMatchObject({
           systemMessage: "System prompt",
           tools: [bigTool],
@@ -601,7 +601,7 @@ describe("compaction", () => {
         { systemMessage: "The turn's system message", tools: [] },
       );
 
-      expect(mockStreamResponse.mock.calls.at(-1)?.[7]).toMatchObject({
+      expect(mockStreamResponse.mock.calls.at(-1)?.[5]?.summary).toMatchObject({
         systemMessage: "The turn's system message",
         tools: [],
       });
@@ -621,7 +621,8 @@ describe("compaction", () => {
       );
 
       expect(
-        vi.mocked(streamChatResponse).mock.calls.at(-1)?.[7]?.runBudget,
+        vi.mocked(streamChatResponse).mock.calls.at(-1)?.[5]?.summary
+          ?.runBudget,
       ).toBe(budget);
     });
 

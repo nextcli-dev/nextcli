@@ -290,11 +290,7 @@ export async function executeStreaming({
       llmApi,
       controller,
       streamCallbacks,
-      false,
-      undefined,
-      undefined,
-      undefined,
-      continues,
+      { continues },
     );
   }
 }
