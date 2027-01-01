@@ -362,6 +362,53 @@ describe("a background subagent's report", () => {
     await until(() => expect(requests).toHaveLength(2));
     expect(requests[1].join()).toContain("TOO-LATE");
   });
+
+  it.each([
+    {
+      flag: "--max-session-tokens",
+      limit: { maxSessionTokens: "10000" },
+      used: { tokens: 9_500, cost: 0 },
+    },
+    {
+      flag: "--max-cost",
+      limit: { maxCost: "1" },
+      used: { tokens: 0, cost: 0.95 },
+    },
+  ])(
+    "counts what that message's run used against $flag",
+    async ({ flag, limit, used }) => {
+      configureAgentLoopLimits(limit);
+      const budget = new AgentLoopBudget();
+      await budget.measure(async (record) => record(used));
+
+      startTestSubagent({ budget }).report();
+
+      await until(() => expect(requests).toHaveLength(1));
+      // What is left covers one more call, so it is asked for an answer
+      expect(last(requests[0])).toContain(flag);
+    },
+  );
+
+  it("waits near a limit for the run's other subagents, which keep their calls", async () => {
+    configureAgentLoopLimits({ maxTurns: "3" });
+    const budget = new AgentLoopBudget();
+    budget.nextTurn();
+    const second = startTestSubagent({ toolCallId: "b", budget });
+    const secondRun = new AgentLoopBudget(undefined, true, {
+      parentBudget: budget,
+    });
+
+    // Of the two calls left, one is for the second's answer
+    startTestSubagent({ toolCallId: "a", budget }).report("FIRST");
+    await shows("Report of reader", "FIRST", "Subagents: 1 running");
+    await settled();
+    expect(requests).toEqual([]);
+
+    secondRun.end();
+    second.report("SECOND");
+    await until(() => expect(requests).toHaveLength(1));
+    expect(requests[0].join()).toMatch(/FIRST[^]*SECOND/);
+  });
 });
 
 describe("the panel", () => {
