@@ -244,6 +244,7 @@ const TUIChat: React.FC<TUIChatProps> = ({
     queuedMessages,
     handleTypingChange,
     handleTypeAtPrompt,
+    inTurn,
     handleUserMessage,
     handleInterrupt,
     handleFileAttached,
@@ -483,9 +484,16 @@ const TUIChat: React.FC<TUIChatProps> = ({
           <ScreenContent
             isScreenActive={isScreenActive}
             services={services}
-            handleConfigSelect={handleConfigSelect}
-            handleModelSelect={handleModelSelect}
-            handleSessionSelect={handleSessionSelect}
+            // These go on after their screen is closed
+            handleConfigSelect={(config) =>
+              inTurn(() => handleConfigSelect(config))
+            }
+            handleModelSelect={(model) =>
+              inTurn(() => handleModelSelect(model))
+            }
+            handleSessionSelect={(sessionId) =>
+              inTurn(() => handleSessionSelect(sessionId))
+            }
             handleExportSession={handleExportSession}
             handleReload={handleReload}
             closeCurrentScreen={closeCurrentScreen}

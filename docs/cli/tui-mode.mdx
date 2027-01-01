@@ -50,6 +50,12 @@ Type `/` to see available commands. Run `/help` for the full list.
 
 When you're connected to a remote environment, NextCLI also adds remote-only slash commands such as `/diff` and `/apply`.
 
+## Queued messages
+
+Messages and commands you send while the agent works are queued and run in order once it is done. They show in the chat until then. When a queued command opens a screen, such as `/model` or `/undo`, the ones after it wait until you close that screen. `/jobs` isn't queued: it opens at once.
+
+<kbd>Esc</kbd> stops the current turn and the queue goes on. During a compaction, it also drops the queue.
+
 ## Context window
 
 The status bar shows how full the model's context window is, for example `Context 23% · 46K/200K`: about 46K tokens used in a 200K window. The count covers the system prompt, the tool definitions and the chat history. It's the same estimate `cn` uses to decide when to compact the chat automatically. The bar turns amber at 80% of the compaction threshold.

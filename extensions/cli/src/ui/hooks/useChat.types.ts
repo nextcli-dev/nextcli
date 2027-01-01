@@ -32,8 +32,8 @@ export interface UseChatProps {
   onShowDiff?: (diffContent: string) => void;
   onShowStatusMessage?: (message: string) => void;
   /**
-   * Whether a background subagent's report may start a turn now: not while a
-   * screen is open that changes the conversation
+   * Whether a queued message or a background subagent's report may start a
+   * turn now: not while a screen is open that changes the conversation
    */
   canWake?: boolean;
 }
