@@ -405,16 +405,18 @@ export async function cliContextSnapshot(input: {
   });
 }
 
-export async function nextRequestPrefix(model: ModelConfig): Promise<{
+export async function nextRequestPrefix(
+  model: ModelConfig,
+  headless = !!services.systemMessage.getState().headless,
+): Promise<{
   systemMessage: string;
   tools: ChatCompletionTool[];
 }> {
   const { requestTools } = await import("../stream/streamChatResponse.js");
   const mode = services.toolPermissions.getCurrentMode();
-  const headless = services.systemMessage.getState().headless;
   const [systemMessage, tools] = await Promise.all([
     services.systemMessage.getSystemMessage(mode),
-    requestTools(model, !!headless),
+    requestTools(model, headless),
   ]);
   return { systemMessage, tools };
 }

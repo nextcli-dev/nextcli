@@ -2,11 +2,12 @@ import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import { ModelConfig } from "@nextcli/config-yaml";
 import { useEffect, useRef, useState } from "react";
 
-import { autoCompactThreshold } from "../../compaction.js";
-import { nextRequestPrefix, prefixTokens } from "../../context/snapshot.js";
+import { nextRequestPrefix } from "../../context/snapshot.js";
+import { contextUsage, type ContextUsage } from "../../context/usage.js";
 import type { PermissionMode } from "../../permissions/types.js";
 import { services } from "../../services/index.js";
-import { countChatHistoryTokens } from "../../util/tokenizer.js";
+
+export type { ContextUsage } from "../../context/usage.js";
 
 interface UseContextPercentageProps {
   chatHistory: ChatHistoryItem[];
@@ -14,15 +15,6 @@ interface UseContextPercentageProps {
   mode: PermissionMode;
   isRemoteMode: boolean;
   isStreaming: boolean;
-}
-
-export interface ContextUsage {
-  used: number;
-  window: number;
-  /** Percentage of the window, 0–100 */
-  percentage: number;
-  /** At least 80% of the compaction threshold */
-  nearThreshold: boolean;
 }
 
 /**
@@ -134,25 +126,11 @@ export function useContextPercentage({
 
     const gen = ++generation.current;
     void nextRequestPrefix(model)
-      .then(({ systemMessage, tools }) => {
+      .then((prefix) => {
         if (generation.current !== gen) {
           return;
         }
-        const used =
-          prefixTokens(systemMessage, tools) +
-          countChatHistoryTokens(chatHistory, model);
-        const threshold = autoCompactThreshold(model);
-        const percentage =
-          threshold.contextLimit > 0
-            ? Math.min(100, Math.round((used / threshold.contextLimit) * 100))
-            : 0;
-        setUsage({
-          used,
-          window: threshold.contextLimit,
-          percentage,
-          nearThreshold:
-            threshold.compactionThreshold > 0 && used >= threshold.prepareAt,
-        });
+        setUsage(contextUsage(model, chatHistory, prefix));
       })
       .catch(() => {
         // The bar keeps its last value. The rejection must not go unhandled.

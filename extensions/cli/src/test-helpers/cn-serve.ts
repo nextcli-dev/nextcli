@@ -3,7 +3,7 @@ import * as path from "path";
 
 import { execaNode } from "execa";
 
-import type { BackgroundSubagentView } from "../subagent/background.js";
+import type { ServeSnapshot } from "../session.js";
 
 import { waitForPattern, type CLITestContext } from "./cli-helpers.js";
 
@@ -14,11 +14,13 @@ interface ToolCallState {
 }
 
 /** The parts of GET /state that the e2e tests read */
-export interface ServerState {
-  isProcessing: boolean;
-  pendingPermission: unknown;
-  subagents: BackgroundSubagentView[];
+export interface ServerState extends Omit<ServeSnapshot, "session"> {
   session: {
+    usage: {
+      promptTokens: number;
+      completionTokens: number;
+      totalCost: number;
+    };
     history: {
       message: { role: string; content: unknown };
       toolCallStates?: ToolCallState[];

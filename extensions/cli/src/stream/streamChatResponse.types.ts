@@ -78,6 +78,8 @@ export interface SubagentCall extends SubagentAsk {
 }
 
 export interface StreamCallbacks {
+  /** Foreground compaction, including a failed or interrupted summary. */
+  onCompacting?: (active: boolean) => void;
   onContent?: (content: string) => void;
   onContentComplete?: (content: string) => void;
   onToolStart?: (toolName: string, toolArgs?: any, toolCallId?: string) => void;

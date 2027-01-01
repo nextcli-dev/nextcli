@@ -51,6 +51,7 @@ import type { AgentLoopBudget } from "./agentLoopLimits.js";
 
 interface AutoCompactionCallbacks {
   // For streaming mode
+  onCompacting?: (active: boolean) => void;
   onSystemMessage?: (message: string) => void;
   onContent?: (content: string) => void;
 
@@ -97,6 +98,7 @@ function notifyCompactionStart(
   isHeadless: boolean,
   callbacks?: AutoCompactionCallbacks,
 ) {
+  callbacks?.onCompacting?.(true);
   if (isHeadless) return;
 
   if (callbacks?.onSystemMessage) {
@@ -383,9 +385,8 @@ export async function handleAutoCompaction(
   );
 
   // Notify about compaction start
-  notifyCompactionStart(getAutoCompactMessage(model), isHeadless, callbacks);
-
   try {
+    notifyCompactionStart(getAutoCompactMessage(model), isHeadless, callbacks);
     const compact = (use?: typeof prepared) =>
       compactChatHistory(chatHistory, model, llmApi, {
         callbacks: isHeadless
@@ -455,5 +456,7 @@ export async function handleAutoCompaction(
       wasCompacted: false,
       error: error instanceof Error ? error : new Error(String(error)),
     };
+  } finally {
+    callbacks?.onCompacting?.(false);
   }
 }

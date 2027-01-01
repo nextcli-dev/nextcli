@@ -3,10 +3,16 @@ import * as net from "net";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { toolPermissionManager } from "../permissions/permissionManager.js";
+import { rememberToolApproval } from "../permissions/policyWriter.js";
+import { services } from "../services/index.js";
 import type { StreamCallbacks } from "../stream/streamChatResponse.types.js";
 import { gracefulExit } from "../util/exit.js";
 
 import { serve } from "./serve.js";
+
+vi.mock("../permissions/policyWriter.js", () => ({
+  rememberToolApproval: vi.fn(),
+}));
 
 // The real server and permission manager. Only the turn is scripted: two
 // subagents ask at the same time.
@@ -118,6 +124,7 @@ describe("cn serve with two calls waiting for approval", () => {
     const [first, second] = state.pendingPermissions;
     expect(first).toMatchObject({
       toolArgs: { command: "npm test" },
+      hasDynamicEvaluation: true,
       subagent: { name: "first" },
     });
     expect(second).toMatchObject({
@@ -157,5 +164,97 @@ describe("cn serve with two calls waiting for approval", () => {
       pendingPermissions: [],
     });
     await until(() => expect(answers).toEqual({ first: false, second: false }));
+  });
+
+  it("rejects invalid decisions and empty messages without consuming the pending call", async () => {
+    const {
+      pendingPermission: { requestId },
+    } = await startTurn();
+    for (const decision of [
+      { approved: "false" },
+      { approved: true, stopStream: true },
+      { approved: false, remember: true },
+      { approved: true, remember: "yes" },
+      { approved: false, stopStream: 1 },
+    ]) {
+      expect(
+        (await post("/permission", { requestId, ...decision })).status,
+      ).toBe(400);
+    }
+    expect((await post("/message", { message: "" })).status).toBe(400);
+    expect(await getState()).toMatchObject({
+      isProcessing: true,
+      pendingPermission: { requestId },
+      messageQueueLength: 0,
+    });
+    await post("/pause");
+    await until(() => expect(answers).toEqual({ first: false, second: false }));
+  });
+
+  it("rejects and pauses in one decision, withdrawing the sibling request", async () => {
+    const {
+      pendingPermission: { requestId },
+    } = await startTurn();
+    expect(
+      await post("/permission", {
+        requestId,
+        approved: false,
+        stopStream: true,
+      }),
+    ).toEqual({
+      status: 200,
+      body: { success: true, approved: false },
+    });
+    expect(await getState()).toMatchObject({
+      isProcessing: false,
+      pendingPermissions: [],
+    });
+    await until(() => expect(answers).toEqual({ first: false, second: false }));
+  });
+
+  it("remembers only the server's call and rechecks other pending calls", async () => {
+    const reload = vi
+      .spyOn(services.toolPermissions, "reloadPermissions")
+      .mockResolvedValue();
+    const recheck = vi.spyOn(toolPermissionManager, "approveAllowed");
+    vi.mocked(rememberToolApproval).mockResolvedValueOnce(["Bash(npm test*)"]);
+    const {
+      pendingPermissions: [first, second],
+    } = await startTurn();
+    const decision = {
+      requestId: first.requestId,
+      approved: true,
+      remember: true,
+      toolName: "Write",
+    };
+    expect((await post("/permission", decision)).body).toEqual({
+      success: true,
+      approved: true,
+      remembered: true,
+    });
+    expect(rememberToolApproval).toHaveBeenCalledWith(
+      "Bash",
+      { command: "npm test" },
+      services.toolPermissions.getPermissions(),
+    );
+    expect(reload).toHaveBeenCalledOnce();
+    expect(recheck).toHaveBeenCalledOnce();
+    expect((await post("/permission", decision)).status).toBe(400);
+    expect(rememberToolApproval).toHaveBeenCalledOnce();
+
+    // The policy writer may decline to save a rule. Approval still applies once.
+    vi.mocked(rememberToolApproval).mockResolvedValueOnce(undefined);
+    expect(
+      (await post("/permission", { ...decision, requestId: second.requestId }))
+        .body,
+    ).toEqual({
+      success: true,
+      approved: true,
+      remembered: false,
+    });
+    expect(reload).toHaveBeenCalledOnce();
+    await until(() => expect(answers).toEqual({ first: true, second: true }));
+    reload.mockRestore();
+    recheck.mockRestore();
   });
 });

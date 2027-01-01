@@ -11,6 +11,8 @@ import {
   StreamCallbacks,
   type SubagentAsk,
 } from "../stream/streamChatResponse.types.js";
+import { ALL_BUILT_IN_TOOLS } from "../tools/allBuiltIns.js";
+import type { ToolCallPreview } from "../tools/types.js";
 import { logger } from "../util/logger.js";
 
 /**
@@ -61,6 +63,9 @@ export async function streamChatResponseWithInterruption(
 
   // Create callbacks to capture tool events
   const callbacks: StreamCallbacks = {
+    onCompacting(active) {
+      state.isCompacting = active;
+    },
     onContent: (_: string) => {
       // onContent is empty - doesn't update history during streaming
       // This is just for real-time display purposes
@@ -85,15 +90,23 @@ export async function streamChatResponseWithInterruption(
       toolName: string,
       toolArgs: any,
       requestId: string,
-      toolCallPreview?: any[],
+      toolCallPreview?: ToolCallPreview[],
       subagent?: SubagentAsk,
     ) => {
+      const tool = ALL_BUILT_IN_TOOLS.find(
+        (candidate) => candidate.name === toolName,
+      );
       state.pendingPermissions.push({
         toolName,
         toolArgs,
         requestId,
         timestamp: Date.now(),
         toolCallPreview,
+        hasDynamicEvaluation: !!(
+          tool &&
+          "evaluateToolCallPolicy" in tool &&
+          tool.evaluateToolCallPolicy
+        ),
         ...(subagent && { subagent }),
       });
 
@@ -146,10 +159,11 @@ export async function streamChatResponseWithInterruption(
 
 export interface PendingPermission {
   toolName: string;
-  toolArgs: any;
+  toolArgs: unknown;
   requestId: string;
   timestamp: number;
-  toolCallPreview?: any[];
+  toolCallPreview?: ToolCallPreview[];
+  hasDynamicEvaluation: boolean;
   /** The subagent that asks, when it isn't the main session */
   subagent?: SubagentAsk;
 }
@@ -159,6 +173,7 @@ export interface ServerState {
   config: any;
   model: any;
   isProcessing: boolean;
+  isCompacting: boolean;
   lastActivity: number;
   currentAbortController: AbortController | null;
   serverRunning: boolean;
