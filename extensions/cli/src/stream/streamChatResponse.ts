@@ -587,9 +587,9 @@ async function runAgentLoop(
         )
       ).chatHistory;
 
-      // Stop unless tools ran, a background subagent has yet to report or a
-      // missing answer is asked for. A subagent's answer is its report: the
-      // main session waits for it.
+      // Stop unless tools ran, the run waits for a background subagent's
+      // report or a missing answer is asked for. A subagent's answer is its
+      // report: the main session waits for it.
       const next = await continueRun(
         run,
         { shouldContinue, content, chatHistory },

@@ -365,7 +365,10 @@ export class AgentLoopBudget {
   private readonly ledger: UsageLedger;
   /** Whose limits its calls are paid from: a compaction's run, or itself */
   private readonly payer: AgentLoopBudget;
-  /** The run's model calls so far; a subagent's count with its parent's */
+  /**
+   * The run's model calls so far; a subagent's count with its parent's, a
+   * wake-up's with its run's
+   */
   private readonly calls: { count: number };
   /** The run's subagents that still have to make their final call */
   private readonly unanswered: Set<AgentLoopBudget>;
