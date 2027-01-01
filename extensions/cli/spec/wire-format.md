@@ -196,6 +196,6 @@ Messages in the chat history can have different types:
 
 ## Security Considerations
 
-- Server binds to `127.0.0.1` (localhost only)
-- No authentication implemented (local use only)
+- Server binds to `127.0.0.1` (localhost only). `--host <address>` binds it to another address, with a warning when other machines may reach it
+- No authentication implemented: anyone who can connect can send messages and approve tool calls
 - File system access through tool execution

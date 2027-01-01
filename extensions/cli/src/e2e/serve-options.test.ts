@@ -21,7 +21,8 @@ describe("E2E: options cn serve refuses", () => {
 version: 1.0.0
 schema: v1
 models:
-  - model: gpt-4
+  - name: gpt-4
+    model: gpt-4
     provider: openai
     apiKey: test-key
     roles:
@@ -62,6 +63,20 @@ models:
     expect(result.stderr + result.stdout).toContain(
       `--id "sessions" can't name a session`,
     );
+  });
+
+  it("says why it can't listen on an address this machine doesn't have", async () => {
+    const result = await runCLI(context, {
+      // Reserved for documentation (RFC 5737)
+      args: ["serve", "--host", "192.0.2.1", "--config", context.configPath],
+      env: { OPENAI_API_KEY: "test-key" },
+      expectError: true,
+      timeout: 15000,
+    });
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain("Can't listen on 192.0.2.1:8000");
+    expect(result.stdout).not.toContain("Server started");
   });
 
   it.each([

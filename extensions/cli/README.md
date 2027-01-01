@@ -178,7 +178,7 @@ cn ls --json
 - `cn trust [folder]`: Trust a folder (default: this one), so its `.env` and `.continue/.env` load
 - `cn untrust [folder]`: Stop trusting a folder, even if a parent folder is trusted
 - `cn cleanup`: Delete the codebase index and @docs data that older versions left in `~/.continue/index`
-- `cn serve`: Start HTTP server mode
+- `cn serve`: Start HTTP server mode. It listens on `127.0.0.1`, so only this machine can connect. `--host 0.0.0.0` opens it to others, for example in a container: the server has no authentication, so anyone who can reach it can give the agent tasks and approve its tool calls
 
 ### Session Listing (`cn ls`)
 
