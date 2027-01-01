@@ -1,30 +1,56 @@
-# HTTP wire protocol: `cn serve`
+# HTTP Wire Protocol: `cn serve`
+
+This document describes the HTTP protocol used by `cn serve` and its clients.
 
 ## Overview
 
-`cn serve` runs one agent session. It listens on `http://127.0.0.1:8000` by default (`--host`, `--port`). There is **no authentication**. Anyone who can connect can read the conversation and diff, give the agent tasks, approve calls and save permission rules on this machine. Keep the server on a trusted, private interface.
+The protocol uses a polling-based REST API where:
 
-Send JSON with `Content-Type: application/json`. Poll `GET /state` for changes. See [Protocol Flow](#protocol-flow) for a typical client session.
+- The server (`cn serve`) runs an Express HTTP server on `127.0.0.1:8000` by default (`--host`, `--port`)
+- Clients poll `GET /state` for state snapshots (the legacy client polls every 500 ms)
+- All communication uses JSON payloads (`Content-Type: application/json`)
 
 ## Endpoints
 
 ### `GET /state`
 
-Returns a snapshot, not a token stream. Render the latest `session.history` rather than appending each response. Entries contain `message`, `contextItems` and, when present, `toolCallStates`. System messages are omitted. See [`ServeSnapshot`](../src/session.ts) and [`PendingPermission`](../src/commands/serve.helpers.ts).
+Returns a snapshot of the current session, status, pending approvals and background subagents.
 
-Example (abridged):
+**Response:**
 
 ```json
 {
   "session": {
-    "sessionId": "example",
-    "title": "Example",
-    "workspaceDirectory": "/work/project",
-    "history": [],
-    "usage": { "totalCost": 0, "promptTokens": 0, "completionTokens": 0 }
+    "sessionId": "string",
+    "title": "string",
+    "workspaceDirectory": "string",
+    "history": [
+      {
+        "message": { "role": "user | assistant", "content": "string" },
+        "contextItems": [],
+        "toolCallStates": [
+          {
+            "toolCallId": "string",
+            "toolCall": {
+              "id": "string",
+              "type": "function",
+              "function": { "name": "string", "arguments": "string" }
+            },
+            "status": "generating | generated | calling | errored | done | canceled",
+            "parsedArgs": {},
+            "output": [{ "content": "string" }]
+          }
+        ]
+      }
+    ],
+    "usage": {
+      "totalCost": 0,
+      "promptTokens": 0,
+      "completionTokens": 0
+    }
   },
-  "mode": "normal",
-  "modelTitle": "My model",
+  "mode": "normal | plan | auto",
+  "modelTitle": "string",
   "isProcessing": false,
   "isCompacting": false,
   "context": {
@@ -40,120 +66,249 @@ Example (abridged):
 }
 ```
 
-`mode` is the server's permission mode (`normal`, `plan`, `auto`). `isCompacting` tracks foreground compaction. `context` is the same token estimate as the terminal status bar, or `null` while unavailable. `session.usage` gives cumulative session counts and cost in USD.
+- `session.history` is the full display history without system messages; render the latest snapshot instead of appending.
+- `session.usage.totalCost` is in US dollars.
+- `context` is the same token estimate as the terminal status bar, or `null` until computed.
+- `isCompacting` is `true` during foreground compaction.
 
-`pendingPermissions` lists the calls waiting for approval, oldest first. `pendingPermission` is the first one or `null`. Each has `requestId`, `toolName`, `toolArgs`, `timestamp` (epoch milliseconds), `hasDynamicEvaluation` (the tool evaluates policy per call), and optionally `toolCallPreview` and `subagent`. Use the request ID shown to the person, never an index in the queue.
-
-`subagents` lists background subagents that are running or whose reports the main agent hasn't read. Each has `id`, `name`, `task`, `state` (`running`, `reported` or `stopped`), `toolCallId`, `startedAt` (epoch milliseconds), `progress` and `cost` (USD). Match an approval to the subagent by `subagent.toolCallId`.
-
-`isProcessing` refers only to the main agent. A background report can start a turn without a message. Wait for the main agent to be idle, the queue empty and `subagents` empty for a final answer. If only `reported` or `stopped` entries remain while idle, their reports can be waiting for the next message after a pause, a stop or a run limit.
-
-### `POST /message`
-
-Send a nonempty string as `{"message":"Review this change"}`. Replies with `{"queued":true,"position":1}` (position is one-based). The server processes messages in order. Empty messages return HTTP 400. Slash commands here are literal prompt text, including `/exit`.
-
-### `POST /permission`
-
-Answer a pending call with `{"requestId":"tool-request-1","approved":true}`. The response is `{"success":true,"approved":true}` for approval, or `approved: false` for rejection. Unknown or expired requests, non-boolean decisions and conflicting flags return HTTP 400.
-
-- `remember: true` with approval asks the server to save a rule for the pending call in its `permissions.yaml`, reload the rules and reconsider other pending calls. The response includes `remembered`. If false, this call was still approved; the rule could not be saved or activated.
-- `stopStream: true` with rejection also pauses the main turn. Rejecting a background subagent's call never pauses an unrelated main turn.
-
-### `POST /pause`
-
-Stop the current main turn and withdraw its pending calls. Background subagents and their pending calls remain. Returns `success: true` when a turn was paused or `success: false` if the main agent was idle. Both responses include `message`.
-
-### `POST /subagents/:id/stop`
-
-Stop one background subagent. Returns `{"success":true}` or HTTP 404 with `error` if it isn't running. The main agent receives its report with the next message.
-
-### `GET /diff`
-
-Returns `{"diff":"..."}` against the main branch, or an empty diff and `error` if the repository or base isn't available (404) or the command fails (500).
-
-### `POST /exit`
-
-Replies with `{"success":true,"message":"Server shutting down"}` and stops the server, including its background subagents. Simply disconnecting a client does not shut it down.
-
-## Message Types
-
-Read `message.role` on each entry in `session.history`. The server does not send a separate `messageType` event for each tool update.
-
-- **User and assistant messages:** Render `message.content`. An assistant entry can also contain one or more `toolCallStates`, even when its text is empty.
-- **Tool calls:** Match each call across snapshots by `toolCallId`. Its `status` can be `generating`, `generated`, `calling`, `done`, `errored` or `canceled`. When present, `output` contains progress or results. Use `pendingPermissions`, not the tool status, to decide when to ask for approval.
-- **System messages:** The server keeps these out of the history returned by `GET /state`.
-
-For example, a running call can appear on an assistant entry like this (abridged):
+`pendingPermissions` lists tool calls waiting for approval, oldest first (`pendingPermission` is the first entry or `null`):
 
 ```json
 {
-  "message": { "role": "assistant", "content": "" },
-  "contextItems": [],
-  "toolCallStates": [
+  "pendingPermissions": [
     {
-      "toolCallId": "call_1",
-      "toolCall": { "function": { "name": "Bash" } },
-      "parsedArgs": { "command": "npm test" },
-      "status": "calling"
+      "requestId": "tool-request-1",
+      "toolName": "Bash",
+      "toolArgs": { "command": "npm test" },
+      "timestamp": 1700000000000,
+      "hasDynamicEvaluation": true,
+      "toolCallPreview": [],
+      "subagent": {
+        "name": "string",
+        "toolCallId": "string",
+        "task": "string",
+        "background": true
+      }
     }
   ]
 }
 ```
 
+- `timestamp` is in milliseconds since the epoch.
+- `hasDynamicEvaluation` is `true` when the tool evaluates policy per call.
+- `toolCallPreview` and `subagent` are optional. Always answer with `requestId`, not a queue index.
+
+`subagents` lists background subagents that are running, or whose report the main agent hasn't read:
+
+```json
+{
+  "subagents": [
+    {
+      "id": "subagent_1",
+      "name": "string",
+      "task": "string",
+      "state": "running | reported | stopped",
+      "toolCallId": "string",
+      "startedAt": 1700000000000,
+      "progress": "string",
+      "cost": 0
+    }
+  ]
+}
+```
+
+- `toolCallId` matches the `Subagent` tool call and `subagent.toolCallId` in `pendingPermissions`.
+- `startedAt` is in milliseconds since the epoch, `cost` in US dollars.
+- `isProcessing` refers only to the main agent. It turns `true` again when a background report starts a turn without a `POST /message`.
+- The answer is final once `isProcessing` is `false`, `messageQueueLength` is `0` and `subagents` is empty. When only `reported` or `stopped` entries remain while idle, their reports wait for the next `POST /message` (after a pause, a stop or a run limit).
+
+### `POST /message`
+
+Queues a user message for sequential processing without interrupting the current turn.
+
+**Request Body:**
+
+```json
+{
+  "message": "string"
+}
+```
+
+**Response:**
+
+```json
+{
+  "queued": true,
+  "position": 1
+}
+```
+
+**Notes:**
+
+- Empty or non-string `message` returns `400` with `error`.
+- Slash commands (including `/exit`) are sent as literal prompt text.
+
+### `POST /permission`
+
+Approves or rejects a pending tool call.
+
+**Request Body:**
+
+```json
+{
+  "requestId": "tool-request-1",
+  "approved": true,
+  "remember": false,
+  "stopStream": false
+}
+```
+
+**Response:**
+
+```json
+{
+  "success": true,
+  "approved": true,
+  "remembered": true
+}
+```
+
+**Options & Errors:**
+
+- `remember` (optional, approval only): asks the server to save an allow rule for the pending call in `~/.continue/permissions.yaml`, reload rules and reconsider other pending calls. `remembered` is only included when `remember` is `true`; if `false`, the call is still approved once.
+- `stopStream` (optional, rejection only): also pauses the main turn. Rejecting a background subagent's call never pauses the main turn.
+- Unknown or expired `requestId`, non-boolean flags, or conflicting flags (`remember: true` with `approved: false`, or `stopStream: true` with `approved: true`) return `400` with `error`.
+
+### `POST /pause`
+
+Stops the current main turn and withdraws its pending permission requests. Background subagents and their pending requests keep running.
+
+**Response:**
+
+```json
+{
+  "success": true,
+  "message": "Agent run paused"
+}
+```
+
+Returns `success: false` with `"No active processing to pause"` if the main agent is idle.
+
+### `POST /subagents/:id/stop`
+
+Stops a running background subagent. The main agent receives its report with the next message.
+
+**Response:** `{ "success": true }`, or `404` with `error` if no running subagent has that ID.
+
+### `GET /diff`
+
+Returns the git diff between the current branch and the main branch.
+
+**Response (Success):**
+
+```json
+{
+  "diff": "string"
+}
+```
+
+**Response (Error):**
+
+- `404`: `{ "error": "...", "diff": "" }` — not in a git repository or main branch doesn't exist
+- `500`: `{ "error": "...", "diff": "" }` — git command failed
+
+### `POST /exit`
+
+Gracefully shuts down the server and stops any background subagents.
+
+**Response:**
+
+```json
+{
+  "success": true,
+  "message": "Server shutting down"
+}
+```
+
+## Message Types
+
+Entries in `session.history` are `ChatHistoryItem` objects identified by `message.role`:
+
+- **User messages** (`role: "user"`): user prompt text in `message.content`
+- **Assistant messages** (`role: "assistant"`): model response text in `message.content` and optional `toolCallStates`
+- **Tool calls** (`toolCallStates[]`): tracked on the assistant entry by `toolCallId`, with `status` set to:
+  - `generating`: tool arguments are streaming
+  - `generated`: tool call is ready (waiting for approval or execution)
+  - `calling`: tool is running
+  - `done`: tool completed
+  - `errored`: tool failed
+  - `canceled`: tool was canceled
+- **System messages** (`role: "system"`): omitted from `GET /state`
+
 ## Protocol Flow
 
-1. Fetch `GET /state` to display the current session. Keep polling while connected. The legacy client polls every 500 ms, but the protocol does not require that interval.
-2. Send `POST /message` with `{"message":"Run the tests"}`. The response confirms the queue position, not completion.
-3. Refresh the display from each snapshot. A tool can change status or produce output without adding a history entry.
-4. If a call needs approval, show the pending request and send its `requestId` to `POST /permission` with the user's decision. For example, `{"requestId":"tool-request-1","approved":true}` approves it once.
-5. To interrupt the main turn, send `POST /pause`. Continue polling for background work and pending approvals.
-6. To disconnect, stop polling. To shut down the server for all clients, send `POST /exit`.
+1. **Client starts**: Polls `GET /state` to render the current session
+2. **User sends message**: Client posts to `POST /message`
+3. **Server queues message**: Returns the queue position and starts processing if idle
+4. **Server updates state**: Progress, tool states and approvals appear in `GET /state`
+5. **Tool approval**: Client shows `pendingPermissions` and posts decisions to `POST /permission`
+6. **Interruption**: Client sends `POST /pause` to stop the main turn
+7. **Exit**: Client disconnects by stopping polling, or sends `POST /exit` to shut down the server
 
 ## Implementation Files
 
 ### Server Implementation
 
-- [serve.ts](../src/commands/serve.ts): HTTP routes, session state, startup and shutdown.
-- [serve.turns.ts](../src/commands/serve.turns.ts): queued messages and background reports.
-- [serve.helpers.ts](../src/commands/serve.helpers.ts): stream callbacks, compaction state and permission requests.
-- [serve.permission.ts](../src/commands/serve.permission.ts): decisions, saved rules and rejection with pause.
-- [serve.context.ts](../src/commands/serve.context.ts): cached context estimates for polling.
-- [ChatHistoryService.ts](../src/services/ChatHistoryService.ts): history entries, tool status and output.
+- **Main server**: [`src/commands/serve.ts`](../src/commands/serve.ts) — Express routes, startup and shutdown
+- **Turn loop**: [`src/commands/serve.turns.ts`](../src/commands/serve.turns.ts) — queued messages and background reports
+- **Stream helpers**: [`src/commands/serve.helpers.ts`](../src/commands/serve.helpers.ts) — callbacks, compaction state and permission requests
+- **Permissions**: [`src/commands/serve.permission.ts`](../src/commands/serve.permission.ts) — `POST /permission` validation and rule saving
+- **Context cache**: [`src/commands/serve.context.ts`](../src/commands/serve.context.ts) — cached context estimate for polling
+- **History state**: [`src/services/ChatHistoryService.ts`](../src/services/ChatHistoryService.ts) — history entries and tool call states
 
 ### Client Implementation
 
-The [legacy remote chat helpers](../src/ui/hooks/useChat.remote.helpers.ts) show how a client polls and refreshes history. Use the endpoint descriptions above for the current protocol.
+- **Legacy remote chat helpers**: [`src/ui/hooks/useChat.remote.helpers.ts`](../src/ui/hooks/useChat.remote.helpers.ts) — state polling and history refresh
 
 ### Type Definitions
 
-- [session.ts](../src/session.ts): `ServeSnapshot`, the response to `GET /state`.
-- [serve.helpers.ts](../src/commands/serve.helpers.ts): `ServerState` (internal) and `PendingPermission`.
-- [Chat contracts](../../../packages/chat-contracts/src/index.ts): `ChatHistoryItem`, `ToolCallState` and `ToolStatus`.
+- **State snapshot**: [`src/session.ts`](../src/session.ts) — `StateSnapshot` and `ServeSnapshot`
+- **Server state**: [`src/commands/serve.helpers.ts`](../src/commands/serve.helpers.ts) — `ServerState` and `PendingPermission`
+- **History types**: [`packages/chat-contracts/src/index.ts`](../../../packages/chat-contracts/src/index.ts) — `ChatHistoryItem`, `ToolCallState` and `ToolStatus`
 
 ### Testing
 
-The [test client](../src/test-helpers/cn-serve.ts) polls a running server. See the [pause test](../src/e2e/serve-pause.test.ts), [permission tests](../src/commands/serve.permissions.test.ts) and [background subagent tests](../src/commands/serve.subagents.test.ts) for complete exchanges. The [mock remote server](../src/ui/__tests__/mockRemoteServer.ts) is a fixture for the legacy UI.
+- **Test client**: [`src/test-helpers/cn-serve.ts`](../src/test-helpers/cn-serve.ts) — polling helper used by e2e tests
+- **Serve tests**: [`src/commands/serve.permissions.test.ts`](../src/commands/serve.permissions.test.ts), [`src/commands/serve.subagents.test.ts`](../src/commands/serve.subagents.test.ts), [`src/e2e/serve-pause.test.ts`](../src/e2e/serve-pause.test.ts)
+- **Legacy mock server**: [`src/ui/__tests__/mockRemoteServer.ts`](../src/ui/__tests__/mockRemoteServer.ts) — fixture for legacy remote UI tests
 
 ## Features
 
 ### Message Queueing
 
-Sending another message queues it without interrupting the current turn. `position` is the message's place when accepted; `messageQueueLength` is the number still waiting at the time of a poll.
+- Messages are queued and processed one at a time
+- `POST /message` returns the queue `position` (1-based) without interrupting the active turn
+- Use `POST /pause` to interrupt the current turn
 
 ### Streaming Support
 
-`GET /state` returns snapshots, not a stream of tokens. A client may see intermediate tool output or miss a short-lived status between polls. `isProcessing` indicates an active main turn, including time spent waiting for approval.
+- `GET /state` returns full snapshots rather than a token stream
+- `isProcessing` is `true` while the main turn is active (including while waiting for approval)
+- Tool calls update their `status` and `output` in place on the assistant entry
 
 ### Auto-shutdown
 
-The server exits after `--timeout` seconds of inactivity (default 300) unless the main agent or a background subagent is running. Each `GET /state` resets the inactivity timer.
+- Server shuts down after inactivity timeout (default: 300 seconds, configurable via `--timeout`)
+- Every request, including `GET /state`, resets the inactivity timer
+- Does not shut down while the main agent or a background subagent is running
 
 ### Error Handling
 
-Check the HTTP status before using a response. For example, an expired permission request returns HTTP 400. Refresh `GET /state` before prompting again; another client may have answered the request or the turn may have stopped.
+- Endpoints return standard HTTP status codes (`400`, `404`, `500`) with an `error` message
+- Refresh `GET /state` after a `400` on `POST /permission` in case another client answered or the turn stopped
 
 ## Security Considerations
 
-The default `127.0.0.1` binding limits connections to this machine. `--host 0.0.0.0` listens on all IPv4 interfaces. The server warns when it binds to a non-loopback address, but it does not authenticate clients.
-
-Anyone who can connect can approve tools that read or change files on the server. With `remember: true`, a client can also save allow rules in `~/.continue/permissions.yaml` on the server (`CONTINUE_GLOBAL_DIR` moves this directory). Those rules can affect future sessions even after the server shuts down.
+- Server binds to `127.0.0.1` by default; `--host <address>` binds elsewhere and prints a warning when other machines may reach it
+- No authentication: anyone who can connect can read history and diffs, send tasks, approve tool calls and save allow rules in `~/.continue/permissions.yaml` (`CONTINUE_GLOBAL_DIR` overrides the directory) for future sessions
+- File system and shell access through tool execution
