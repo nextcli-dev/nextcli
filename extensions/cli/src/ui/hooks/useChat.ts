@@ -588,9 +588,10 @@ export function useChat({
     isQueuedMessage: boolean = false,
     baseHistory?: ChatHistoryItem[],
   ) => {
-    // Use baseHistory if provided (e.g., when editing a message),
-    // otherwise use current chatHistory
-    const currentHistory = baseHistory ?? chatHistory;
+    // Use baseHistory if provided (e.g., when editing a message), otherwise
+    // the service's history: a queued message runs in the render that started
+    // the turn before it, whose chatHistory doesn't have that turn
+    const currentHistory = baseHistory ?? services.chatHistory.getHistory();
     // Handle special commands
     const handled = await handleSpecialCommands({
       message,
