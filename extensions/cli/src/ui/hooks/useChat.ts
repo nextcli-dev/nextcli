@@ -18,7 +18,11 @@ import { handleSlashCommands } from "../../slashCommands.js";
 import type { AgentLoopBudget } from "../../stream/agentLoopLimits.js";
 import { addReports } from "../../stream/backgroundReports.js";
 import { messageQueue, QueuedMessage } from "../../stream/messageQueue.js";
-import { dropSubagents, runningSubagents } from "../../subagent/background.js";
+import {
+  backgroundSubagents,
+  dropSubagents,
+  runningSubagents,
+} from "../../subagent/background.js";
 import { telemetryService } from "../../telemetry/telemetryService.js";
 import {
   applyRedo,
@@ -592,29 +596,36 @@ export function useChat({
     }
   };
 
-  const handleRestore = async (
+  // As a turn, so no report starts one while the files are put back
+  const handleRestore = (
     plan: Parameters<typeof applyUndo>[1],
     mode: RestoreMode,
-  ) => {
-    try {
-      const result = await applyUndo(
-        services.chatHistory.getHistory(),
-        plan,
-        mode,
-      );
-      if (result.history) {
-        setQueuedMessages([]);
-        dropSubagentsOf(
-          services.chatHistory.getHistory().slice(plan.fromIndex),
+  ) =>
+    inTurn(async () => {
+      try {
+        const result = await applyUndo(
+          services.chatHistory.getHistory(),
+          plan,
+          mode,
         );
-        setChatHistory(result.history);
-        onRefreshStatic?.();
+        if (result.history) {
+          setQueuedMessages([]);
+          setChatHistory(result.history);
+          onRefreshStatic?.();
+        }
+        // None runs, but a report nobody read yet may tell of work that is
+        // undone now. The model is told at the next message that it won't come.
+        const unread = backgroundSubagents().length;
+        dropSubagents();
+        const dropped =
+          unread > 0
+            ? ` ${unread} unread subagent ${unread === 1 ? "report was" : "reports were"} dropped.`
+            : "";
+        showSystemMessage(result.message + dropped);
+      } catch (error) {
+        showSystemMessage(`Undo failed: ${formatError(error)}`);
       }
-      showSystemMessage(result.message);
-    } catch (error) {
-      showSystemMessage(`Undo failed: ${formatError(error)}`);
-    }
-  };
+    });
 
   const convertMessageContentToString = (content: any): string => {
     if (typeof content === "string") {

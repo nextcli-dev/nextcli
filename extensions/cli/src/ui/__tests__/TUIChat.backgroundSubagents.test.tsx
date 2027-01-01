@@ -1,9 +1,17 @@
+import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import type { BaseLlmApi } from "@nextcli/openai-adapters";
+import { subagentStarted } from "@nextcli/subagent";
 import { render } from "ink-testing-library";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -79,6 +87,7 @@ vi.mock("../../conversion/chatTitle.js", () => ({
 const ENTER = "\r";
 const ESCAPE = "\u001b";
 const TAB = "\t";
+const DOWN = "\u001b[B";
 const BACKSPACE = "\u007f";
 
 /** What each request sent, as the texts of its messages */
@@ -700,5 +709,95 @@ describe("/undo and /redo", () => {
       "A background subagent is still running and may change files",
       `then ${command}.`,
     );
+  });
+
+  describe("with a report nobody read", () => {
+    let base: string;
+    let written: string;
+    let subagent: ReturnType<typeof startTestSubagent>;
+    let releaseTurn: () => void;
+
+    beforeEach(async () => {
+      // .native expands Windows short names (RUNNER~1) like the snapshots do
+      base = realpathSync.native(
+        mkdtempSync(path.join(tmpdir(), "cn-undo-report-")),
+      );
+      const root = path.join(base, "repo");
+      written = path.join(root, "written.txt");
+      execFileSync("git", ["init", "-q", root]);
+      await services.snapshot.initialize({
+        enabled: true,
+        cwd: root,
+        storeRoot: path.join(base, "store"),
+      });
+      await services.snapshot.settled();
+
+      releaseTurn = holdAnswerTo("Go");
+      await send("Go");
+      await until(() => expect(requests).toHaveLength(1));
+      subagent = startTestSubagent({ toolCallId: "call_1" });
+    });
+    afterEach(async () => {
+      await services.snapshot.initialize({ enabled: false });
+      rmSync(base, { recursive: true, force: true });
+    });
+
+    const restoreCodeOnly = async () => {
+      // What the subagent wrote last is among the files
+      await shows("Restore code only", "written.txt");
+      await press(DOWN);
+      await press(ENTER);
+      await shows("deleted 1 file", "1 unread subagent report was dropped");
+      expect(existsSync(written)).toBe(false);
+    };
+
+    it("drops it, and tells the model that it won't come", async () => {
+      await press(ESCAPE);
+      await shows("Interrupted by user");
+      // The step with its call, as the loop stores it
+      services.chatHistory.addAssistantMessage("", [
+        {
+          id: "call_1",
+          name: "Subagent",
+          arguments: { subagent_name: "reader", description: "Read" },
+        },
+      ]);
+      services.chatHistory.addToolResult(
+        "call_1",
+        subagentStarted({ id: subagent.id, name: "reader", task: "Read" }),
+      );
+      await type("/undo");
+      await shows("/undo");
+
+      writeFileSync(written, "by the subagent");
+      subagent.report("WROTE-IT");
+      await press(ENTER);
+      await restoreCodeOnly();
+
+      await send("Next");
+      await until(() => expect(requests).toHaveLength(2));
+      expect(requests[1].join()).not.toContain("WROTE-IT");
+      expect(requests[1].at(-2)).toContain(`- ${subagent.id} (reader): Read`);
+      expect(requests[1].at(-1)).toBe("Next");
+    });
+
+    it("starts no turn for it while the files are put back", async () => {
+      releaseTurn();
+      await answered(1);
+      const escaped = once(escapeEvents, "user-escape");
+      await press(ESCAPE);
+      await escaped;
+      await press(ESCAPE);
+      await shows("Enter to edit");
+
+      writeFileSync(written, "by the subagent");
+      subagent.report();
+      await until(() => expect(runningSubagents()).toEqual([]));
+      await press("r");
+      await restoreCodeOnly();
+
+      await settled();
+      expect(requests).toHaveLength(1);
+    });
   });
 });

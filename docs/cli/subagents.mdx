@@ -134,7 +134,7 @@ Background subagents go on when the turn ends. A panel above the input shows wha
 - <kbd>Esc</kbd> stops the main agent's turn and leaves background subagents running. Their reports then wait for your next message.
 - `/jobs` lists them, also during a turn. <kbd>Enter</kbd> shows one's work, <kbd>x</kbd> there stops it, and <kbd>a</kbd> in the list stops all of them. A subagent you stop doesn't start a turn.
 - A call that needs approval waits in the panel while you type, so your keys never answer it. At its prompt, <kbd>Esc</kbd> refuses that call only, and the subagent goes on without it.
-- `/undo` and `/redo` wait until no subagent runs. What a subagent writes after its turn ended is undone with the newest turn at that time.
+- `/undo` and `/redo` wait until no subagent runs. What a subagent writes after its turn ended is undone with the newest turn at that time. Undoing also drops reports the main agent hasn't read, since they may describe work that is undone now. It is told that they won't come.
 
 `/clear`, `/resume` and exiting stop them, and so does editing the message that started them or an earlier one. Their transcripts are saved. When you resume a session whose subagents were stopped that way, the main agent is told which reports won't come.
 

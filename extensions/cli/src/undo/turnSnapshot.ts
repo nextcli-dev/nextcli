@@ -23,6 +23,8 @@ function lastUserIndex(history: readonly ChatHistoryItem[]): number {
 
 /** A turn that ended while background subagents, which may write files, ran */
 let unfinished: OpenTurn | undefined;
+/** Stores that turn's end again, once the last of them has ended */
+let storingLateEnd: Promise<void> = Promise.resolve();
 
 export async function beginTurnSnapshot(): Promise<OpenTurn | undefined> {
   if (unfinished) {
@@ -86,15 +88,27 @@ export async function finishTurnSnapshot(turn: OpenTurn): Promise<void> {
     return;
   }
   unfinished = turn;
-  const ended = subagentsEnded();
-  await storeTurnEnd(turn);
-  void ended.then(async () => {
+  const stored = storeTurnEnd(turn);
+  storingLateEnd = Promise.all([stored, subagentsEnded()]).then(async () => {
     // A turn that began meanwhile stored this one's end
     if (unfinished === turn) {
       unfinished = undefined;
       await finishTurnSnapshot(turn);
     }
   });
+  await stored;
+}
+
+/**
+ * What undoing the turns from a message on would do, once the files that
+ * background subagents wrote last are part of their turn
+ */
+export async function planUndo(fromIndex: number): Promise<UndoPlan> {
+  await storingLateEnd;
+  return services.snapshot.planUndo(
+    services.chatHistory.getHistory(),
+    fromIndex,
+  );
 }
 
 async function storeTurnEnd(turn: OpenTurn): Promise<void> {

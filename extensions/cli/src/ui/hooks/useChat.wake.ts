@@ -62,7 +62,7 @@ export function useWake({ canWake, wake }: WakeOptions) {
   useEffect(wakeIfIdle, [canWake]);
 
   return {
-    /** Runs a user's message or command as the main agent's turn */
+    /** Runs a user's message, command or restore as the main agent's turn */
     inTurn,
     /** Whether the running turn is a wake-up */
     isWaking: () => waking.current,
