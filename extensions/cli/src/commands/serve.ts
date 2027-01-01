@@ -1,3 +1,5 @@
+import { type AddressInfo, isIPv6 } from "node:net";
+
 import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import { isValidSessionId, SESSION_ID_RULE } from "@nextcli/context";
 import chalk from "chalk";
@@ -54,6 +56,8 @@ import { serverTurns } from "./serve.turns.js";
 interface ServeOptions extends ExtendedCommandOptions {
   timeout?: string;
   port?: string;
+  /** The address to listen on */
+  host?: string;
   /** Storage identifier for remote sync */
   id?: string;
 }
@@ -77,6 +81,10 @@ export function shouldQueueInitialPrompt(
   );
   return !hasConversation;
 }
+
+/** Whether only this machine can connect to an address */
+const isLoopback = ({ address }: AddressInfo) =>
+  address.startsWith("127.") || address === "::1";
 
 // eslint-disable-next-line max-statements
 export async function serve(prompt?: string, options: ServeOptions = {}) {
@@ -113,6 +121,7 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
   const timeoutSeconds = parseInt(options.timeout || "300", 10);
   const timeoutMs = timeoutSeconds * 1000;
   const port = parseInt(options.port || "8000", 10);
+  const host = options.host || "127.0.0.1";
 
   // Initialize services with tool permission overrides
   const { permissionOverrides } = processCommandFlags(options);
@@ -438,8 +447,25 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
     setTimeout(closeAndExit, 100);
   });
 
-  const server = app.listen(port, async () => {
-    console.log(chalk.green(`Server started on http://localhost:${port}`));
+  const urlHost = isIPv6(host) ? `[${host}]` : host;
+  const server = app.listen(port, host, async (error?: Error) => {
+    if (error) {
+      console.error(
+        chalk.red(
+          `Can't listen on ${urlHost}:${port}: ${formatError(error)}. Set another address with --host, or another port with --port.`,
+        ),
+      );
+      await gracefulExit(1);
+      return;
+    }
+    console.log(chalk.green(`Server started on http://${urlHost}:${port}`));
+    if (!isLoopback(server.address() as AddressInfo)) {
+      console.log(
+        chalk.yellow(
+          "Warning: other machines may be able to connect. Anyone who can reach this address can give the agent tasks and approve its tool calls: there is no authentication.",
+        ),
+      );
+    }
     console.log(chalk.dim("Endpoints:"));
     console.log(chalk.dim("  GET  /state      - Get current agent state"));
     console.log(

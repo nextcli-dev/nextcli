@@ -458,6 +458,11 @@ program
   )
   .option("--port <port>", "Port to run the server on (default: 8000)", "8000")
   .option(
+    "--host <address>",
+    "Address to listen on (default: 127.0.0.1, which only this machine can reach). There is no authentication",
+    "127.0.0.1",
+  )
+  .option(
     "--id <storageId>",
     "Upload session snapshots to Continue-managed storage using the provided identifier",
   )
