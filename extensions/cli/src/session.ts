@@ -14,6 +14,7 @@ import { v4 as uuidv4 } from "uuid";
 
 import { DEFAULT_SESSION_TITLE } from "./constants/session.js";
 import { historyManager } from "./historyManager.js";
+import type { BackgroundSubagentView } from "./subagent/background.js";
 import { logger } from "./util/logger.js";
 
 // Re-export BaseSessionMetadata for external consumers
@@ -246,6 +247,8 @@ export interface StateSnapshot {
   pendingPermission: unknown;
   /** The calls waiting for approval, oldest first */
   pendingPermissions: readonly unknown[];
+  /** Background subagents that run, or whose report isn't read yet */
+  subagents: readonly BackgroundSubagentView[];
 }
 
 export function getCompleteStateSnapshot(
@@ -253,6 +256,7 @@ export function getCompleteStateSnapshot(
   isProcessing: boolean = false,
   messageQueueLength: number = 0,
   pendingPermissions: readonly unknown[] = [],
+  subagents: readonly BackgroundSubagentView[] = [],
 ): StateSnapshot {
   return {
     session: getSessionPersistenceSnapshot(session),
@@ -260,6 +264,7 @@ export function getCompleteStateSnapshot(
     messageQueueLength,
     pendingPermission: pendingPermissions[0] ?? null,
     pendingPermissions,
+    subagents,
   };
 }
 

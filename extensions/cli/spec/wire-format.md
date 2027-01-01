@@ -35,6 +35,35 @@ Returns the current chat state including message history and processing status.
 }
 ```
 
+`subagents` lists the background subagents that run, or whose report the main agent hasn't read:
+
+```json
+{
+  "subagents": [
+    {
+      "id": "subagent_1",
+      "name": "string",
+      "task": "string",
+      "state": "running" | "reported" | "stopped",
+      "toolCallId": "string",
+      "startedAt": number,
+      "progress": "string",
+      "cost": number
+    }
+  ]
+}
+```
+
+- `toolCallId` is the `Subagent` call that started it. An entry of `pendingPermissions` has the same id in its `subagent`.
+- `startedAt` is in milliseconds since the epoch, `cost` in US dollars.
+- `isProcessing` is about the main agent. It turns `true` again when a report starts a turn, without a `POST /message`. The final answer is there once it is `false` and no subagent's `state` is `running`.
+
+### `POST /subagents/:id/stop`
+
+Stops a background subagent. The main agent is told with the next message.
+
+**Response:** `{ "success": true }`, or 404 with `error` when no subagent with that id runs.
+
 ### `POST /message`
 
 Sends a user message to the server. Messages are queued and processed sequentially.

@@ -107,7 +107,7 @@ cn --max-subagents 1
 
 ## In the background
 
-In the TUI and `cn -p`, the main agent can start a subagent in the background and go on with other work. It decides that for each call, unless the subagent's file sets `background: true`.
+The main agent can start a subagent in the background and go on with other work. It decides that for each call, unless the subagent's file sets `background: true`.
 
 ```bash
 cn -p "Run the test suite with test-runner in the background. Meanwhile, update the README for the new --json flag." --allow Subagent --allow "Bash(npm test*)" --allow "Edit(README.md)"
@@ -116,8 +116,6 @@ cn -p "Run the test suite with test-runner in the background. Meanwhile, update 
 - **Reports:** a subagent's report reaches the main agent before its next model call.
 - **Stopping one:** the main agent has a `StopSubagent` tool. It returns the last text the subagent finished writing. Files it changed stay changed.
 - **Slots:** background subagents count towards `--max-subagents`. With `1`, none run in the background.
-
-In `cn serve`, the main agent always waits for its subagents.
 
 ### In the TUI
 
@@ -143,6 +141,17 @@ Background subagents go on when the turn ends. A panel above the input shows wha
 `cn` waits for every report before the final answer. When [`--max-time`](#limits) runs short, it stops the ones that still run.
 
 A run that ends early, at an error or a refused call, stops its subagents. Their transcripts are still saved.
+
+### In cn serve
+
+As in the TUI, background subagents go on when the turn ends, and a report that comes while the main agent is idle starts a turn. Messages in the queue go first.
+
+- `GET /state` lists them in `subagents`, with their state, progress and cost. `isProcessing` is about the main agent only: it is `false` while only subagents work. To wait for the final answer, wait until it is `false` and no subagent's `state` is `running`.
+- `POST /subagents/<id>/stop` stops one. That doesn't start a turn: the main agent is told with your next message.
+- `POST /pause` stops the main agent's turn and leaves them running. Their reports then wait for your next message.
+- A call that needs approval is in `pendingPermissions` with the subagent's name and task. `/pause` doesn't take it back.
+
+The server doesn't shut down for inactivity while a subagent runs. `POST /exit` stops them, and their transcripts are saved.
 
 ## Limits
 

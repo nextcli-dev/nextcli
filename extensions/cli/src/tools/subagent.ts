@@ -184,9 +184,9 @@ async function waitOrLeave(
 
 /**
  * Whether this run can leave subagents in the background: `cn -p`, which
- * waits for them before its final answer, and the terminal UI, where they go
- * on between turns. With one at a time, a background subagent would run
- * beside the main agent, which that setting rules out.
+ * waits for them before its final answer, and the terminal UI and cn serve,
+ * where they go on between turns. With one at a time, a background subagent
+ * would run beside the main agent, which that setting rules out.
  */
 export function offersBackgroundSubagents(isHeadless: boolean): boolean {
   return (isHeadless || subagentsOutliveRuns()) && getMaxSubagents() > 1;

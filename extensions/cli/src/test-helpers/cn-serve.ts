@@ -3,6 +3,8 @@ import * as path from "path";
 
 import { execaNode } from "execa";
 
+import type { BackgroundSubagentView } from "../subagent/background.js";
+
 import { waitForPattern, type CLITestContext } from "./cli-helpers.js";
 
 interface ToolCallState {
@@ -15,6 +17,7 @@ interface ToolCallState {
 export interface ServerState {
   isProcessing: boolean;
   pendingPermission: unknown;
+  subagents: BackgroundSubagentView[];
   session: {
     history: {
       message: { role: string; content: unknown };

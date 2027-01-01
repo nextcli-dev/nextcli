@@ -30,7 +30,7 @@ interface Started extends SubagentTask {
   /** Resolves once its report is there */
   ended: Promise<void>;
   report?: string;
-  /** Stopped in /jobs: its report doesn't wake the main agent */
+  /** Stopped by the user: its report doesn't wake the main agent */
   stoppedByUser?: boolean;
 }
 
@@ -59,9 +59,9 @@ export function onSubagentsChanged(listener: () => void): () => void {
 let outliveRuns = false;
 
 /**
- * The terminal UI: background subagents go on after the run that started
- * them, and a report that comes between runs starts one. In `cn -p`, a run
- * waits for them before it ends.
+ * The terminal UI and cn serve: background subagents go on after the run that
+ * started them, and a report that comes between runs starts one. In `cn -p`,
+ * a run waits for them before it ends.
  */
 export function keepSubagentsAcrossRuns(): void {
   outliveRuns = true;
