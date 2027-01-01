@@ -598,7 +598,6 @@ export function useChat({
           mode,
         );
         if (result.history) {
-          setQueuedMessages([]);
           setChatHistory(result.history);
           onRefreshStatic?.();
         }
@@ -950,6 +949,7 @@ export function useChat({
     });
 
     // Clear any queued messages
+    messageQueue.clear();
     setQueuedMessages([]);
 
     // Clear attached files

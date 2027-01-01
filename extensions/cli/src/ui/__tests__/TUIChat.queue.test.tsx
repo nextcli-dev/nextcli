@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { once } from "node:events";
 import {
   existsSync,
   mkdtempSync,
@@ -17,6 +18,7 @@ import { env } from "../../env.js";
 import { services } from "../../services/index.js";
 import { messageQueue } from "../../stream/messageQueue.js";
 import type { streamChatResponse as StreamChatResponse } from "../../stream/streamChatResponse.js";
+import { escapeEvents } from "../../util/cli.js";
 import { gracefulExit } from "../../util/exit.js";
 import { AppRoot } from "../AppRoot.js";
 
@@ -261,6 +263,32 @@ describe("messages queued during a turn", () => {
     expect(sent.map((texts) => texts.at(-1))).toEqual(["Go", "One"]);
   });
 
+  it("are dropped when an earlier message is edited", async () => {
+    await send("First");
+    await shows("Answer 1.");
+    const release = await sendThenQueue("Go", "Later");
+
+    // The stopped turn still ends when the message list opens
+    await press(ESCAPE);
+    await idle();
+    const escaped = once(escapeEvents, "user-escape");
+    await press(ESCAPE);
+    await escaped;
+    await press(ESCAPE);
+    await shows("Enter to edit");
+    release();
+    await settled();
+    expect(sent).toHaveLength(2);
+
+    await press(ENTER);
+    await press(ENTER);
+    await until(() => expect(sent).toHaveLength(3));
+    await shows("Answer 3.");
+    await settled();
+    expect(sent).toHaveLength(3);
+    expect(frame()).not.toContain("Later");
+  });
+
   it("wait for the /model screen, and go to the model chosen there", async () => {
     const switching = Promise.withResolvers<void>();
     vi.spyOn(services.model, "getAvailableChatModels").mockReturnValue(
@@ -409,12 +437,19 @@ describe("messages queued behind /undo and /redo", () => {
     during.set("First", () => writeFileSync(file("first.txt"), "1"));
     await send("First");
     await shows("Answer 1.");
-    const release = await sendThenQueue("Second", "/undo", "Later");
+    const release = await sendThenQueue(
+      "Second",
+      "/undo",
+      "Later",
+      "After that",
+    );
     writeFileSync(file("second.txt"), "2");
     const filesAtLater: boolean[] = [];
+    const later = Promise.withResolvers<void>();
     during.set("Later", () => {
       filesAtLater.push(existsSync(file("first.txt")));
       filesAtLater.push(existsSync(file("second.txt")));
+      return later.promise;
     });
 
     release();
@@ -426,6 +461,11 @@ describe("messages queued behind /undo and /redo", () => {
     await press(ENTER);
     await until(() => expect(filesAtLater).toEqual([true, false]));
     expect(sent[2]).toEqual(["First", "Answer 1.", "Later"]);
+    // The one behind it still shows that it waits
+    await settled();
+    await shows("After that");
+    later.resolve();
+    await until(() => expect(sent).toHaveLength(4));
   });
 
   it("wait until the files are back", async () => {
