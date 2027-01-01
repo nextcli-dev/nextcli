@@ -1,16 +1,17 @@
 import * as fs from "fs";
 import * as http from "http";
-import * as net from "net";
 import * as path from "path";
-
-import { execaNode, type ResultPromise } from "execa";
 
 import {
   cleanupTestContext,
   createTestContext,
-  waitForPattern,
   type CLITestContext,
 } from "../test-helpers/cli-helpers.js";
+import {
+  startServe,
+  type CnServe,
+  type ServerState,
+} from "../test-helpers/cn-serve.js";
 import {
   cleanupMockLLMServer,
   setupMockLLMTest,
@@ -23,38 +24,13 @@ interface RequestMessage {
   tool_call_id?: string;
 }
 
-interface ToolCallState {
-  toolCallId: string;
-  status: string;
-  output?: { content: string }[];
-}
-
-interface ServerState {
-  isProcessing: boolean;
-  pendingPermission: unknown;
-  session: {
-    history: {
-      message: { role: string; content: unknown };
-      toolCallStates?: ToolCallState[];
-    }[];
-  };
-}
-
 const sse = (delta: object, finishReason: string | null = null) =>
   `data: ${JSON.stringify({ choices: [{ delta, finish_reason: finishReason, index: 0 }] })}\n\n`;
-
-async function freePort(): Promise<number> {
-  const server = net.createServer();
-  await new Promise<void>((resolve) => server.listen(0, resolve));
-  const { port } = server.address() as net.AddressInfo;
-  await new Promise((resolve) => server.close(resolve));
-  return port;
-}
 
 describe("E2E: cn serve /pause", () => {
   let context: CLITestContext;
   let mockServer: MockLLMServer | undefined;
-  let serve: ResultPromise | undefined;
+  let server: CnServe | undefined;
 
   beforeEach(async () => {
     context = await createTestContext(
@@ -63,8 +39,7 @@ describe("E2E: cn serve /pause", () => {
   });
 
   afterEach(async () => {
-    serve?.kill();
-    await serve?.catch(() => {});
+    await server?.stop();
     if (mockServer) {
       await cleanupMockLLMServer(mockServer);
     }
@@ -114,56 +89,8 @@ describe("E2E: cn serve /pause", () => {
       },
     });
 
-    const port = await freePort();
-    serve = execaNode(
-      context.cliPath,
-      ["serve", "--port", String(port), "--config", context.configPath!],
-      {
-        cwd: context.testDir,
-        env: {
-          ...process.env,
-          CONTINUE_CLI_TEST: "true",
-          HOME: context.testDir,
-          USERPROFILE: context.testDir,
-          HOMEDRIVE: path.parse(context.testDir).root,
-          HOMEPATH: path.relative(
-            path.parse(context.testDir).root,
-            context.testDir,
-          ),
-        },
-        reject: false,
-      },
-    );
-    await waitForPattern(serve, "Server started on", 20000);
-
-    const base = `http://localhost:${port}`;
-    const post = async (route: string, body: object = {}) =>
-      (
-        await fetch(`${base}${route}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        })
-      ).json();
-    const getState = async (): Promise<ServerState> =>
-      (await fetch(`${base}/state`)).json();
-    // Polls the server for a state: it has no other way to report one
-    const waitForState = async (
-      what: string,
-      matches: (state: ServerState) => boolean,
-    ): Promise<ServerState> => {
-      const deadline = Date.now() + 10000;
-      for (;;) {
-        const state = await getState();
-        if (matches(state)) {
-          return state;
-        }
-        if (Date.now() > deadline) {
-          throw new Error(`Timed out waiting for ${what}`);
-        }
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      }
-    };
+    server = await startServe(context);
+    const { post, getState, waitForState } = server;
     const writeCall = (state: ServerState) =>
       state.session.history
         .flatMap((item) => item.toolCallStates ?? [])
