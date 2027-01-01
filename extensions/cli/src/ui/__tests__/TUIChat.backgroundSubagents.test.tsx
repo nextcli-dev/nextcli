@@ -37,6 +37,7 @@ import {
   runningSubagents,
   subagentsEnded,
 } from "../../subagent/background.js";
+import { telemetryService } from "../../telemetry/telemetryService.js";
 import { startTestSubagent } from "../../test-helpers/backgroundSubagent.js";
 import type { PreprocessedToolCall } from "../../tools/types.js";
 import { currentTraceChain, withTraceChain } from "../../trace/trace.js";
@@ -311,6 +312,26 @@ describe("a background subagent's report", () => {
     expect(requests[1].slice(0, 2)).toEqual(["Go", "Answer 1."]);
     expect(requests[1][2]).toContain("LATE");
     expect(requests[1][3]).toBe("Queued");
+  });
+
+  it("follows a queued message also when it comes just as the turn ends", async () => {
+    const release = holdAnswerTo("Go");
+    await send("Go");
+    await until(() => expect(requests).toHaveLength(1));
+    await send("Queued");
+    const subagent = startTestSubagent();
+    // The turn's last step: the screen doesn't show its end yet
+    vi.spyOn(telemetryService, "stopActiveTime").mockImplementationOnce(() => {
+      process.nextTick(() => subagent.report("LATE"));
+    });
+
+    release();
+    await answered(2);
+    await settled();
+
+    expect(requests).toHaveLength(2);
+    expect(requests[1].at(-2)).toContain("LATE");
+    expect(requests[1].at(-1)).toBe("Queued");
   });
 
   it("takes a message sent during its turn as the next one", async () => {
@@ -779,6 +800,20 @@ describe("/undo and /redo", () => {
       expect(requests[1].join()).not.toContain("WROTE-IT");
       expect(requests[1].at(-2)).toContain(`- ${subagent.id} (reader): Read`);
       expect(requests[1].at(-1)).toBe("Next");
+    });
+
+    it("starts no turn for it while a queued /undo is open", async () => {
+      await send("/undo");
+      subagent.report();
+      await until(() => expect(runningSubagents()).toEqual([]));
+      releaseTurn();
+      await shows("Undo turn from: Go");
+      await settled();
+      expect(requests).toHaveLength(1);
+
+      await press(ESCAPE);
+      await answered(2);
+      expect(last(requests).at(-1)).toContain("REPORT");
     });
 
     it("starts no turn for it while the files are put back", async () => {

@@ -434,27 +434,10 @@ export function useChat({
       setIsWaitingForResponse(false);
       setResponseStartTime(null);
       setInputMode(true);
-
-      // Check if there are queued messages and process them after a microtask delay
-      // This ensures the GUI state has been updated before processing the next message
-      const queuedMessageData = messageQueue.getNextMessage();
-      if (queuedMessageData) {
-        const { message: latestQueuedMessage, imageMap } = queuedMessageData;
-        logger.debug("processing queued message", { latestQueuedMessage });
-
-        // Clear queued messages from display since they're about to be processed
-        // Note: messageQueue.getNextMessage() already cleared the actual queue
-        setQueuedMessages([]);
-
-        await new Promise((resolve) => setTimeout(resolve, 100)); // add timeout for react to render the tui
-
-        // Process the queued message - it will handle adding to history and compaction display
-        await processQueuedMessage(latestQueuedMessage, imageMap);
-      }
     }
   };
 
-  const { inTurn, isWaking, hold, allow } = useWake({
+  const { inTurn, isBehindOthers, hold, allow } = useWake({
     canWake: canWake && !!isChatHistoryInitialized && !!model && !!llmApi,
     wake: async (continues) => {
       telemetryService.startActiveTime();
@@ -463,6 +446,11 @@ export function useChat({
         compactionIndex,
         continues,
       );
+    },
+    sendQueued: async (queued) => {
+      setQueuedMessages((prev) => prev.filter((item) => item !== queued));
+      setWasInterrupted(false);
+      await processMessage(queued.message, queued.imageMap, true);
     },
   });
 
@@ -540,7 +528,8 @@ export function useChat({
       onShowExportSelector,
       onClear,
       onUndo: handleUndoCommand,
-      onRedo: () => void handleRedoCommand(),
+      // Goes on after the command: nothing starts until the files are back
+      onRedo: () => void inTurn(handleRedoCommand),
     });
 
     return newInput || null;
@@ -609,7 +598,6 @@ export function useChat({
           mode,
         );
         if (result.history) {
-          setQueuedMessages([]);
           setChatHistory(result.history);
           onRefreshStatic?.();
         }
@@ -841,23 +829,17 @@ export function useChat({
     }
   };
 
-  const processQueuedMessage = async (
-    message: string,
-    imageMap?: Map<string, Buffer>,
-  ) => {
-    // For queued messages, we can reuse the core message processing logic
-    // by calling the internal processing function directly
-    await processMessage(message, imageMap, true);
-  };
-
   const handleUserMessage = async (
     message: string,
     imageMap?: Map<string, Buffer>,
   ) => {
-    // Sent just as a report started a turn: it follows that turn, as a message
-    // typed during it does
-    if (message !== "" && message !== JOBS_COMMAND && isWaking()) {
-      await messageQueue.enqueueMessage(message, imageMap);
+    // Sent just as a report or a queued message started a turn: it follows
+    // that turn, as a message typed during it does. An empty one would resume
+    // the turn Escape stopped, and the queue goes on instead.
+    if (message !== JOBS_COMMAND && isBehindOthers()) {
+      if (message !== "") {
+        await messageQueue.enqueueMessage(message, imageMap);
+      }
       return;
     }
 
@@ -905,6 +887,7 @@ export function useChat({
       setCompactionAbortController(null);
       setInputMode(true);
       // Clear any queued messages (including the triggering message) when compaction is interrupted
+      messageQueue.clear();
       setQueuedMessages([]);
       return;
     }
@@ -966,6 +949,7 @@ export function useChat({
     });
 
     // Clear any queued messages
+    messageQueue.clear();
     setQueuedMessages([]);
 
     // Clear attached files
@@ -1099,10 +1083,12 @@ export function useChat({
     permissionRequests,
     activeQuizQuestion,
     typedAtPrompt,
-    wasInterrupted,
+    // With messages queued, the chat goes on with them
+    wasInterrupted: wasInterrupted && queuedMessages.length === 0,
     queuedMessages,
     handleTypingChange,
     handleTypeAtPrompt,
+    inTurn,
     handleUserMessage,
     handleInterrupt,
     handleFileAttached,

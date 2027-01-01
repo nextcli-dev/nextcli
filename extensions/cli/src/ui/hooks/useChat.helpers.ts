@@ -9,6 +9,7 @@ import { logger } from "src/util/logger.js";
 import { DEFAULT_SESSION_TITLE } from "../../constants/session.js";
 import { clearLastResponseUsage } from "../../context/lastUsage.js";
 import { loadSession, startNewSession } from "../../session.js";
+import { messageQueue } from "../../stream/messageQueue.js";
 import { dropSubagents } from "../../subagent/background.js";
 import { telemetryService } from "../../telemetry/telemetryService.js";
 
@@ -75,6 +76,7 @@ export function processSlashCommandResult({
   onRedo,
 }: ProcessSlashCommandResultOptions): string | null {
   if (result.exit) {
+    messageQueue.clear();
     import("../../util/exit.js").then(({ gracefulExit }) => gracefulExit(0));
   }
 

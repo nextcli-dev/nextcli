@@ -21,8 +21,9 @@ vi.mock("../../stream/streamChatResponse.js", () => ({
 // Room for slow CI runners
 const until = (check: () => void) => vi.waitFor(check, { timeout: 10_000 });
 
+let chat: ReturnType<typeof useChat>;
 function Chat() {
-  useChat({
+  chat = useChat({
     model: { name: "test", provider: "openai", model: "gpt-4" },
     llmApi: {} as never,
     initialPrompt: "First",
@@ -63,5 +64,28 @@ describe("a message queued during a turn", () => {
         services.chatHistory.getHistory().map((item) => item.message.content),
       ).toEqual([...conversation, "Answer 2"]),
     );
+  });
+
+  it("goes on after Escape, also when Enter asks to resume that turn", async () => {
+    const turn = Promise.withResolvers<void>();
+    const sent: unknown[] = [];
+    streamChatResponse.mockImplementation(
+      async (history: ChatHistoryItem[]) => {
+        sent.push(history.at(-1)!.message.content);
+        await turn.promise;
+      },
+    );
+    render(<Chat />);
+    await until(() => expect(sent).toEqual(["First"]));
+    await messageQueue.enqueueMessage("Second");
+
+    await until(() => expect(chat.isWaitingForResponse).toBe(true));
+    chat.handleInterrupt();
+    await until(() => expect(chat.isWaitingForResponse).toBe(false));
+    await chat.handleUserMessage("");
+    expect(sent).toEqual(["First"]);
+
+    turn.resolve();
+    await until(() => expect(sent).toEqual(["First", "Second"]));
   });
 });

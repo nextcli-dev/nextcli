@@ -54,6 +54,10 @@ class MessageQueue extends EventEmitter {
     return this.queue.shift();
   }
 
+  clear(): void {
+    this.queue = [];
+  }
+
   getQueueLength(): number {
     return this.queue.length;
   }
