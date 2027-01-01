@@ -1,5 +1,9 @@
-import { renderInMode, testBothModes } from "./TUIChat.dualModeHelper.js";
-import { pressEscape, waitForCondition } from "./TUIChat.testHelper.js";
+import {
+  pressEscape,
+  renderScreen,
+  testScreen,
+  waitForCondition,
+} from "./TUIChat.testHelper.js";
 
 /**
  * Integration tests for the message edit feature in TUIChat
@@ -12,8 +16,8 @@ import { pressEscape, waitForCondition } from "./TUIChat.testHelper.js";
  * 5. Chat updates correctly
  */
 describe("TUIChat - Message Edit Feature", () => {
-  testBothModes("double Esc should open edit selector", async (mode) => {
-    const { lastFrame, stdin } = renderInMode(mode);
+  testScreen("double Esc should open edit selector", async () => {
+    const { lastFrame, stdin } = renderScreen();
 
     // Verify selector is not open initially
     let frame = lastFrame();
@@ -33,8 +37,8 @@ describe("TUIChat - Message Edit Feature", () => {
     expect(frame).toContain("No user messages to edit");
   });
 
-  testBothModes("edit selector should handle navigation", async (mode) => {
-    const { lastFrame, stdin } = renderInMode(mode);
+  testScreen("edit selector should handle navigation", async () => {
+    const { lastFrame, stdin } = renderScreen();
 
     // Open edit selector (double Esc)
     await pressEscape(stdin);
@@ -59,8 +63,8 @@ describe("TUIChat - Message Edit Feature", () => {
     expect(frame).toContain("No user messages to edit");
   });
 
-  testBothModes("edit selector should exit with Esc", async (mode) => {
-    const { lastFrame, stdin } = renderInMode(mode);
+  testScreen("edit selector should exit with Esc", async () => {
+    const { lastFrame, stdin } = renderScreen();
 
     // Open edit selector
     await pressEscape(stdin);
@@ -82,8 +86,8 @@ describe("TUIChat - Message Edit Feature", () => {
     expect(frame).not.toContain("No user messages to edit");
   });
 
-  testBothModes("should handle edit flow without crashing", async (mode) => {
-    const { lastFrame, stdin } = renderInMode(mode);
+  testScreen("should handle edit flow without crashing", async () => {
+    const { lastFrame, stdin } = renderScreen();
 
     // This test verifies the basic flow doesn't crash
     // Actual behavior depends on having chat history
@@ -111,10 +115,10 @@ describe("TUIChat - Message Edit Feature", () => {
     expect(frame).toBeDefined();
   });
 
-  testBothModes(
+  testScreen(
     "should maintain UI stability during edit operations",
-    async (mode) => {
-      const { lastFrame, stdin } = renderInMode(mode);
+    async () => {
+      const { lastFrame, stdin } = renderScreen();
 
       // Perform various operations
       await pressEscape(stdin);
@@ -151,8 +155,8 @@ describe("TUIChat - Message Edit Feature", () => {
 });
 
 describe("TUIChat - Edit Selector Navigation", () => {
-  testBothModes("should handle rapid navigation commands", async (mode) => {
-    const { lastFrame, stdin } = renderInMode(mode);
+  testScreen("should handle rapid navigation commands", async () => {
+    const { lastFrame, stdin } = renderScreen();
 
     // Open edit selector
     stdin.write("\u001b\u001b");
@@ -168,8 +172,8 @@ describe("TUIChat - Edit Selector Navigation", () => {
     expect(frame).toBeDefined();
   });
 
-  testBothModes("should handle arrow keys in edit selector", async (mode) => {
-    const { lastFrame, stdin } = renderInMode(mode);
+  testScreen("should handle arrow keys in edit selector", async () => {
+    const { lastFrame, stdin } = renderScreen();
 
     // Open edit selector
     stdin.write("\u001b\u001b");
@@ -190,10 +194,10 @@ describe("TUIChat - Edit Selector Navigation", () => {
 });
 
 describe("TUIChat - Edit Feature Edge Cases", () => {
-  testBothModes(
+  testScreen(
     "should handle opening edit selector with no chat history",
-    async (mode) => {
-      const { lastFrame, stdin } = renderInMode(mode);
+    async () => {
+      const { lastFrame, stdin } = renderScreen();
 
       // Try to open edit selector immediately (no history)
       stdin.write("\u001b\u001b");
@@ -207,8 +211,8 @@ describe("TUIChat - Edit Feature Edge Cases", () => {
     },
   );
 
-  testBothModes("should handle single Esc (not double)", async (mode) => {
-    const { lastFrame, stdin } = renderInMode(mode);
+  testScreen("should handle single Esc (not double)", async () => {
+    const { lastFrame, stdin } = renderScreen();
 
     // Single Esc (should not open edit selector)
     await pressEscape(stdin);
@@ -227,28 +231,25 @@ describe("TUIChat - Edit Feature Edge Cases", () => {
     expect(frame).not.toContain("No user messages to edit");
   });
 
-  testBothModes(
-    "should prevent triple escape from causing issues",
-    async (mode) => {
-      const { lastFrame, stdin } = renderInMode(mode);
+  testScreen("should prevent triple escape from causing issues", async () => {
+    const { lastFrame, stdin } = renderScreen();
 
-      // Triple Esc quickly
-      stdin.write("\u001b\u001b\u001b");
-      await new Promise((resolve) => setTimeout(resolve, 100));
+    // Triple Esc quickly
+    stdin.write("\u001b\u001b\u001b");
+    await new Promise((resolve) => setTimeout(resolve, 100));
 
-      const frame = lastFrame();
+    const frame = lastFrame();
 
-      // Should handle gracefully (open then close, or just open)
-      expect(frame).toBeDefined();
-    },
-  );
+    // Should handle gracefully (open then close, or just open)
+    expect(frame).toBeDefined();
+  });
 });
 
 describe("TUIChat - Edit Feature Compatibility", () => {
-  testBothModes(
+  testScreen(
     "edit feature should not interfere with normal input",
-    async (mode) => {
-      const { lastFrame, stdin } = renderInMode(mode);
+    async () => {
+      const { lastFrame, stdin } = renderScreen();
 
       // Type normal input
       stdin.write("Hello world");
@@ -262,23 +263,20 @@ describe("TUIChat - Edit Feature Compatibility", () => {
     },
   );
 
-  testBothModes(
-    "should not conflict with other Esc-based features",
-    async (mode) => {
-      const { lastFrame, stdin } = renderInMode(mode);
+  testScreen("should not conflict with other Esc-based features", async () => {
+    const { lastFrame, stdin } = renderScreen();
 
-      // Type something
-      stdin.write("test");
-      await new Promise((resolve) => setTimeout(resolve, 50));
+    // Type something
+    stdin.write("test");
+    await new Promise((resolve) => setTimeout(resolve, 50));
 
-      // Single Esc (might clear input or do other things)
-      stdin.write("\u001b");
-      await new Promise((resolve) => setTimeout(resolve, 600));
+    // Single Esc (might clear input or do other things)
+    stdin.write("\u001b");
+    await new Promise((resolve) => setTimeout(resolve, 600));
 
-      const frame = lastFrame();
+    const frame = lastFrame();
 
-      // Should handle without conflicts
-      expect(frame).toBeDefined();
-    },
-  );
+    // Should handle without conflicts
+    expect(frame).toBeDefined();
+  });
 });

@@ -1,4 +1,4 @@
-import { Box, type DOMElement, Text, useBoxMetrics } from "ink";
+import { Box, type DOMElement, useBoxMetrics } from "ink";
 import React, {
   useCallback,
   useEffect,
@@ -36,14 +36,10 @@ import { useChat } from "./hooks/useChat.js";
 import { useContextPercentage } from "./hooks/useContextPercentage.js";
 import { useMessageRenderer } from "./hooks/useMessageRenderer.js";
 import { useTerminalSize } from "./hooks/useTerminalSize.js";
-import { useIntroMessage, useSelectors } from "./hooks/useTUIChatHooks.js";
+import { useSelectors } from "./hooks/useTUIChatHooks.js";
 import { SubagentPanel } from "./subagents/SubagentPanel.js";
 
 interface TUIChatProps {
-  // Remote mode props
-  remoteUrl?: string;
-
-  // Local mode props - now optional since we'll get them from services
   configPath?: string;
   initialPrompt?: string;
   resume?: boolean;
@@ -83,10 +79,8 @@ export async function loadAndSetSession(
 }
 
 // Custom hook to manage services
-function useTUIChatServices(remoteUrl?: string) {
-  const isRemoteMode = useMemo(() => !!remoteUrl, [remoteUrl]);
-
-  const { services, allReady: allServicesReady } = useServices<{
+function useTUIChatServices() {
+  const { services } = useServices<{
     auth: AuthServiceState;
     config: ConfigServiceState;
     model: ModelServiceState;
@@ -104,7 +98,7 @@ function useTUIChatServices(remoteUrl?: string) {
     "toolPermissions",
   ]);
 
-  return { services, allServicesReady, isRemoteMode };
+  return { services };
 }
 
 // Organization names are no longer available (Hub integration removed)
@@ -149,7 +143,6 @@ function useChatHandlers(
 }
 
 const TUIChat: React.FC<TUIChatProps> = ({
-  remoteUrl,
   configPath,
   initialPrompt,
   resume,
@@ -160,8 +153,7 @@ const TUIChat: React.FC<TUIChatProps> = ({
   // eslint-disable-next-line complexity
 }) => {
   // Use custom hook for services
-  const { services, allServicesReady, isRemoteMode } =
-    useTUIChatServices(remoteUrl);
+  const { services } = useTUIChatServices();
 
   // Keep the frame below the terminal height. Ink clears and redraws the
   // whole screen on every frame as tall as the terminal; the live part of
@@ -186,12 +178,9 @@ const TUIChat: React.FC<TUIChatProps> = ({
     isScreenActive,
   } = useNavigation();
 
-  // Use intro message hook
-  const [showIntroMessage, setShowIntroMessage] = useIntroMessage(
-    isRemoteMode,
-    services,
-    allServicesReady,
-  );
+  // Shown from the start: it is the first <Static> item, and adding it after
+  // history was printed would print that history again
+  const [showIntroMessage, setShowIntroMessage] = useState(true);
 
   // State to trigger static content refresh for /clear command
   const [staticRefreshTrigger, setStaticRefreshTrigger] = useState(0);
@@ -203,30 +192,6 @@ const TUIChat: React.FC<TUIChatProps> = ({
     setShowIntroMessage,
     setStaticRefreshTrigger,
   );
-
-  // State for diff content overlay
-  const [diffContent, setDiffContent] = useState<string>("");
-
-  // State for temporary status message
-  const [statusMessage, setStatusMessage] = useState<string>("");
-
-  // Handler to show diff overlay
-  const handleShowDiff = useCallback(
-    (content: string) => {
-      setDiffContent(content);
-      navigateTo("diff");
-    },
-    [navigateTo],
-  );
-
-  // Handler to show temporary status message
-  const handleShowStatusMessage = useCallback((message: string) => {
-    setStatusMessage(message);
-    // Clear after 3 seconds
-    setTimeout(() => {
-      setStatusMessage("");
-    }, 3000);
-  }, []);
 
   const {
     chatHistory,
@@ -273,11 +238,6 @@ const TUIChat: React.FC<TUIChatProps> = ({
     onReload: handleReload,
     onClear: handleClear,
     onRefreshStatic: () => setStaticRefreshTrigger((prev) => prev + 1),
-    // Remote mode configuration
-    isRemoteMode,
-    remoteUrl,
-    onShowDiff: handleShowDiff,
-    onShowStatusMessage: handleShowStatusMessage,
     canWake: isScreenActive("chat") || isScreenActive("jobs"),
   });
 
@@ -293,7 +253,6 @@ const TUIChat: React.FC<TUIChatProps> = ({
     chatHistory,
     model: services.model?.model || undefined,
     mode: services?.toolPermissions?.currentMode ?? "normal",
-    isRemoteMode,
     isStreaming: isWaitingForResponse,
   });
 
@@ -421,8 +380,7 @@ const TUIChat: React.FC<TUIChatProps> = ({
       {/* Chat history - takes up all available space above input */}
       <Box flexDirection="column" flexGrow={1} overflow="hidden">
         {/* Debug component - comment out when not needed */}
-        {/* {!isRemoteMode && (
-          <ServiceDebugger
+        {/* <ServiceDebugger
             services={services}
             loading={servicesLoading}
             error={servicesError}
@@ -434,7 +392,7 @@ const TUIChat: React.FC<TUIChatProps> = ({
 
         {/* Chat content with intro message and messages in static container */}
         <StaticChatContent
-          showIntroMessage={showIntroMessage && !isRemoteMode}
+          showIntroMessage={showIntroMessage}
           config={services.config?.config || undefined}
           model={services.model?.model || undefined}
           mcpService={services.mcp?.mcpService || undefined}
@@ -467,13 +425,6 @@ const TUIChat: React.FC<TUIChatProps> = ({
           showSpinner={true}
           loadingColor="grey"
         />
-
-        {/* Temporary status message */}
-        {statusMessage && (
-          <Box paddingX={1} paddingY={0}>
-            <Text color="green">{statusMessage}</Text>
-          </Box>
-        )}
 
         {isScreenActive("chat") && (
           <SubagentPanel permissionRequests={permissionRequests} />
@@ -513,9 +464,7 @@ const TUIChat: React.FC<TUIChatProps> = ({
             handleFileAttached={handleFileAttached}
             isInputDisabled={isInputDisabled}
             wasInterrupted={wasInterrupted}
-            isRemoteMode={isRemoteMode}
             onImageInClipboardChange={setHasImageInClipboard}
-            diffContent={diffContent}
             chatHistory={chatHistory}
             handleEditMessage={handleEditMessage}
             onShowEditSelector={() => navigateTo("edit")}
@@ -531,15 +480,13 @@ const TUIChat: React.FC<TUIChatProps> = ({
         </BottomSectionContext.Provider>
 
         {/* Resource debug bar - only in verbose mode */}
-        {isVerboseMode && !isRemoteMode && (
+        {isVerboseMode && (
           <ResourceDebugBar visible={navState.currentScreen === "chat"} />
         )}
 
         {/* Bottom status bar */}
         <BottomStatusBar
           currentMode={services?.toolPermissions?.currentMode ?? "normal"}
-          remoteUrl={remoteUrl}
-          isRemoteMode={isRemoteMode}
           services={services}
           navState={navState}
           navigateTo={navigateTo}

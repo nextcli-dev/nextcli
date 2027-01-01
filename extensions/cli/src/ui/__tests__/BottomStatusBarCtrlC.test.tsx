@@ -15,16 +15,14 @@ vi.mock("../../index.js", () => ({
 
 // Mock git utility functions
 vi.mock("../../util/git.js", () => ({
-  isGitRepo: vi.fn(() => false),
-  getGitRemoteUrl: vi.fn(() => null),
+  isGitRepo: vi.fn(() => true),
+  getGitRemoteUrl: vi.fn(() => "https://github.com/user/repo.git"),
   getGitBranch: vi.fn(() => null),
 }));
 
 describe("BottomStatusBar Ctrl+C message", () => {
   const defaultProps: BottomStatusBarProps = {
     currentMode: "normal" as const,
-    remoteUrl: "github.com/user/repo",
-    isRemoteMode: false,
     services: { model: { model: null } },
     navState: { currentScreen: "chat" },
     navigateTo: vi.fn(),
@@ -49,7 +47,7 @@ describe("BottomStatusBar Ctrl+C message", () => {
 
     const { lastFrame } = render(<BottomStatusBar {...defaultProps} />);
 
-    expect(lastFrame()).toContain("github.com/user/repo");
+    expect(lastFrame()).toContain("user/repo");
     expect(lastFrame()).not.toContain("ctrl+c to exit");
   });
 
@@ -60,7 +58,7 @@ describe("BottomStatusBar Ctrl+C message", () => {
     const { lastFrame } = render(<BottomStatusBar {...defaultProps} />);
 
     expect(lastFrame()).toContain("ctrl+c to exit");
-    expect(lastFrame()).not.toContain("github.com/user/repo");
+    expect(lastFrame()).not.toContain("user/repo");
   });
 
   it("registers exit message callback on mount", async () => {

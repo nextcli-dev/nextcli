@@ -19,7 +19,7 @@ describe("TUIChat - Tool Display Tests", () => {
   });
 
   it("renders without crashing when tools are available", () => {
-    const { lastFrame } = render(<AppRoot remoteUrl="http://localhost:3000" />);
+    const { lastFrame } = render(<AppRoot />);
     const frame = lastFrame();
 
     expect(frame).toBeDefined();
@@ -27,18 +27,16 @@ describe("TUIChat - Tool Display Tests", () => {
   });
 
   it("handles UI with no tools configured", () => {
-    const { lastFrame } = render(<AppRoot remoteUrl="http://localhost:3000" />);
+    const { lastFrame } = render(<AppRoot />);
     const frame = lastFrame();
 
     // Should render normally even without tools
     expect(frame).toBeDefined();
-    expect(frame).toContain("Remote Mode");
+    expect(frame).toContain("NextCLI CLI");
   });
 
   it("maintains UI stability during tool operations", async () => {
-    const { lastFrame, stdin } = render(
-      <AppRoot remoteUrl="http://localhost:3000" />,
-    );
+    const { lastFrame, stdin } = render(<AppRoot />);
 
     // Type a message that might trigger tool use
     stdin.write("Use a tool to help me");
@@ -55,9 +53,7 @@ describe("TUIChat - Tool Display Tests", () => {
   });
 
   it("shows tool-related slash commands", async () => {
-    const { lastFrame, stdin } = render(
-      <AppRoot remoteUrl="http://localhost:3000" />,
-    );
+    const { lastFrame, stdin } = render(<AppRoot />);
 
     // Wait for initial render
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -78,7 +74,7 @@ describe("TUIChat - Tool Display Tests", () => {
     const hasSlashCommandIndicator = frame
       ? frame.includes("↑/↓ to navigate") ||
         frame.includes("/exit") ||
-        frame.includes("◉ /") ||
+        frame.includes("● /") ||
         frame.includes("/ for slash commands")
       : false;
 

@@ -75,7 +75,6 @@ function Probe(props: {
     chatHistory: props.history,
     model,
     mode: "normal",
-    isRemoteMode: false,
     isStreaming: props.streaming,
   });
   useEffect(() => {

@@ -140,38 +140,12 @@ export const SYSTEM_SLASH_COMMANDS: SystemCommand[] = [
   },
 ];
 
-export const REMOTE_MODE_SLASH_COMMANDS: SlashCommand[] = [
-  {
-    name: "exit",
-    description: "Exit the remote environment",
-    category: "system",
-  },
-  {
-    name: "diff",
-    description: "Show the current diff from the remote environment",
-    category: "system",
-  },
-  {
-    name: "apply",
-    description: "Apply the current diff to the local working tree",
-    category: "system",
-  },
-];
-
 /**
  * Get all available slash commands including system commands and assistant prompts
  */
 export async function getAllSlashCommands(
   assistant: AssistantConfig,
-  options: { isRemoteMode?: boolean } = {},
 ): Promise<SlashCommand[]> {
-  const { isRemoteMode = false } = options;
-
-  // In remote mode, only show the exit command
-  if (isRemoteMode) {
-    return REMOTE_MODE_SLASH_COMMANDS;
-  }
-
   // All system commands are available
   const systemCommands = SYSTEM_SLASH_COMMANDS;
 

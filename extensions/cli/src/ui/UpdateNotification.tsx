@@ -11,12 +11,7 @@ import {
 import { useTerminalSize } from "./hooks/useTerminalSize.js";
 import { LoadingAnimation } from "./LoadingAnimation.js";
 
-interface UpdateNotificationProps {
-  isRemoteMode?: boolean;
-}
-const UpdateNotification: React.FC<UpdateNotificationProps> = ({
-  isRemoteMode = false,
-}) => {
+const UpdateNotification: React.FC = () => {
   const { columns } = useTerminalSize();
 
   const { services } = useServices<{
@@ -44,10 +39,6 @@ const UpdateNotification: React.FC<UpdateNotificationProps> = ({
 
     return services.update.message;
   }, [columns, services.update?.message]);
-
-  if (!services.update?.isUpdateAvailable && isRemoteMode) {
-    return <Text color="cyan">◉ Remote Mode</Text>;
-  }
 
   if (services.update?.status === UpdateStatus.UPDATING) {
     return (

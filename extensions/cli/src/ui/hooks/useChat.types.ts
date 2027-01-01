@@ -1,4 +1,3 @@
-import type { Session } from "@nextcli/chat-contracts";
 import { AssistantUnrolled, ModelConfig } from "@nextcli/config-yaml";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
 
@@ -26,11 +25,6 @@ export interface UseChatProps {
   onReload?: () => Promise<void>;
   onClear?: () => void;
   onRefreshStatic?: () => void;
-  // Remote mode props
-  isRemoteMode?: boolean;
-  remoteUrl?: string;
-  onShowDiff?: (diffContent: string) => void;
-  onShowStatusMessage?: (message: string) => void;
   /**
    * Whether a queued message or a background subagent's report may start a
    * turn now: not while a screen is open that changes the conversation
@@ -57,18 +51,6 @@ export interface ActivePermissionRequest {
 
 export type ActiveQuizQuestion = QuestionRequestedEvent;
 
-export interface RemoteServerState {
-  session: Session;
-  isProcessing: boolean;
-  messageQueueLength: number;
-  pendingPermission?: {
-    toolName: string;
-    toolArgs: any;
-    requestId: string;
-    toolCallPreview?: any[];
-  };
-}
-
 export interface SlashCommandResult {
   output?: string;
   exit?: boolean;
@@ -82,7 +64,6 @@ export interface SlashCommandResult {
   openJobsSelector?: boolean;
   openExportSelector?: boolean;
   compact?: boolean;
-  diffContent?: string;
   undo?: boolean;
   redo?: boolean;
 }

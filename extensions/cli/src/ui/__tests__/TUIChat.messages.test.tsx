@@ -1,10 +1,10 @@
 import { createUITestContext } from "../../test-helpers/ui-test-context.js";
 
-import { testBothModes, renderInMode } from "./TUIChat.dualModeHelper.js";
+import { renderScreen, testScreen } from "./TUIChat.testHelper.js";
 
 describe("TUIChat - Message Display Tests", () => {
-  testBothModes("displays empty chat correctly", (mode) => {
-    const { lastFrame } = renderInMode(mode);
+  testScreen("displays empty chat correctly", () => {
+    const { lastFrame } = renderScreen();
 
     const frame = lastFrame();
 
@@ -14,17 +14,11 @@ describe("TUIChat - Message Display Tests", () => {
     // Should have box borders (using the actual characters)
     expect(frame).toContain("│");
 
-    // Mode-specific assertions
-    if (mode === "remote") {
-      expect(frame).toContain("Remote Mode");
-    } else {
-      expect(frame).not.toContain("Remote Mode");
-      expect(frame).toContain("NextCLI CLI");
-    }
+    expect(frame).toContain("NextCLI CLI");
   });
 
-  testBothModes("shows input prompt", (mode) => {
-    const { lastFrame } = renderInMode(mode);
+  testScreen("shows input prompt", () => {
+    const { lastFrame } = renderScreen();
 
     const frame = lastFrame();
 
@@ -34,20 +28,12 @@ describe("TUIChat - Message Display Tests", () => {
     // Should show slash commands hint
     expect(frame).toContain("/ for slash commands");
 
-    // In local mode, also shows context hint
-    if (mode === "local") {
-      expect(frame).toContain("@ for context");
-    }
+    expect(frame).toContain("@ for context");
 
-    // Verify mode-specific UI
-    if (mode === "remote") {
-      expect(frame).toContain("Remote Mode");
-    } else {
-      expect(frame).toContain("NextCLI CLI");
-    }
+    expect(frame).toContain("NextCLI CLI");
   });
 
-  testBothModes("displays messages in correct order", (mode) => {
+  testScreen("displays messages in correct order", () => {
     // Set up chat history in context
     const context = createUITestContext({
       allServicesReady: true,
@@ -60,17 +46,14 @@ describe("TUIChat - Message Display Tests", () => {
       ],
     });
 
-    const { lastFrame } = renderInMode(mode);
+    const { lastFrame } = renderScreen();
 
     // Verify the component renders
     const frame = lastFrame();
     expect(frame).toContain("Ask anything");
 
-    // In local mode, we have access to more UI elements
-    if (mode === "local") {
-      expect(frame).toContain("@ for context");
-      expect(frame).toContain("/ for slash commands");
-    }
+    expect(frame).toContain("@ for context");
+    expect(frame).toContain("/ for slash commands");
 
     context.cleanup();
   });

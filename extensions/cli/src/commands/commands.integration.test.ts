@@ -58,18 +58,5 @@ describe("Slash Commands Integration", () => {
         expect(cmd.category).toBe("assistant");
       });
     });
-
-    it("should only show remote mode commands in remote mode", async () => {
-      const commands = await getAllSlashCommands(mockAssistant, {
-        isRemoteMode: true,
-      });
-      const commandNames = commands.map((cmd) => cmd.name);
-
-      // In remote mode, only remote commands should be available
-      expect(commandNames).toContain("exit");
-      expect(commandNames).toContain("diff");
-      expect(commandNames).toContain("apply");
-      expect(commandNames).toHaveLength(3);
-    });
   });
 });

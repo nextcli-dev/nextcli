@@ -2,7 +2,6 @@
 /* eslint-disable max-statements   */
 import type { AnswerSet } from "@nextcli/ask-question";
 import type { ChatHistoryItem, Session } from "@nextcli/chat-contracts";
-import { useApp } from "ink";
 import { useEffect, useRef, useState } from "react";
 
 import { findCompactionIndex } from "../../compaction.js";
@@ -43,15 +42,11 @@ import {
 import {
   dropSubagentsOf,
   formatMessageWithFiles,
-  handleSpecialCommands,
+  handleConfigCommand,
   initChatHistory,
   processSlashCommandResult,
   trackUserMessage,
 } from "./useChat.helpers.js";
-import {
-  handleRemoteMessage,
-  setupRemotePolling,
-} from "./useChat.remote.helpers.js";
 import { handleBashModeProcessing } from "./useChat.shellMode.js";
 import {
   createStreamCallbacks,
@@ -85,24 +80,13 @@ export function useChat({
   onShowRestore,
   onClear,
   onRefreshStatic,
-  isRemoteMode = false,
-  remoteUrl,
-  onShowDiff,
-  onShowStatusMessage,
   canWake = true,
 }: UseChatProps) {
-  const { exit } = useApp();
-
   // Track service subscription
   const serviceListenerCleanupRef = useRef<null | (() => void)>(null);
 
   // Store the current session
   const [currentSession, setCurrentSession] = useState<Session>(() => {
-    // In remote mode, start with empty session (will be populated by polling)
-    if (isRemoteMode) {
-      return createSession([]);
-    }
-
     // Fork from an existing session if fork flag is used
     if (fork) {
       const { loadSessionById, startNewSession } = require("../../session.js");
@@ -146,7 +130,7 @@ export function useChat({
   useEffect(() => {
     const svc = services.chatHistory;
     svc
-      .initialize(currentSession, isRemoteMode)
+      .initialize(currentSession)
       .then(() => {
         setChatHistoryView(svc.getHistory());
         const listener = () => {
@@ -182,9 +166,7 @@ export function useChat({
   const [isChatHistoryInitialized, setIsChatHistoryInitialized] = useState(
     // If we're resuming and found a saved session, we're already initialized
     // If we're forking and found a session to fork from, we're already initialized
-    // If we're in remote mode, we're initialized (will be populated by polling)
-    isRemoteMode ||
-      (resume && currentSession.history.length > 0) ||
+    (resume && currentSession.history.length > 0) ||
       (fork && currentSession.history.length > 0),
   );
 
@@ -282,21 +264,8 @@ export function useChat({
     };
   }, [abortController]);
 
-  // Remote mode polling
   useEffect(() => {
-    if (!isRemoteMode || !remoteUrl || process.env.NODE_ENV === "test") return;
-
-    return setupRemotePolling({
-      remoteUrl,
-      setIsWaitingForResponse,
-      responseStartTime,
-      setResponseStartTime,
-    });
-  }, [isRemoteMode, remoteUrl, responseStartTime]);
-
-  useEffect(() => {
-    // Skip initialization in remote mode or if already initialized
-    if (isRemoteMode || isChatHistoryInitialized) return;
+    if (isChatHistoryInitialized) return;
 
     // Initialize chat history with system message only if we don't have a session
     const initializeHistory = async () => {
@@ -311,13 +280,7 @@ export function useChat({
     initializeHistory();
     // Note: Using initialRules instead of additionalRules to prevent re-initialization
     // when rules change during the conversation
-  }, [
-    isRemoteMode,
-    isChatHistoryInitialized,
-    chatHistory.length,
-    resume,
-    initialRules,
-  ]);
+  }, [isChatHistoryInitialized, chatHistory.length, resume, initialRules]);
 
   useEffect(() => {
     // Only handle initial prompt after chat history is initialized
@@ -369,12 +332,10 @@ export function useChat({
     });
 
     // Before any tool runs; a failure never stops the turn
-    const snapshotTurn = isRemoteMode
-      ? undefined
-      : await beginTurnSnapshot().catch((error) => {
-          logger.warn("Turn snapshot failed", { error });
-          return undefined;
-        });
+    const snapshotTurn = await beginTurnSnapshot().catch((error) => {
+      logger.warn("Turn snapshot failed", { error });
+      return undefined;
+    });
 
     try {
       const streamCallbacks = createStreamCallbacks({
@@ -615,42 +576,16 @@ export function useChat({
       }
     });
 
-  const convertMessageContentToString = (content: any): string => {
-    if (typeof content === "string") {
-      return content;
-    }
-
-    // Convert MessagePart[] to string (extracting text, noting images)
-    return content
-      .map((part: any) => {
-        if (part.type === "text") {
-          return part.text;
-        } else if (part.type === "imageUrl") {
-          return "[Image]";
-        }
-        return "";
-      })
-      .join("");
-  };
-
   const processMessage = async (
     message: string,
     imageMap?: Map<string, Buffer>,
     isQueuedMessage: boolean = false,
     baseHistory?: ChatHistoryItem[],
   ) => {
-    // Handle special commands
-    const handled = await handleSpecialCommands({
-      message,
-      isRemoteMode,
-      remoteUrl,
-      onShowConfigSelector,
-      exit,
-      onShowDiff,
-      onShowStatusMessage,
-    });
-
-    if (handled) return;
+    if (message.trim() === "/config") {
+      handleConfigCommand(onShowConfigSelector);
+      return;
+    }
 
     // Handle shell mode commands (before slash commands)
     const bashProcessedMessage = await handleBashModeProcessing(message);
@@ -659,7 +594,7 @@ export function useChat({
     }
     message = bashProcessedMessage;
 
-    // Handle slash commands (MUST happen before remote message handling)
+    // Handle slash commands
     const processedMessage = await handleSlashCommandProcessing(message);
     if (processedMessage === null) {
       return; // Command was handled and no further processing needed
@@ -675,17 +610,6 @@ export function useChat({
     // that waited for this message come before it.
     const currentHistory =
       baseHistory ?? addReports(services.chatHistory.getHistory());
-
-    // In remote mode, send message to server instead of processing locally
-    if (isRemoteMode && remoteUrl) {
-      const messageContentString = convertMessageContentToString(message);
-
-      await handleRemoteMessage({
-        remoteUrl,
-        messageContent: messageContentString,
-      });
-      return;
-    }
 
     // For non-queued messages, format and add to chat history
     if (isQueuedMessage) {
@@ -860,23 +784,7 @@ export function useChat({
   };
 
   const handleInterrupt = () => {
-    // In remote mode, send interrupt signal to server
-    if (isRemoteMode && remoteUrl) {
-      // Send a message to interrupt the remote server
-      fetch(`${remoteUrl}/message`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ message: "" }), // Empty message triggers interrupt
-      }).catch((error) => {
-        logger.error("Failed to send interrupt to remote server:", error);
-      });
-      return;
-    }
-
-    // Local mode: abort the appropriate controller. Background subagents go
-    // on, and their reports wait for the next message.
+    // Background subagents go on, and their reports wait for the next message
     hold();
 
     // If compaction is running, abort compaction

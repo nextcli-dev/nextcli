@@ -27,14 +27,6 @@ describe("Responsive repo text functionality", () => {
       expect(info.branchName).toBe("feature/test-branch");
       expect(info.isGitRepo).toBe(true);
     });
-
-    it("should handle remote URL override", () => {
-      const info = getRepoInfo("https://github.com/override/repo.git");
-
-      expect(info.repoName).toBe("override/repo");
-      expect(info.branchName).toBe("feature/test-branch");
-      expect(info.isGitRepo).toBe(true);
-    });
   });
 
   describe("getResponsiveRepoText", () => {
@@ -44,7 +36,7 @@ describe("Responsive repo text functionality", () => {
     });
 
     it("should return full text when width allows", () => {
-      const result = getResponsiveRepoText(undefined, 100);
+      const result = getResponsiveRepoText(100);
       expect(result).toBe("testuser/testrepo ⊦feature/test-branch");
     });
 
@@ -53,7 +45,7 @@ describe("Responsive repo text functionality", () => {
       // Repo only: "testuser/testrepo" (17 chars)
       // Branch only: "feature/test-branch" (18 chars)
       // With width 20, both repo and branch fit, but we prefer branch
-      const result = getResponsiveRepoText(undefined, 20);
+      const result = getResponsiveRepoText(20);
       expect(result).toBe("feature/test-branch");
     });
 
@@ -64,7 +56,7 @@ describe("Responsive repo text functionality", () => {
         "very-long-feature-branch-name-that-wont-fit",
       );
 
-      const result = getResponsiveRepoText(undefined, 20);
+      const result = getResponsiveRepoText(20);
       // Branch is too long, repo should fit
       expect(result).toBe("testuser/testrepo");
     });
@@ -77,18 +69,18 @@ describe("Responsive repo text functionality", () => {
       );
       vi.mocked(gitModule.getGitBranch).mockReturnValue("main");
 
-      const result = getResponsiveRepoText(undefined, 10);
+      const result = getResponsiveRepoText(10);
       // "main" (4 chars) should fit, "very-long-repo-name/testrepo" won't
       expect(result).toBe("main");
     });
 
     it("should return empty string when nothing fits", () => {
-      const result = getResponsiveRepoText(undefined, 5);
+      const result = getResponsiveRepoText(5);
       expect(result).toBe("");
     });
 
     it("should return empty string when width is too small", () => {
-      const result = getResponsiveRepoText(undefined, 2);
+      const result = getResponsiveRepoText(2);
       expect(result).toBe("");
     });
 
@@ -97,22 +89,20 @@ describe("Responsive repo text functionality", () => {
       vi.mocked(gitModule.isGitRepo).mockReturnValue(false);
       vi.mocked(gitModule.getGitBranch).mockReturnValue(null);
 
-      const result = getResponsiveRepoText(
-        "https://github.com/user/repo.git",
-        50,
-      );
-      expect(result).toBe("user/repo");
+      const cwd = vi.spyOn(process, "cwd").mockReturnValue("/work/repo");
+
+      expect(getResponsiveRepoText(50)).toBe("/work/repo");
+      cwd.mockRestore();
     });
 
     it("should return empty string when repo name is too long in non-git scenario", async () => {
       const gitModule = await import("../../util/git.js");
       vi.mocked(gitModule.isGitRepo).mockReturnValue(false);
 
-      const result = getResponsiveRepoText(
-        "https://github.com/very-long-user/repo.git",
-        8,
-      );
-      expect(result).toBe("");
+      const cwd = vi.spyOn(process, "cwd").mockReturnValue("/work/repo");
+
+      expect(getResponsiveRepoText(8)).toBe("");
+      cwd.mockRestore();
     });
   });
 });

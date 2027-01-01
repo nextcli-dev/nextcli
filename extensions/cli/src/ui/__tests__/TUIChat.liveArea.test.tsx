@@ -289,20 +289,6 @@ describe("TUIChat live area", () => {
     expect(stdout.outputSince(mark)).not.toContain("\u001b[3J");
   });
 
-  it("moves a finished remote reply out of the live area", async () => {
-    setChat({
-      chatHistory: [user("list them"), reply(lines(60, "- reply"))],
-      isWaitingForResponse: false,
-    });
-    const { stdout } = renderInTtyApp(
-      React.createElement(AppRoot, { remoteUrl: "http://localhost:3000" }),
-    );
-
-    await vi.waitFor(() => expect(stdout.outputSince(0)).toContain("reply 00"));
-    expect(stdout.outputSince(0).split("reply 00").length - 1).toBe(1);
-    expect(stdout.lastWriteWith("Remote Mode")).not.toMatch(/more lines/);
-  });
-
   // About 70 characters: wraps inside the bordered prompt at 80 columns
   const wrappingDiff = [
     "@@ -1,40 +1,40 @@",

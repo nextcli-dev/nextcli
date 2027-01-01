@@ -1,9 +1,12 @@
-import { renderInMode, testBothModes } from "./TUIChat.dualModeHelper.js";
-import { waitForNextRender } from "./TUIChat.testHelper.js";
+import {
+  renderScreen,
+  testScreen,
+  waitForNextRender,
+} from "./TUIChat.testHelper.js";
 
 describe("TUIChat - User Input Tests", () => {
-  testBothModes("shows typed text in input field", async (mode) => {
-    const { lastFrame, stdin } = renderInMode(mode);
+  testScreen("shows typed text in input field", async () => {
+    const { lastFrame, stdin } = renderScreen();
 
     stdin.write("Testing 123");
     await waitForNextRender();
@@ -13,17 +16,10 @@ describe("TUIChat - User Input Tests", () => {
     expect(frame ? frame.toLowerCase() : "").toMatch(
       /testing|123|ask anything/,
     );
-
-    // Mode-specific assertions
-    if (mode === "remote") {
-      expect(frame).toContain("Remote Mode");
-    } else {
-      expect(frame).not.toContain("Remote Mode");
-    }
   });
 
-  testBothModes("handles Enter key to submit", async (mode) => {
-    const { lastFrame, stdin } = renderInMode(mode);
+  testScreen("handles Enter key to submit", async () => {
+    const { lastFrame, stdin } = renderScreen();
 
     await waitForNextRender();
     const beforeEnter = lastFrame();
@@ -40,17 +36,14 @@ describe("TUIChat - User Input Tests", () => {
     expect(afterEnter).toBeDefined();
     expect(afterEnter).toContain("Ask anything");
 
-    // Local mode specific features
-    if (mode === "local") {
-      expect(afterEnter).toContain("@ for context");
-      expect(afterEnter).toContain("/ for slash commands");
-    }
+    expect(afterEnter).toContain("@ for context");
+    expect(afterEnter).toContain("/ for slash commands");
   });
 
-  testBothModes(
+  testScreen(
     "handles special characters in input without crashing",
-    async (mode) => {
-      const { lastFrame, stdin } = renderInMode(mode);
+    async () => {
+      const { lastFrame, stdin } = renderScreen();
 
       // Try typing various special characters
       stdin.write("!@#$%^&*()");
@@ -62,13 +55,8 @@ describe("TUIChat - User Input Tests", () => {
       expect(frame).toBeDefined();
       expect(frame).not.toBe("");
 
-      // In local mode, the typed special characters should appear in the input
-      // In remote mode, the UI connects to a (non-existent) remote server,
-      // so the input may not be reflected in the frame
-      if (mode === "local") {
-        expect(frame).toContain("!@#$%^&*()");
-        expect(frame).toContain("NextCLI CLI");
-      }
+      expect(frame).toContain("!@#$%^&*()");
+      expect(frame).toContain("NextCLI CLI");
     },
   );
 });

@@ -30,7 +30,6 @@ interface ChatScreenContentProps {
   wasInterrupted: boolean;
   handleFileAttached: (filePath: string, content: string) => void;
   isInputDisabled: boolean;
-  isRemoteMode: boolean;
   onImageInClipboardChange?: (hasImage: boolean) => void;
   onShowEditSelector?: () => void;
   onRefreshScreen?: () => void;
@@ -53,7 +52,6 @@ export const ChatScreenContent: React.FC<ChatScreenContentProps> = ({
   wasInterrupted,
   handleFileAttached,
   isInputDisabled,
-  isRemoteMode,
   onImageInClipboardChange,
   onShowEditSelector,
   onRefreshScreen,
@@ -104,7 +102,6 @@ export const ChatScreenContent: React.FC<ChatScreenContentProps> = ({
       wasInterrupted={wasInterrupted}
       onFileAttached={handleFileAttached}
       disabled={isInputDisabled}
-      isRemoteMode={isRemoteMode}
       onImageInClipboardChange={onImageInClipboardChange}
       onShowEditSelector={onShowEditSelector}
       onRefreshScreen={onRefreshScreen}

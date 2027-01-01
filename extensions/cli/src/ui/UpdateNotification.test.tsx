@@ -146,46 +146,6 @@ describe("UpdateNotification", () => {
     expect(lastFrame()).toContain("◉ Update failed");
   });
 
-  it("should show remote mode when in remote mode and no update available", () => {
-    mockUseServices.mockReturnValue({
-      services: {
-        update: {
-          autoUpdate: true,
-          status: UpdateStatus.IDLE,
-          message: "NextCLI CLI v1.0.0",
-          error: null,
-          isUpdateAvailable: false,
-          latestVersion: null,
-          currentVersion: "1.0.0",
-        },
-      },
-    });
-
-    const { lastFrame } = render(<UpdateNotification isRemoteMode={true} />);
-
-    expect(lastFrame()).toContain("◉ Remote Mode");
-  });
-
-  it("should show update message even in remote mode when update is available", () => {
-    mockUseServices.mockReturnValue({
-      services: {
-        update: {
-          autoUpdate: true,
-          status: UpdateStatus.IDLE,
-          message: "Update available: v1.0.1",
-          error: null,
-          isUpdateAvailable: true,
-          latestVersion: "1.0.1",
-          currentVersion: "1.0.0",
-        },
-      },
-    });
-
-    const { lastFrame } = render(<UpdateNotification isRemoteMode={true} />);
-
-    expect(lastFrame()).toContain("◉ Update available: v1.0.1");
-  });
-
   it("should show default message when update service has no message", () => {
     mockUseServices.mockReturnValue({
       services: {

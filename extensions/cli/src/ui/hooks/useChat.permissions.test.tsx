@@ -113,7 +113,6 @@ function Chat() {
     <ChatScreenContent
       {...chat}
       isInputDisabled={!!chat.activePermissionRequest}
-      isRemoteMode={false}
     />
   );
 }

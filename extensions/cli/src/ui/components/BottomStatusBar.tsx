@@ -14,8 +14,6 @@ import { ResponsiveRepoDisplay } from "./ResponsiveRepoDisplay.js";
 
 export interface BottomStatusBarProps {
   currentMode: PermissionMode;
-  remoteUrl?: string;
-  isRemoteMode: boolean;
   services: any;
   navState: any;
   navigateTo: (screen: NavigationScreen, data?: any) => void;
@@ -30,8 +28,6 @@ export interface BottomStatusBarProps {
 
 export const BottomStatusBar: React.FC<BottomStatusBarProps> = ({
   currentMode,
-  remoteUrl,
-  isRemoteMode,
   services: _services,
   navState: _navState,
   navigateTo: _navigateTo,
@@ -67,7 +63,7 @@ export const BottomStatusBar: React.FC<BottomStatusBarProps> = ({
                 {"ctrl+c to exit"}
               </Text>
             ) : (
-              <ResponsiveRepoDisplay remoteUrl={remoteUrl} />
+              <ResponsiveRepoDisplay />
             )}
             <Text key="repo-separator"> </Text>
           </React.Fragment>
@@ -110,7 +106,7 @@ export const BottomStatusBar: React.FC<BottomStatusBarProps> = ({
         )}
       </Box>
       <Box marginRight={2} marginLeft={2}>
-        <UpdateNotification isRemoteMode={isRemoteMode} />
+        <UpdateNotification />
       </Box>
     </Box>
   );

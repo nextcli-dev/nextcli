@@ -4,7 +4,6 @@ import { NavigationProvider } from "./context/NavigationContext.js";
 import { TUIChat } from "./TUIChat.js";
 
 interface AppRootProps {
-  remoteUrl?: string;
   configPath?: string;
   initialPrompt?: string;
   resume?: boolean;

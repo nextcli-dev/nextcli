@@ -46,19 +46,10 @@ const SlashCommandsMaybe: React.FC<{
   show: boolean;
   inputMode: boolean;
   hideNormalUI: boolean;
-  isRemoteMode: boolean;
   assistant?: AssistantConfig;
   filter: string;
   selectedIndex: number;
-}> = ({
-  show,
-  inputMode,
-  hideNormalUI,
-  isRemoteMode: _isRemoteMode,
-  assistant,
-  filter,
-  selectedIndex,
-}) => {
+}> = ({ show, inputMode, hideNormalUI, assistant, filter, selectedIndex }) => {
   if (!show || !inputMode || hideNormalUI || !assistant) return null;
   return (
     <SlashCommandUI
@@ -73,7 +64,6 @@ const FileSearchMaybe: React.FC<{
   show: boolean;
   inputMode: boolean;
   hideNormalUI: boolean;
-  isRemoteMode: boolean;
   filter: string;
   selectedIndex: number;
   onSelect: (path: string) => void | Promise<void>;
@@ -82,13 +72,12 @@ const FileSearchMaybe: React.FC<{
   show,
   inputMode,
   hideNormalUI,
-  isRemoteMode,
   filter,
   selectedIndex,
   onSelect,
   onFilesUpdated,
 }) => {
-  if (!show || !inputMode || hideNormalUI || isRemoteMode) return null;
+  if (!show || !inputMode || hideNormalUI) return null;
   return (
     <FileSearchUI
       filter={filter}
@@ -111,7 +100,6 @@ interface UserInputProps {
   disabled?: boolean;
   placeholder?: string;
   hideNormalUI?: boolean;
-  isRemoteMode?: boolean;
   onImageInClipboardChange?: (hasImage: boolean) => void;
   onShowEditSelector?: () => void;
   onRefreshScreen?: () => void;
@@ -133,7 +121,6 @@ const UserInput: React.FC<UserInputProps> = ({
   disabled = false,
   placeholder,
   hideNormalUI = false,
-  isRemoteMode = false,
   onImageInClipboardChange,
   onShowEditSelector,
   onRefreshScreen,
@@ -309,12 +296,6 @@ const UserInput: React.FC<UserInputProps> = ({
 
   // Update file search UI state based on input
   const updateFileSearchState = (text: string, cursor: number) => {
-    // Don't show file search in remote mode
-    if (isRemoteMode) {
-      setShowFileSearch(false);
-      return;
-    }
-
     // Disable file search if we're in shell mode or slash command mode
     const trimmed = text.trimStart();
     if (trimmed.startsWith("!") || trimmed.startsWith("/")) {
@@ -460,11 +441,8 @@ const UserInput: React.FC<UserInputProps> = ({
     }
   };
 
-  // We don't queue, we just send in remote mode because the server handles queueing
   const queuesMessage = (message: string) =>
-    !isRemoteMode &&
-    (isWaitingForResponse || isCompacting) &&
-    message !== JOBS_COMMAND;
+    (isWaitingForResponse || isCompacting) && message !== JOBS_COMMAND;
 
   const handleSlashCommandNavigation = (key: any): boolean => {
     const filteredCommands = getFilteredCommands();
@@ -812,10 +790,9 @@ const UserInput: React.FC<UserInputProps> = ({
   });
 
   const renderInputText = () => {
-    const placeholderText = isRemoteMode
-      ? "Ask anything, / for slash commands, ! for shell mode"
-      : placeholder ||
-        "Ask anything, @ for context, / for slash commands, ! for shell mode";
+    const placeholderText =
+      placeholder ||
+      "Ask anything, @ for context, / for slash commands, ! for shell mode";
     if (inputText.length === 0) {
       return (
         <>
@@ -905,13 +882,10 @@ const UserInput: React.FC<UserInputProps> = ({
         borderStyle="round"
         borderTop={true}
         paddingX={1}
-        borderColor={showBashMode ? "yellow" : isRemoteMode ? "cyan" : "gray"}
+        borderColor={showBashMode ? "yellow" : "gray"}
       >
-        <Text
-          color={showBashMode ? "yellow" : isRemoteMode ? "cyan" : "blue"}
-          bold
-        >
-          {showBashMode ? "$ " : isRemoteMode ? "◉ " : "● "}
+        <Text color={showBashMode ? "yellow" : "blue"} bold>
+          {showBashMode ? "$ " : "● "}
         </Text>
         {renderInputText()}
       </Box>
@@ -920,7 +894,6 @@ const UserInput: React.FC<UserInputProps> = ({
         show={showSlashCommands}
         inputMode={inputMode}
         hideNormalUI={!!hideNormalUI}
-        isRemoteMode={!!isRemoteMode}
         assistant={assistant}
         filter={slashCommandFilter}
         selectedIndex={selectedCommandIndex}
@@ -930,7 +903,6 @@ const UserInput: React.FC<UserInputProps> = ({
         show={showFileSearch}
         inputMode={inputMode}
         hideNormalUI={!!hideNormalUI}
-        isRemoteMode={!!isRemoteMode}
         filter={fileSearchFilter}
         selectedIndex={selectedFileIndex}
         onSelect={selectFile}

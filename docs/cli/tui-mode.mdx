@@ -48,8 +48,6 @@ Type `/` to see available commands. Run `/help` for the full list.
 | `/exit` | Exit the chat |
 | `/jobs` | List background jobs and [background subagents](/cli/subagents#in-the-background), and stop them. Opens during a turn too |
 
-When you're connected to a remote environment, NextCLI also adds remote-only slash commands such as `/diff` and `/apply`.
-
 ## Queued messages
 
 Messages and commands you send while the agent works are queued and run in order once it is done. They show in the chat until then. When a queued command opens a screen, such as `/model` or `/undo`, the ones after it wait until you close that screen. `/jobs` isn't queued: it opens at once.

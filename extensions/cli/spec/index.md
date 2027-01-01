@@ -46,4 +46,3 @@ High level concepts / features should have a spec when possible. Good examples o
 - We use `ink` for UI, following the same usual React principles that we do elsewhere. Keep [components](../src/ui/components/) small, avoid `useEffect`, group logic into [hooks](../src/hooks).
 - Always use the [logger](../src/util/logger.ts) instead of `console.log`.
 - Use commander to define [commands](../src/commands/BaseCommandOptions.ts)
-- `cn remote` is intended to act the same as `cn`'s TUI in almost every way. There is a test helper that allows us to run any e2e test in _both_ remote and normal modes to ensure this is true.

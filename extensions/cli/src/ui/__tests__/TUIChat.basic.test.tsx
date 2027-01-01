@@ -47,16 +47,4 @@ describe("TUIChat - Basic UI Tests", () => {
       expect(frame).toContain("Ask anything");
     }
   });
-
-  it("handles remote URL prop", () => {
-    const { lastFrame } = render(
-      React.createElement(AppRoot, { remoteUrl: "http://localhost:3000" }),
-    );
-    const frame = lastFrame();
-
-    expect(frame).toBeDefined();
-    if (frame) {
-      expect(frame.length).toBeGreaterThan(0);
-    }
-  });
 });

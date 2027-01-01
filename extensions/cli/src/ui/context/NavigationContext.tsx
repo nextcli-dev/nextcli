@@ -16,7 +16,6 @@ export type NavigationScreen =
   | "model" // Model selector
   | "mcp" // MCP selector
   | "session" // Session selector
-  | "diff" // Full-screen diff overlay
   | "update" // Update selector
   | "edit" // Edit message selector
   | "restore" // Undo: restore files from a turn snapshot

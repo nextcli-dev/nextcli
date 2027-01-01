@@ -12,7 +12,6 @@ interface UseContextPercentageProps {
   chatHistory: ChatHistoryItem[];
   model?: ModelConfig;
   mode: PermissionMode;
-  isRemoteMode: boolean;
   isStreaming: boolean;
 }
 
@@ -74,7 +73,6 @@ export function useContextPercentage({
   chatHistory,
   model,
   mode,
-  isRemoteMode,
   isStreaming,
 }: UseContextPercentageProps): ContextUsage | null {
   const [usage, setUsage] = useState<ContextUsage | null>(null);
@@ -103,7 +101,7 @@ export function useContextPercentage({
   }, []);
 
   useEffect(() => {
-    if (isRemoteMode || !model) {
+    if (!model) {
       generation.current += 1;
       setUsage(null);
       return;
@@ -157,7 +155,7 @@ export function useContextPercentage({
       .catch(() => {
         // The bar keeps its last value. The rejection must not go unhandled.
       });
-  }, [chatHistory, model, mode, isRemoteMode, isStreaming, mcpKey]);
+  }, [chatHistory, model, mode, isStreaming, mcpKey]);
 
   return usage;
 }

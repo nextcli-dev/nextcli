@@ -1,5 +1,3 @@
-import { useEffect, useState } from "react";
-
 import { getGitBranch, getGitRemoteUrl, isGitRepo } from "../../util/git.js";
 import type { ConfigOption, ModelOption } from "../types/selectorTypes.js";
 
@@ -7,17 +5,17 @@ import { useConfigSelector } from "./useConfigSelector.js";
 import { useModelSelector } from "./useModelSelector.js";
 
 // Helper function to get repo info for responsive display
-export function getRepoInfo(remoteUrl?: string): {
+export function getRepoInfo(): {
   repoName: string;
   branchName: string | null;
   fullPath: string;
   isGitRepo: boolean;
 } {
-  let url = remoteUrl ?? "";
+  let url = "";
   const isGit = isGitRepo();
   let branchName: string | null = null;
 
-  if (!url && isGit) {
+  if (isGit) {
     const gitUrl = getGitRemoteUrl();
     if (gitUrl) {
       url = gitUrl;
@@ -47,11 +45,8 @@ export function getRepoInfo(remoteUrl?: string): {
 }
 
 // Helper function to get responsive repo URL text based on available width
-export function getResponsiveRepoText(
-  remoteUrl?: string,
-  availableWidth: number = 0,
-): string {
-  const repoInfo = getRepoInfo(remoteUrl);
+export function getResponsiveRepoText(availableWidth: number = 0): string {
+  const repoInfo = getRepoInfo();
 
   // If no available width provided, show nothing
   if (availableWidth <= 0) {
@@ -99,27 +94,8 @@ export function getResponsiveRepoText(
 }
 
 // Helper function to get repo URL text (legacy compatibility)
-export function getRepoUrlText(remoteUrl?: string): string {
-  return getResponsiveRepoText(remoteUrl);
-}
-
-// Custom hook for intro message
-export function useIntroMessage(
-  isRemoteMode: boolean,
-  _services: any,
-  _allServicesReady: boolean,
-) {
-  // Start with the right value: the intro is the first <Static> item, and
-  // adding it after history was printed would print that history again
-  const [showIntroMessage, setShowIntroMessage] = useState(!isRemoteMode);
-
-  useEffect(() => {
-    const shouldShow = !isRemoteMode;
-
-    setShowIntroMessage(shouldShow);
-  }, [isRemoteMode]);
-
-  return [showIntroMessage, setShowIntroMessage] as const;
+export function getRepoUrlText(): string {
+  return getResponsiveRepoText();
 }
 
 // Custom hook to combine all selector logic

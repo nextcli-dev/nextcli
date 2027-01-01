@@ -1,6 +1,6 @@
 import { render } from "ink-testing-library";
 import React from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   BottomStatusBar,
@@ -21,7 +21,6 @@ vi.mock("../../util/git.js", () => ({
 describe("BottomStatusBar cost", () => {
   const props: BottomStatusBarProps = {
     currentMode: "normal" as const,
-    isRemoteMode: false,
     services: { model: { model: null } },
     navState: { currentScreen: "chat" },
     navigateTo: vi.fn(),
@@ -31,9 +30,14 @@ describe("BottomStatusBar cost", () => {
   };
 
   // Outside a git repository the bar shows the working directory
+  const inFolder = (folder: string) =>
+    vi.spyOn(process, "cwd").mockReturnValue(folder);
+  afterEach(() => vi.restoreAllMocks());
+
   it("shows what the session's subagents spent of the cost", () => {
+    inFolder("/a/b");
     const { lastFrame } = render(
-      <BottomStatusBar {...props} remoteUrl="/a/b" subagentCost={0.2} />,
+      <BottomStatusBar {...props} subagentCost={0.2} />,
     );
 
     expect(lastFrame()).toContain("Cost: $0.5000 (subagents $0.2000)");
@@ -42,20 +46,18 @@ describe("BottomStatusBar cost", () => {
   // As on the macOS runner, whose working directory takes half the row: the
   // cost line wrapped
   it("keeps the cost on one line when the row is full", () => {
+    inFolder("/Users/runner/work/nextcli/nextcli/extensions/cli");
     const { lastFrame } = render(
-      <BottomStatusBar
-        {...props}
-        remoteUrl="/Users/runner/work/nextcli/nextcli/extensions/cli"
-        subagentCost={0.2}
-      />,
+      <BottomStatusBar {...props} subagentCost={0.2} />,
     );
 
     expect(lastFrame()).toContain("Cost: $0.5000 (subagents $0.2000)");
   });
 
   it("shows the cost alone when no subagent ran", () => {
+    inFolder("/a/b");
     const { lastFrame } = render(
-      <BottomStatusBar {...props} remoteUrl="/a/b" subagentCost={0} />,
+      <BottomStatusBar {...props} subagentCost={0} />,
     );
 
     expect(lastFrame()).toContain("Cost: $0.5000");

@@ -11,7 +11,6 @@ import type { UndoPlan } from "../../undo/SnapshotService.js";
 import type { RestoreMode } from "../../undo/turnSnapshot.js";
 import { ConfigSelector } from "../ConfigSelector.js";
 import type { NavigationScreen } from "../context/NavigationContext.js";
-import { DiffViewer } from "../DiffViewer.js";
 import { EditMessageSelector } from "../EditMessageSelector.js";
 import type {
   ActivePermissionRequest,
@@ -56,9 +55,7 @@ interface ScreenContentProps {
   handleFileAttached: (filePath: string, content: string) => void;
   isInputDisabled: boolean;
   wasInterrupted?: boolean;
-  isRemoteMode: boolean;
   onImageInClipboardChange?: (hasImage: boolean) => void;
-  diffContent?: string;
   chatHistory?: ChatHistoryItem[];
   handleEditMessage?: (messageIndex: number, newContent: string) => void;
   onShowEditSelector?: () => void;
@@ -103,9 +100,7 @@ export const ScreenContent: React.FC<ScreenContentProps> = ({
   handleFileAttached,
   isInputDisabled,
   wasInterrupted = false,
-  isRemoteMode,
   onImageInClipboardChange,
-  diffContent,
   chatHistory = [],
   handleEditMessage,
   onShowEditSelector,
@@ -176,16 +171,6 @@ export const ScreenContent: React.FC<ScreenContentProps> = ({
     );
   }
 
-  // Diff viewer overlay
-  if (isScreenActive("diff")) {
-    return (
-      <DiffViewer
-        diffContent={diffContent || ""}
-        onClose={closeCurrentScreen}
-      />
-    );
-  }
-
   // Edit message selector
   if (isScreenActive("edit")) {
     return (
@@ -238,7 +223,6 @@ export const ScreenContent: React.FC<ScreenContentProps> = ({
         wasInterrupted={wasInterrupted}
         handleFileAttached={handleFileAttached}
         isInputDisabled={isInputDisabled}
-        isRemoteMode={isRemoteMode}
         onImageInClipboardChange={onImageInClipboardChange}
         onShowEditSelector={onShowEditSelector}
         onRefreshScreen={onRefreshScreen}
