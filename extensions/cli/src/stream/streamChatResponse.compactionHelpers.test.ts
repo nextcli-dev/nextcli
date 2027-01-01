@@ -1,13 +1,18 @@
 import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import { ModelConfig } from "@nextcli/config-yaml";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetCompactionMode } from "../checkpoint/mode.js";
 import { compactChatHistory } from "../compaction.js";
 import { convertToUnifiedHistory } from "../conversion/messageConversion.js";
 import { ChatHistoryService } from "../services/ChatHistoryService.js";
 import { updateSessionHistory } from "../session.js";
+import {
+  startInBackground,
+  stopSubagents,
+  takeReports,
+} from "../subagent/background.js";
 import { ToolCall } from "../tools/index.js";
 
 import {
@@ -166,6 +171,81 @@ describe("compaction helpers", () => {
 
     // The model goes on from the kept message, unprompted
     expect(result).toEqual({ chatHistory: checkpoint, wasCompacted: true });
+  });
+
+  describe("while a background subagent runs", () => {
+    const stillRunning = expect.stringMatching(
+      /^Subagents that still run in the background:\n- subagent_\d+ \(reader\): Read the logs\n/,
+    );
+    const contents = (history: ChatHistoryItem[]) =>
+      history.map((item) => item.message.content);
+
+    beforeEach(() => {
+      startInBackground(
+        { name: "reader", task: "Read the logs" },
+        (_, { signal }) =>
+          new Promise((resolve) =>
+            signal.addEventListener("abort", () => resolve("")),
+          ),
+      );
+    });
+
+    afterEach(async () => {
+      await stopSubagents();
+      takeReports();
+    });
+
+    it("say so after the summary, and size the summary for it", async () => {
+      const { chatHistory } = await handlePreApiCompaction(
+        longHistory,
+        options(false),
+      );
+
+      expect(contents(chatHistory)).toEqual([
+        "Summary",
+        COMPACTION_NEXT_PROMPT,
+        stillRunning,
+      ]);
+      const sized = vi.mocked(compactChatHistory).mock.calls[0][3]!;
+      expect(contents(sized.followedBy!)).toEqual([
+        COMPACTION_NEXT_PROMPT,
+        stillRunning,
+      ]);
+    });
+
+    it("say so after the messages a checkpoint kept", async () => {
+      vi.mocked(compactChatHistory).mockResolvedValueOnce({
+        compactedHistory: [...summary, ...shortHistory],
+        compactionIndex: 0,
+        compactionContent: "Summary",
+        omittedMessages: 0,
+        shortenedOutputs: 0,
+        checkpoint: { foldedMessages: 1, keptMessages: 1 },
+      });
+
+      const { chatHistory } = await handlePreApiCompaction(
+        longHistory,
+        options(false),
+      );
+
+      expect(contents(chatHistory)).toEqual([
+        "Summary",
+        "Review the change",
+        stillRunning,
+      ]);
+    });
+
+    it("don't tell another subagent about it", async () => {
+      const { chatHistory } = await handlePreApiCompaction(longHistory, {
+        ...options(false),
+        ownHistory: true,
+      });
+
+      expect(contents(chatHistory)).toEqual([
+        "Summary",
+        COMPACTION_NEXT_PROMPT,
+      ]);
+    });
   });
 
   it("do not compact inside a compaction, even over the limit", async () => {

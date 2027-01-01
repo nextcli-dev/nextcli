@@ -3,7 +3,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { viewDiffTool } from "./viewDiff.js";
 
@@ -64,5 +64,32 @@ describe("Diff", () => {
       expect(result).toMatch(/^Error: Diff runs only in the working directory/);
       expect(fs.existsSync(marker)).toBe(false);
     },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "doesn't wait for git when it is interrupted",
+    async () => {
+      const slow = path.join(dir, "slow.sh");
+      fs.writeFileSync(
+        slow,
+        `#!/bin/sh
+: > "${marker}"
+while [ -d "${dir}" ]; do sleep 0.1; done
+`,
+        { mode: 0o755 },
+      );
+      execFileSync("git", ["config", "diff.external", slow], { cwd: dir });
+      const turn = new AbortController();
+      const result = viewDiffTool.run(
+        {},
+        { toolCallId: "1", parallelToolCallCount: 1, signal: turn.signal },
+      );
+      await vi.waitFor(() => expect(fs.existsSync(marker)).toBe(true), 10_000);
+
+      turn.abort();
+
+      expect(await result).toContain("aborted");
+    },
+    15_000,
   );
 });

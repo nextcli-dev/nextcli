@@ -20,7 +20,7 @@ No rule, flag or mode can undo these:
 
 - `--readonly` never runs `Edit`, `MultiEdit` or `Write`.
 - Under `--readonly`, `Bash` runs only read-only commands.
-- A subagent never runs a tool in `SUBAGENT_CHILD_EXCLUDED_TOOLS` (`packages/subagent`): `Subagent`, `AskQuestion`, `SearchHistory`, `ReadHistory`, `Exit`, `ReportFailure` and `UploadArtifact`.
+- A subagent never runs a tool in `SUBAGENT_CHILD_EXCLUDED_TOOLS` (`packages/subagent`): `Subagent`, `StopSubagent`, `AskQuestion`, `SearchHistory`, `ReadHistory`, `Exit`, `ReportFailure` and `UploadArtifact`.
 - A subagent never runs a tool its definition's `disallowedTools` names, nor, when the definition has a `tools` list, any tool outside it. A definition with `readonly: true` (or `permissionMode: plan`) runs under the `--readonly` ceiling.
 - A command `terminal-security` marks disabled (`rm -rf /`) never runs.
 - A destructive command (a broad delete) always needs a person.

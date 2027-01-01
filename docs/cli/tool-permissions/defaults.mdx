@@ -8,7 +8,7 @@ description: "The permission each cn tool gets by default in the TUI, in headles
 
 | Tool | `cn` (TUI) | `cn -p` | `cn --readonly` | `cn -p --readonly` |
 |------|------------|---------|-----------------|--------------------|
-| `Read`, `List`, `Search`, `Diff`, `Checklist`, `Status`, `CheckBackgroundJob`, `Skills`, `Exit`, `ReportFailure` | `allow` | `allow` | `allow` | `allow` |
+| `Read`, `List`, `Search`, `Diff`, `Checklist`, `Status`, `CheckBackgroundJob`, `StopSubagent`, `Skills`, `Exit`, `ReportFailure` | `allow` | `allow` | `allow` | `allow` |
 | `AskQuestion` | `allow` | `exclude` | `allow` | `exclude` |
 | `SearchHistory`, `ReadHistory` | `allow` | `exclude` | `allow` | `exclude` |
 | `Edit`, `MultiEdit`, `Write` | `ask` | `ask`, so refused | `exclude` | `exclude` |
@@ -32,6 +32,7 @@ Some tools exist only in some runs:
 | `ReportFailure` | with `--id` |
 | `UploadArtifact` | with `--id` and `--beta-upload-artifact-tool` |
 | `Subagent` | when at least one [subagent is defined](/cli/subagents#where-cn-reads-subagents) |
+| `StopSubagent` | with `Subagent` in `cn -p`, where subagents can run [in the background](/cli/subagents#in-the-background) |
 | `SearchHistory`, `ReadHistory` | in the TUI and `cn serve`, never in a subagent. Not in `cn -p`, with or without `--auto`, unless [checkpoint compaction](/cli/configuration#compaction) is on; `--allow SearchHistory` opts a run in, except under `--auto`, which ignores the flags. Searching every session, or reading another session's turns or outline, asks first. In `cn -p` they read only this session: any other scope or session is an error the model can recover from, and the run goes on |
 
 A capable model gets `MultiEdit`, and other models get `Edit`. Both have the same permissions.
@@ -49,4 +50,4 @@ In every kind of run, `Bash` runs without secret-like environment variables (`--
 | `cn -p --readonly` | nobody | flags, then the plan-mode defaults. Never writes; `Bash` read-only. This is what `nextcli-checks` runs on a pull request. Add `--confine-reads` to keep `Read`, `List`, `Diff` and `Search` inside the working directory |
 | `cn review` | nobody | `--exclude` and `--ask`, then the closed headless defaults plus `Edit`, `MultiEdit` and `Write` for files inside the worker's worktree (never its `.git`), so the worker can fix them. Reads stay inside the worktree, as with `--confine-reads`. `cn review` refuses `--allow`, `--auto`, `--pass-env` and `--allow-private-fetch` |
 | `cn review --readonly` | nobody | `--exclude` and `--ask`, then the plan-mode defaults. Never writes; `Bash` read-only; reads stay inside the worktree |
-| `Subagent` | whoever approves the session's calls: you in `cn`, the client in `cn serve`. Nobody in `cn -p`, so `ask` is refused | the session's rules and limits. A subagent never gets `Subagent`, `AskQuestion`, `SearchHistory`, `ReadHistory`, `Exit`, `ReportFailure` or `UploadArtifact`, whatever the rules allow. Its definition can narrow its tools further: see [subagents](/cli/subagents#permissions) |
+| `Subagent` | whoever approves the session's calls: you in `cn`, the client in `cn serve`. Nobody in `cn -p`, so `ask` is refused | the session's rules and limits. A subagent never gets `Subagent`, `StopSubagent`, `AskQuestion`, `SearchHistory`, `ReadHistory`, `Exit`, `ReportFailure` or `UploadArtifact`, whatever the rules allow. Its definition can narrow its tools further: see [subagents](/cli/subagents#permissions) |

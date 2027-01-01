@@ -352,6 +352,35 @@ describe("calls that overlap", () => {
     });
   });
 
+  // It left them in the background, and works beside them
+  it.each([
+    ["--max-turns", { maxTurns: "4" }],
+    ["--max-session-tokens", { maxSessionTokens: "100000" }],
+    ["--max-cost", { maxCost: "1" }],
+  ])(
+    "put the run at its limit when %s doesn't cover another call and their answers",
+    async (_, limits) => {
+      configureAgentLoopLimits(limits);
+      const lastCall = { tokens: 22_000, cost: 0.15 };
+      const run = new AgentLoopBudget(() => 0.35);
+      const child = new AgentLoopBudget(() => 0.35, true, {
+        parentBudget: run,
+      });
+      for (const budget of [run, child]) {
+        expect(budget.nextTurn()).toBeUndefined();
+        await call(budget, lastCall);
+      }
+
+      expect(run.atLimit()).toBe(true);
+      // Asking makes no call, and doesn't end the run
+      expect(getLimitReached()).toBeUndefined();
+
+      child.end();
+      expect(run.atLimit()).toBe(false);
+      expect(run.nextTurn()).toBeUndefined();
+    },
+  );
+
   describe("on their first call, before any usage is known", () => {
     /** Subagents of one run that start with a request of this size */
     const starting = (firstCall: CallUsage) => {

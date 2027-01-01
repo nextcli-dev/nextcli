@@ -33,9 +33,22 @@ describe("parseSubagentFile", () => {
       tools: ["Read", "Search", "List", "Bash"],
       disallowedTools: [],
       maxTurns: 5,
+      background: false,
       source: ".claude/agents/reader.md",
     });
   });
+
+  it.each(["background", "is_background"])(
+    "always runs a subagent with %s: true in the background",
+    (key) => {
+      const define = (value: unknown) =>
+        parse({ description: "Watches the build", [key]: value });
+
+      expect(define(true).definition?.background).toBe(true);
+      expect(define(true).notes).toEqual([]);
+      expect(define(false).definition?.background).toBe(false);
+    },
+  );
 
   it("reads a tool list written as YAML, and maps Edit to both edit tools", () => {
     const { definition } = parse({

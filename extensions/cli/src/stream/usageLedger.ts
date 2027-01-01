@@ -27,6 +27,11 @@ export class UsageLedger {
     addUsage(this.used, usage);
   }
 
+  /** What the calls that ended have used, without the open ones */
+  settled(): Readonly<CallUsage> {
+    return this.used;
+  }
+
   /** Holds the next call of `caller` at its estimate, unless it is held */
   hold(caller: object, estimate: () => CallUsage): void {
     if (!this.held.has(caller)) {

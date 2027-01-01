@@ -15,6 +15,12 @@ import {
   anthropicRequestThinkingBudget,
   BaseLlmApi,
 } from "@nextcli/openai-adapters";
+import {
+  formatSubagentResult,
+  subagentReports,
+  subagentsStillRunning,
+  SubagentStatus,
+} from "@nextcli/subagent";
 import type { ChatCompletionChunk } from "openai/resources/chat/completions.mjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -383,6 +389,20 @@ describe("checkpoint compaction", () => {
       user(COMPACTION_NEXT_PROMPT),
       user(EMPTY_ANSWER_PROMPT),
       user(
+        subagentReports([
+          formatSubagentResult({
+            name: "reader",
+            status: SubagentStatus.Completed,
+            report: "SUBAGENT_REPORT",
+          }),
+        ]),
+      ),
+      user(
+        subagentsStillRunning([
+          { id: "subagent_1", name: "reader", task: "SUBAGENT_TASK" },
+        ]),
+      ),
+      user(
         wrapUpMessage(
           checkAgentLoopLimits(
             { maxTurns: 5, maxIdenticalToolCalls: 2 },
@@ -409,6 +429,8 @@ describe("checkpoint compaction", () => {
     expect(content).not.toContain(COMPACTION_NEXT_PROMPT);
     expect(content).not.toContain(EMPTY_ANSWER_PROMPT);
     expect(content).not.toContain("limit of 5 model calls");
+    expect(content).not.toContain("SUBAGENT_REPORT");
+    expect(content).not.toContain("SUBAGENT_TASK");
   });
 
   it("takes the open items from a Checklist call still in the kept messages", async () => {

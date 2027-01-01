@@ -15,6 +15,7 @@ import {
 } from "@nextcli/context";
 import type { ChatCompletionTool } from "openai/resources/chat/completions.mjs";
 
+import { settledWithin } from "../util/settledWithin.js";
 import {
   countTotalInputTokens,
   getModelContextLimit,
@@ -77,14 +78,10 @@ export function trackPreparation(preparation: CheckpointPreparation): void {
 export async function untilRecorded(
   preparations: CheckpointPreparation[],
 ): Promise<void> {
-  let timer: NodeJS.Timeout | undefined;
-  await Promise.race([
-    Promise.all(preparations.map((preparation) => preparation.result)),
-    new Promise((resolve) => {
-      timer = setTimeout(resolve, STOPPED_CALL_WAIT_MS);
-    }),
-  ]);
-  clearTimeout(timer);
+  await settledWithin(
+    preparations.map((preparation) => preparation.result),
+    STOPPED_CALL_WAIT_MS,
+  );
 }
 
 /**

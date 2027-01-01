@@ -9,7 +9,7 @@ import { findUp } from "find-up";
 
 import { parseEnvNumber } from "../util/truncateOutput.js";
 
-import { Tool } from "./types.js";
+import { Tool, ToolRunContext } from "./types.js";
 
 // No shell: the pattern and path the model chooses and the .gitignore
 // lines of the repository under review are arguments, never shell syntax
@@ -43,6 +43,7 @@ async function searchWithRipgrep(
   pattern: string,
   searchPath: string,
   filePattern?: string,
+  signal?: AbortSignal,
 ) {
   const args = ["--line-number", "--with-filename", "--color", "never"];
   if (filePattern) {
@@ -55,7 +56,7 @@ async function searchWithRipgrep(
   // tree (.ignore, .rgignore) that lists `!.git`, where a CI checkout can
   // keep its token
   args.push("-g", "!.git", "-e", pattern, "--", searchPath);
-  const { stdout, stderr } = await execFilePromise("rg", args);
+  const { stdout, stderr } = await execFilePromise("rg", args, { signal });
   return { stdout, stderr };
 }
 
@@ -64,6 +65,7 @@ async function searchWithGrepOrFindstr(
   pattern: string,
   searchPath: string,
   filePattern?: string,
+  signal?: AbortSignal,
 ) {
   if (process.platform === "win32") {
     // findstr reads a file pattern as a path (`..\..\.env`) or, from `/`
@@ -81,7 +83,7 @@ async function searchWithGrepOrFindstr(
     const { stdout, stderr } = await execFilePromise(
       "findstr",
       ["/S", "/N", "/P", "/R", `/C:${pattern}`, filePattern || "*"],
-      { cwd: searchPath },
+      { cwd: searchPath, signal },
     );
     return { stdout: withoutGitFolderLines(stdout), stderr };
   }
@@ -95,7 +97,7 @@ async function searchWithGrepOrFindstr(
     args.push(`--include=${filePattern}`);
   }
   args.push("--exclude-dir=.git", "-e", pattern, ".");
-  return await execFilePromise("grep", args, { cwd: searchPath });
+  return await execFilePromise("grep", args, { cwd: searchPath, signal });
 }
 
 /**
@@ -169,11 +171,14 @@ export const searchCodeTool: Tool = {
       ],
     };
   },
-  run: async (args: {
-    pattern: string;
-    path?: string;
-    file_pattern?: string;
-  }): Promise<string> => {
+  run: async (
+    args: {
+      pattern: string;
+      path?: string;
+      file_pattern?: string;
+    },
+    context?: ToolRunContext,
+  ): Promise<string> => {
     const searchPath = args.path || process.cwd();
     if (!fs.existsSync(searchPath)) {
       throw new ContinueError(
@@ -203,6 +208,7 @@ export const searchCodeTool: Tool = {
           args.pattern,
           searchPath,
           args.file_pattern,
+          context?.signal,
         );
         stdout = results.stdout;
         stderr = results.stderr;
@@ -211,6 +217,7 @@ export const searchCodeTool: Tool = {
           args.pattern,
           searchPath,
           args.file_pattern,
+          context?.signal,
         );
         stdout = results.stdout;
         stderr = results.stderr;

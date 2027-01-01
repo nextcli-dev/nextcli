@@ -4,6 +4,7 @@ import { stopPreparations } from "../checkpoint/state.js";
 import { cacheHitPercent } from "../context/lastUsage.js";
 import { backgroundJobService } from "../services/BackgroundJobService.js";
 import { getSessionUsage } from "../session.js";
+import { subagentsSaved } from "../subagent/unsaved.js";
 import { telemetryService } from "../telemetry/telemetryService.js";
 
 import { abortAll } from "./abortRegistry.js";
@@ -217,6 +218,8 @@ export async function gracefulExit(code: number = 0): Promise<void> {
   // in the TUI and cn serve, and subagents'): their stopped calls are
   // recorded before the usage below
   await stopPreparations();
+  // The subagents stopped above, so their transcripts are saved
+  await subagentsSaved();
 
   // Display session usage breakdown in verbose mode
   displaySessionUsage();

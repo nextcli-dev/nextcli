@@ -13,6 +13,7 @@ import { runTerminalCommandTool } from "./runTerminalCommand.js";
 import { searchCodeTool } from "./searchCode.js";
 import { SKILLS_TOOL_META } from "./skills.js";
 import { statusTool } from "./status.js";
+import { stopSubagentTool } from "./stopSubagent.js";
 import { uploadArtifactTool } from "./uploadArtifact.js";
 import { viewDiffTool } from "./viewDiff.js";
 import { writeChecklistTool } from "./writeChecklist.js";
@@ -34,6 +35,7 @@ export const ALL_BUILT_IN_TOOLS = [
   searchHistoryTool,
   statusTool,
   SUBAGENT_TOOL_META,
+  stopSubagentTool,
   SKILLS_TOOL_META,
   uploadArtifactTool,
   viewDiffTool,

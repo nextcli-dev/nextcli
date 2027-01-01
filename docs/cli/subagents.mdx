@@ -41,12 +41,13 @@ With no subagent defined, the `Subagent` tool isn't offered. A run whose rules d
 | `disallowedTools` | Tools the subagent never gets, in the same form |
 | `model` | `inherit` (the default) or the exact `name` of a model in your config. See [Models](#models) |
 | `maxTurns` | The most model calls the subagent makes. Its last call writes its final answer |
+| `background: true` | The subagent always runs [in the background](#in-the-background), where the run offers that. Cursor's `is_background: true` works too |
 | `readonly: true` | No `Edit`, `MultiEdit` or `Write`, and `Bash` runs only [read-only commands](/cli/tool-permissions/read-only-commands), as under `--readonly` |
 | `permissionMode` | `plan` works as `readonly: true`. `default` and `dontAsk` change nothing. `acceptEdits`, `auto` and `bypassPermissions` are never applied: the subagent keeps the session's permissions |
 
 The body after the frontmatter is added to the subagent's system prompt.
 
-`cn` skips a file, with a warning, when it has no `description`, its frontmatter isn't valid YAML, its name breaks the rules above, `tools` lists `Agent` or `Task` (a subagent can't start subagents), or it sets `isolation: worktree`. `hooks`, `mcpServers`, `skills`, `memory`, `background`, `effort` and `color` are ignored, so a file in a repository can't start processes through them.
+`cn` skips a file, with a warning, when it has no `description`, its frontmatter isn't valid YAML, its name breaks the rules above, `tools` lists `Agent` or `Task` (a subagent can't start subagents), or it sets `isolation: worktree`. `hooks`, `mcpServers`, `skills`, `memory`, `effort` and `color` are ignored, so a file in a repository can't start processes through them.
 
 Warnings print in the terminal, or on stderr with `cn -p`, once for each version of a file, and go to `~/.continue/logs/cn.log`.
 
@@ -81,7 +82,7 @@ A tool in `tools` still goes through the session's permissions; the list only re
 
 A subagent runs under the session's rules, read again for each of its requests, so a mode switch applies to it at once. On top of them:
 
-- It never gets `Subagent`, `AskQuestion`, `SearchHistory`, `ReadHistory`, `Exit`, `ReportFailure` or `UploadArtifact`, whatever the rules allow.
+- It never gets `Subagent`, `StopSubagent`, `AskQuestion`, `SearchHistory`, `ReadHistory`, `Exit`, `ReportFailure` or `UploadArtifact`, whatever the rules allow.
 - Its `tools`, `disallowedTools` and `readonly` narrow what is left.
 
 The `Subagent` tool itself asks in the TUI and is excluded in `cn -p`, so a headless run needs `--allow Subagent`. See the [defaults](/cli/tool-permissions/defaults).
@@ -104,11 +105,27 @@ cn --max-subagents 1
 
 <kbd>Esc</kbd> or <kbd>Ctrl</kbd>+<kbd>C</kbd> stops all of them with the rest of the turn.
 
+## In the background
+
+In `cn -p`, the main agent can start a subagent in the background and go on with other work. It decides that for each call, unless the subagent's file sets `background: true`.
+
+```bash
+cn -p "Run the test suite with test-runner in the background. Meanwhile, update the README for the new --json flag." --allow Subagent --allow "Bash(npm test*)" --allow "Edit(README.md)"
+```
+
+- **Reports:** a subagent's report reaches the main agent before its next model call. `cn` waits for every report before the final answer. When [`--max-time`](#limits) runs short, it stops the ones that still run.
+- **Stopping one:** the main agent has a `StopSubagent` tool. It returns the last text the subagent finished writing. Files it changed stay changed.
+- **A run that ends early,** at an error or a refused call, stops its subagents. Their transcripts are still saved.
+
+Background subagents count towards `--max-subagents`. With `1`, none run in the background.
+
+In the TUI and `cn serve`, the main agent always waits for its subagents.
+
 ## Limits
 
 A subagent's model calls count against the run's `--max-turns`, `--max-session-tokens`, `--max-cost` and `--max-time`. It stops one call early, so the main agent keeps a call for its own answer. `maxTurns` caps the subagent's own calls on top of that.
 
-Subagents that run at the same time also keep room for each other's final answers. Near a limit, each one wraps up with what it has found.
+Subagents that run at the same time also keep room for each other's final answers. Near a limit, each one wraps up with what it has found. The main agent stops working beside its background subagents there, and waits for their reports. `--max-time` is the exception: when only the time for the final answer is left, subagents that still run are stopped, and the main agent gets the last text each finished writing.
 
 ## Results and transcripts
 

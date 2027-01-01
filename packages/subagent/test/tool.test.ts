@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  CLI_STOP_SUBAGENT_TOOL_NAME,
   CLI_SUBAGENT_TOOL_NAME,
   SUBAGENT_CHILD_EXCLUDED_TOOLS,
   SUBAGENT_TOOL_PARAMETERS,
@@ -38,6 +39,21 @@ describe("the Subagent tool", () => {
     );
   });
 
+  it("says when to use the background only where the run offers it", () => {
+    const agents = [
+      { name: "reader", description: "Reads files" },
+      { name: "watcher", description: "Watches", background: true },
+    ];
+
+    const offered = subagentToolDescription(agents, 4, true);
+    expect(offered).toContain("Set background to true only when");
+    expect(offered).toContain("- reader: Reads files\n");
+    expect(offered).toContain(
+      "- watcher: Watches (always runs in the background)",
+    );
+    expect(subagentToolDescription(agents, 4)).not.toContain("background");
+  });
+
   it("names the subagents in the subagent_name parameter", () => {
     expect(subagentNameDescription(["reader", "writer"])).toBe(
       "The type of specialized agent to use for this task. Available agents: reader, writer",
@@ -53,7 +69,10 @@ describe("the Subagent tool", () => {
     }
   });
 
-  it("never gives a subagent another subagent", () => {
+  it("never gives a subagent another subagent, or lets it stop one", () => {
     expect(SUBAGENT_CHILD_EXCLUDED_TOOLS).toContain(CLI_SUBAGENT_TOOL_NAME);
+    expect(SUBAGENT_CHILD_EXCLUDED_TOOLS).toContain(
+      CLI_STOP_SUBAGENT_TOOL_NAME,
+    );
   });
 });

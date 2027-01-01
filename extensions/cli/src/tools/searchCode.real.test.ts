@@ -2,7 +2,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { searchCodeTool } from "./searchCode.js";
 
@@ -98,3 +98,46 @@ describe.skipIf(process.platform === "win32")(
     searchesUntrustedRepository("/usr/bin:/bin");
   },
 );
+
+describe.skipIf(process.platform === "win32")("an interrupted Search", () => {
+  let bin: string;
+  const savedPath = process.env.PATH;
+
+  beforeEach(() => {
+    bin = fs.mkdtempSync(path.join(os.tmpdir(), "search-bin-"));
+    process.env.PATH = bin;
+  });
+
+  afterEach(() => {
+    process.env.PATH = savedPath;
+    fs.rmSync(bin, { recursive: true, force: true });
+  });
+
+  // PATH has only the one named: without rg, Search runs grep
+  it.each(["rg", "grep"])(
+    "doesn't wait for %s to end",
+    async (command) => {
+      const started = path.join(bin, "started");
+      fs.writeFileSync(
+        path.join(bin, command),
+        `#!/bin/sh
+[ "$1" = --version ] && exit 0
+: > "${started}"
+while [ -d "${bin}" ]; do /bin/sleep 0.1; done
+`,
+        { mode: 0o755 },
+      );
+      const turn = new AbortController();
+      const result = searchCodeTool.run(
+        { pattern: "TOKEN" },
+        { toolCallId: "1", parallelToolCallCount: 1, signal: turn.signal },
+      );
+      await vi.waitFor(() => expect(fs.existsSync(started)).toBe(true), 10_000);
+
+      turn.abort();
+
+      await expect(result).rejects.toThrow("aborted");
+    },
+    15_000,
+  );
+});

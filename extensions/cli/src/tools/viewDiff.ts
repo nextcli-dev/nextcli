@@ -9,7 +9,7 @@ import {
   truncateOutputFromEnd,
 } from "../util/truncateOutput.js";
 
-import { Tool } from "./types.js";
+import { Tool, ToolRunContext } from "./types.js";
 
 // Output truncation defaults
 const DEFAULT_DIFF_MAX_CHARS = 50000;
@@ -50,7 +50,10 @@ export const viewDiffTool: Tool = {
       ],
     };
   },
-  run: async (args: { path?: string }): Promise<string> => {
+  run: async (
+    args: { path?: string },
+    context?: ToolRunContext,
+  ): Promise<string> => {
     try {
       if (args.path && !fs.existsSync(args.path)) {
         return `Error: Path does not exist: ${args.path}`;
@@ -80,6 +83,7 @@ export const viewDiffTool: Tool = {
       // be replaced by CRLF" with core.autocrlf, still printed the diff
       const { stdout } = await execPromise("git diff", {
         cwd: repoPath,
+        signal: context?.signal,
       });
 
       if (!stdout.trim()) {
