@@ -2,12 +2,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ChildRun } from "../stream/runHistory.js";
 import type { StreamCallbacks } from "../stream/streamChatResponse.types.js";
+import type { ToolRunContext } from "../tools/types.js";
 import { abortAll, resetAbortRegistryForTests } from "../util/abortRegistry.js";
+import { backgroundSignalManager } from "../util/backgroundSignalManager.js";
 
 import {
+  backgroundSubagents,
+  BackgroundSubagentState,
+  dropSubagents,
   hasBackgroundSubagents,
+  keepSubagentsAcrossRuns,
+  resetSubagentLifetime,
   runningSubagents,
+  runToWake,
   stopSubagents,
+  stopSubagentsForUser,
   takeReports,
   waitForSubagents,
 } from "./background.js";
@@ -76,11 +85,16 @@ const context = (toolCallId: string) => ({
 });
 
 /** A Subagent call of the turn, where the run offers background subagents */
-async function call(task: string, background?: boolean, offered = true) {
+async function call(
+  task: string,
+  background?: boolean,
+  offered = true,
+  more: Partial<ToolRunContext> = {},
+) {
   const tool = (await subagentTool(offered))!;
   return tool.run(
     { description: task, prompt: task, subagent_name: "reader", background },
-    context(task),
+    { ...context(task), ...more },
   );
 }
 
@@ -120,6 +134,7 @@ beforeEach(() => {
 afterEach(async () => {
   await stopSubagents();
   takeReports();
+  resetSubagentLifetime();
   configureMaxSubagents();
   resetAbortRegistryForTests();
 });
@@ -216,13 +231,120 @@ describe("a background Subagent call", () => {
   });
 });
 
+describe("Ctrl+B", () => {
+  it("moves the subagents the turn waits for, as if they had started there", async () => {
+    const first = call("a");
+    const second = call("b");
+    await haveStarted("a", "b");
+    expect(showOutput).toHaveBeenCalledTimes(2);
+
+    backgroundSignalManager.signalBackground();
+    const id = idOf(await first);
+    expect(await second).toContain("Running in the background as ");
+    expect(runningSubagents().map(({ task }) => task)).toEqual(["a", "b"]);
+    // What it had shown under its call goes on in the panel
+    expect(backgroundSubagents()[0]).toMatchObject({
+      id,
+      toolCallId: "a",
+      progress: "Working on a",
+      state: BackgroundSubagentState.Running,
+    });
+
+    // The turn no longer stops them, and their calls have their results
+    turn.abort();
+    end.a();
+    await vi.waitFor(() => expect(runningSubagents()).toHaveLength(1));
+    expect(takeReports()[0]).toContain(
+      `ANSWER a\n</subagent_result>\n<task_metadata>\nstatus: completed\nid: ${id}\n`,
+    );
+    expect(showOutput).toHaveBeenCalledTimes(2);
+  });
+
+  it("changes how its asks are shown: the turn no longer waits for it", async () => {
+    const onPermissionRequest = vi.fn();
+    const result = call("a", undefined, true, { onPermissionRequest });
+    await haveStarted("a");
+    const child = childStream.mock.calls[0][4] as StreamCallbacks;
+    const lastAsk = () => {
+      child.onToolPermissionRequest!("Bash", {}, "request_1");
+      return onPermissionRequest.mock.lastCall![4];
+    };
+    const ask = { name: "reader", toolCallId: "a", task: "a" };
+
+    expect(lastAsk()).toEqual({ ...ask, background: false });
+    backgroundSignalManager.signalBackground();
+    await result;
+
+    expect(lastAsk()).toEqual({ ...ask, background: true });
+  });
+
+  it("leaves a call that has ended, and one the run can't leave, as they are", async () => {
+    const ended = call("a");
+    await haveStarted("a");
+    end.a();
+    expect(await ended).toContain("ANSWER a");
+    const waitedFor = call("b", undefined, false);
+    await haveStarted("a", "b");
+
+    backgroundSignalManager.signalBackground();
+
+    expect(runningSubagents()).toEqual([]);
+    end.b();
+    expect(await waitedFor).toContain("ANSWER b");
+  });
+});
+
+describe("runToWake", () => {
+  it("is for a report that came, unless the user stopped the subagent", async () => {
+    await call("a", true);
+    await call("b", true);
+    await haveStarted("a", "b");
+    expect(runToWake()).toBeUndefined();
+
+    stopSubagentsForUser(backgroundSubagents()[0].id);
+    await vi.waitFor(() => expect(runningSubagents()).toHaveLength(1));
+    expect(runToWake()).toBeUndefined();
+    expect(backgroundSubagents()[0].state).toBe(
+      BackgroundSubagentState.Stopped,
+    );
+
+    end.b();
+    await reportCame();
+    expect(runToWake()).toBeDefined();
+    // The main agent learns of the stopped one too
+    expect(takeReports()[0]).toContain("status: interrupted");
+  });
+});
+
+describe("dropSubagents", () => {
+  it("stops the ones of some calls, whose reports never come", async () => {
+    await call("a", true);
+    await call("b", true);
+    await haveStarted("a", "b");
+
+    dropSubagents(new Set(["a"]));
+    await subagentsSaved();
+
+    expect(backgroundSubagents().map(({ task }) => task)).toEqual(["b"]);
+    expect(writeSubagentTranscript).toHaveBeenCalledWith(
+      expect.objectContaining({ toolCallId: "a", status: "interrupted" }),
+    );
+    dropSubagents();
+    expect(hasBackgroundSubagents()).toBe(false);
+  });
+});
+
 describe("offersBackgroundSubagents", () => {
-  it("is for a headless run with more than one subagent at a time", () => {
+  it("is for cn -p and the terminal UI, with more than one subagent at a time", () => {
     expect(offersBackgroundSubagents(true)).toBe(true);
-    // Its turns end while subagents run: nothing gives it their reports yet
+    // cn serve: nothing reads a report that comes between its turns yet
     expect(offersBackgroundSubagents(false)).toBe(false);
+
+    keepSubagentsAcrossRuns();
+    expect(offersBackgroundSubagents(false)).toBe(true);
     configureMaxSubagents("1");
     expect(offersBackgroundSubagents(true)).toBe(false);
+    expect(offersBackgroundSubagents(false)).toBe(false);
   });
 });
 
@@ -290,25 +412,20 @@ describe("waitForSubagents", () => {
     ]);
   });
 
-  it("stops them when the run is interrupted, before the wait or during it", async () => {
+  it("ends when the run is interrupted, and leaves them running", async () => {
     const waiting = waitForSubagents(turn.signal);
     turn.abort();
     await waiting;
-    expect(takeReports()).toHaveLength(2);
-
-    await call("c", true);
+    // Interrupted before the wait
     await waitForSubagents(turn.signal);
-    expect(takeReports()).toHaveLength(1);
+
+    expect(runningSubagents()).toHaveLength(2);
   });
 
-  it("stops the ones that still run when the time is up", async () => {
-    end.a();
+  it("ends when the time is up", async () => {
     await waitForSubagents(turn.signal, Date.now());
 
-    expect(takeReports().map((r) => /^status: .*$/m.exec(r)![0])).toEqual([
-      "status: completed",
-      "status: interrupted",
-    ]);
+    expect(runningSubagents()).toHaveLength(2);
   });
 
   it("waits on when the time left is more than a timer takes", async () => {

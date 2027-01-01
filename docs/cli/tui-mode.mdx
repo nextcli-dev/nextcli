@@ -46,7 +46,7 @@ Type `/` to see available commands. Run `/help` for the full list.
 | `/title` | Set the title for the current session |
 | `/rename` | Rename the current session (alias for `/title`) |
 | `/exit` | Exit the chat |
-| `/jobs` | List background jobs |
+| `/jobs` | List background jobs and [background subagents](/cli/subagents#in-the-background), and stop them. Opens during a turn too |
 
 When you're connected to a remote environment, NextCLI also adds remote-only slash commands such as `/diff` and `/apply`.
 
@@ -97,7 +97,7 @@ Undo restores only the files the undone turns changed, so your own edits to othe
 - files git ignores and untracked files over 2 MB, unless the agent wrote them with its file editing tools (shell commands that write them aren't covered)
 - the contents of submodules, or which commit a submodule points to
 - anything inside `.git`
-- what a background job writes after the turn ends
+- what a background job writes after the turn ends (a [background subagent](/cli/subagents#in-the-background)'s files are covered, and `/undo` waits for it)
 - anything outside your files, such as commits, network calls or databases
 
 Snapshots live in `~/.continue/snapshots`, one store per repository, and are deleted after 30 days. They need git 2.26 or later and a folder inside a git repository. They never run in `cn -p`, `cn review` or `cn serve`. Turn them off with `--no-snapshots` or `NEXTCLI_SNAPSHOTS=0`.
@@ -138,6 +138,8 @@ Note: Dangerous commands will be blocked regardless of your preference.
 
 The note under a shell command means what it says: `rm -rf /` and the like never run, whatever you answer.
 
-A [subagent](/cli/subagents)'s calls ask in the same prompt, with the subagent's name. When several subagents ask, the prompt shows one call at a time and says how many wait (`1 of 2`). **Continue + don't ask again** also approves the waiting calls that the saved rule covers. Esc or Ctrl+C stops every subagent with the rest of the turn.
+A [subagent](/cli/subagents)'s calls ask in the same prompt, with the subagent's name. When several subagents ask, the prompt shows one call at a time and says how many wait (`1 of 2`). **Continue + don't ask again** also approves the waiting calls that the saved rule covers. Esc or Ctrl+C stops the turn with every subagent it waits for.
+
+A [background subagent](/cli/subagents#in-the-background) isn't part of the turn, so its prompt differs: the last choice is **No, and let the subagent go on without it** (Esc), which refuses only that call. `y`, `n` and any other text you type go to the input line instead, and the call waits while there is text in it.
 
 Read-only tools (`Read`, `List`, `Search`, `Diff`, `Fetch`, `AskQuestion`, `Checklist`, `Status`, `Skills`, `SearchHistory`, `ReadHistory`) run without asking, except that searching every session, or reading another session's turns or outline, asks first. Shift+Tab outside a prompt cycles the [permission mode](/cli/modes): normal → plan (`⏸ plan`, never writes) → auto (`⏵⏵ auto`, nothing asks). See [tool permissions](/cli/tool-permissions) for the rules, the flags and `permissions.yaml`.

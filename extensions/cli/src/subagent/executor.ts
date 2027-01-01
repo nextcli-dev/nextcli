@@ -47,6 +47,8 @@ export interface SubAgentExecutionOptions {
   onPermissionRequest?: StreamCallbacks["onToolPermissionRequest"];
   /** The run's Subagent call that starts the child */
   toolCallId?: string;
+  /** Where what its model calls use adds up */
+  usage: SubagentUsage;
 }
 
 /**
@@ -118,13 +120,14 @@ export async function executeSubAgent(
     parentBudget,
     onPermissionRequest,
     toolCallId,
+    usage,
   } = options;
 
   // Its model calls are tagged with the Subagent call and add up on it
   const call: SubagentCall = {
     name: definition.name,
     toolCallId: toolCallId ?? "",
-    usage: { calls: 0, promptTokens: 0, completionTokens: 0, cost: 0 },
+    usage,
   };
   const chatHistory = [
     {

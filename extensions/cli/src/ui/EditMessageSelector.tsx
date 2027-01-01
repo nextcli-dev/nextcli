@@ -2,6 +2,8 @@ import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import { Box, Text, useInput } from "ink";
 import React, { useMemo, useState } from "react";
 
+import { isPersonsMessage } from "../stream/hostMessages.js";
+
 import { defaultBoxStyles } from "./styles.js";
 import { TextBuffer } from "./TextBuffer.js";
 
@@ -24,11 +26,11 @@ export function EditMessageSelector({
   canRestore,
   onRestore,
 }: EditMessageSelectorProps) {
-  // Filter to only show user messages
+  // Only the messages a person wrote, not those cn adds as the user's
   const userMessages = useMemo(() => {
     return chatHistory
       .map((item, originalIndex) => ({ item, originalIndex }))
-      .filter(({ item }) => item.message.role === "user");
+      .filter(({ item }) => isPersonsMessage(item));
   }, [chatHistory]);
 
   const [selectedIndex, setSelectedIndex] = useState(

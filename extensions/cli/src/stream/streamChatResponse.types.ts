@@ -63,6 +63,10 @@ export interface SubagentAsk {
   name: string;
   /** The run's Subagent call that started it */
   toolCallId: string;
+  /** The Subagent call's description of its task */
+  task?: string;
+  /** It runs in the background, so refusing its call doesn't stop the turn */
+  background?: boolean;
 }
 
 /**

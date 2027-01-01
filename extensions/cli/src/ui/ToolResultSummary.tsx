@@ -2,8 +2,8 @@ import path from "path";
 
 import {
   CLI_SUBAGENT_TOOL_NAME,
-  isSubagentStarted,
   parseSubagentResult,
+  startedSubagentId,
   SubagentStatus,
 } from "@nextcli/subagent";
 import { Box, Text } from "ink";
@@ -28,7 +28,7 @@ interface ToolResultSummaryProps {
 
 /** The line shown for a Subagent call with no progress or result of its own */
 function subagentNotice(content: string): string | undefined {
-  if (isSubagentStarted(content)) {
+  if (startedSubagentId(content)) {
     return "Started in the background";
   }
   return content === SUBAGENT_WAITING ? content : undefined;

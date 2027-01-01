@@ -34,6 +34,9 @@ interface ChatScreenContentProps {
   onImageInClipboardChange?: (hasImage: boolean) => void;
   onShowEditSelector?: () => void;
   onRefreshScreen?: () => void;
+  typedAtPrompt?: string;
+  handleTypeAtPrompt?: (text: string) => void;
+  handleTypingChange?: (typing: boolean) => void;
 }
 
 export const ChatScreenContent: React.FC<ChatScreenContentProps> = ({
@@ -54,19 +57,12 @@ export const ChatScreenContent: React.FC<ChatScreenContentProps> = ({
   onImageInClipboardChange,
   onShowEditSelector,
   onRefreshScreen,
+  typedAtPrompt,
+  handleTypeAtPrompt,
+  handleTypingChange,
 }) => {
-  if (activeQuizQuestion) {
-    return (
-      <QuizPrompt
-        // A new question set starts with a fresh prompt
-        key={activeQuizQuestion.requestId}
-        set={activeQuizQuestion.set}
-        requestId={activeQuizQuestion.requestId}
-        onAnswer={handleQuizAnswer}
-      />
-    );
-  }
-
+  // First: a request on screen stays there until it is answered
+  // (requestToShow), also when the main agent asks a question meanwhile
   if (activePermissionRequest) {
     return (
       <ToolPermissionSelector
@@ -79,7 +75,20 @@ export const ChatScreenContent: React.FC<ChatScreenContentProps> = ({
         hasDynamicEvaluation={activePermissionRequest.hasDynamicEvaluation}
         subagent={activePermissionRequest.subagent}
         waiting={activePermissionRequest.waiting}
+        onType={handleTypeAtPrompt}
         onResponse={handleToolPermissionResponse}
+      />
+    );
+  }
+
+  if (activeQuizQuestion) {
+    return (
+      <QuizPrompt
+        // A new question set starts with a fresh prompt
+        key={activeQuizQuestion.requestId}
+        set={activeQuizQuestion.set}
+        requestId={activeQuizQuestion.requestId}
+        onAnswer={handleQuizAnswer}
       />
     );
   }
@@ -99,6 +108,8 @@ export const ChatScreenContent: React.FC<ChatScreenContentProps> = ({
       onImageInClipboardChange={onImageInClipboardChange}
       onShowEditSelector={onShowEditSelector}
       onRefreshScreen={onRefreshScreen}
+      initialText={typedAtPrompt}
+      onTypingChange={handleTypingChange}
     />
   );
 };

@@ -18,15 +18,11 @@ import {
   tailBudget,
   verbatimBudget,
 } from "@nextcli/context";
-import { isSubagentReports, isSubagentsStillRunning } from "@nextcli/subagent";
 import type { ChatCompletionTool } from "openai/resources/chat/completions.mjs";
 
-import { isWrapUpMessage } from "../stream/agentLoopLimits.js";
+import { isHostMessage, isPersonsMessage } from "../stream/hostMessages.js";
 import { thinkingBudgetOf } from "../stream/streamChatResponse.types.js";
-import {
-  COMPACTION_NEXT_PROMPT,
-  EMPTY_ANSWER_PROMPT,
-} from "../stream/turnContinuation.js";
+import { COMPACTION_NEXT_PROMPT } from "../stream/turnContinuation.js";
 import { writeChecklistTool } from "../tools/writeChecklist.js";
 import { logger } from "../util/logger.js";
 import {
@@ -47,17 +43,6 @@ const RECALL_TOOLS = ["SearchHistory", "ReadHistory"];
 
 /** The checklist whose open items a checkpoint carries */
 const CHECKLIST_TOOL = { name: writeChecklistTool.name, argument: "checklist" };
-
-/** User messages cn writes itself, which the facts never count as the user's */
-function isHostMessage(text: string): boolean {
-  return (
-    text === COMPACTION_NEXT_PROMPT ||
-    text === EMPTY_ANSWER_PROMPT ||
-    isWrapUpMessage(text) ||
-    isSubagentReports(text) ||
-    isSubagentsStillRunning(text)
-  );
-}
 
 // When the provider rejects the summary request as too long: the newest tool
 // outputs kept, and what replaces the others
@@ -130,11 +115,7 @@ function isContinuePrompt(item: ChatHistoryItem): boolean {
 export function userFollowers(
   followedBy: ChatHistoryItem[] | undefined,
 ): ChatHistoryItem[] {
-  return (followedBy ?? []).filter(
-    (item) =>
-      item.message.role === "user" &&
-      !isHostMessage(contentText(item.message.content)),
-  );
+  return (followedBy ?? []).filter(isPersonsMessage);
 }
 
 interface CutInput {

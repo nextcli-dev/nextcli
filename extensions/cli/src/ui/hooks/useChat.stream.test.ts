@@ -196,7 +196,7 @@ describe("useChat streaming", () => {
       expect.objectContaining({
         toolName: "Write",
         requestId: "tool-request-1",
-        subagent: "reader",
+        subagent: { name: "reader", toolCallId: "call_1" },
       }),
     );
   });

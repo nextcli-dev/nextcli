@@ -2,9 +2,18 @@ import type { ChatHistoryItem, Session } from "@nextcli/chat-contracts";
 
 import { compactChatHistory, compactionDoneMessage } from "../../compaction.js";
 import { updateSessionHistory } from "../../session.js";
+import { stillRunningMessage } from "../../stream/backgroundReports.js";
 import { handleAutoCompaction as coreHandleAutoCompaction } from "../../stream/streamChatResponse.autoCompaction.js";
 import { formatError } from "../../util/formatError.js";
 import { logger } from "../../util/logger.js";
+
+/** What a compacted conversation goes on with while background subagents run */
+function stillRunning(): ChatHistoryItem[] {
+  const content = stillRunningMessage();
+  return content
+    ? [{ message: { role: "user", content }, contextItems: [] }]
+    : [];
+}
 
 interface HandleCompactCommandOptions {
   chatHistory: ChatHistoryItem[];
@@ -54,15 +63,16 @@ export async function handleCompactCommand({
     }
 
     // Replace chat history with compacted version
-    setChatHistory(result.compactedHistory);
+    const history = [...result.compactedHistory, ...stillRunning()];
+    setChatHistory(history);
     setCompactionIndex(result.compactionIndex);
 
     // Save the compacted session
     const updatedSession: Session = {
       ...currentSession,
-      history: result.compactedHistory,
+      history,
     };
-    updateSessionHistory(result.compactedHistory);
+    updateSessionHistory(history);
     setCurrentSession(updatedSession);
 
     // Add success message to chat
@@ -153,7 +163,7 @@ export async function handleAutoCompaction({
     },
     abortController,
     // The summary must fit with the message after it
-    followedBy: [message],
+    followedBy: [...stillRunning(), message],
     beginsTurn: true,
   });
 
@@ -183,7 +193,7 @@ export async function handleAutoCompaction({
     contextItems: [],
   };
   return {
-    newHistory: [...result.chatHistory, notice, message],
+    newHistory: [...result.chatHistory, notice, ...stillRunning(), message],
     currentCompactionIndex: result.compactionIndex,
   };
 }

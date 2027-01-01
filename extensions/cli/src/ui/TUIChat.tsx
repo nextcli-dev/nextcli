@@ -20,8 +20,9 @@ import {
   UpdateServiceState,
 } from "../services/types.js";
 import { getCurrentSession, getTotalSessionCost } from "../session.js";
+import { dropSubagents } from "../subagent/background.js";
 import { subagentCost } from "../subagent/usage.js";
-import { bashToolEvents } from "../util/cli.js";
+import { movableToolEvents } from "../util/cli.js";
 import { logger } from "../util/logger.js";
 
 import { ActionStatus } from "./components/ActionStatus.js";
@@ -36,6 +37,7 @@ import { useContextPercentage } from "./hooks/useContextPercentage.js";
 import { useMessageRenderer } from "./hooks/useMessageRenderer.js";
 import { useTerminalSize } from "./hooks/useTerminalSize.js";
 import { useIntroMessage, useSelectors } from "./hooks/useTUIChatHooks.js";
+import { SubagentPanel } from "./subagents/SubagentPanel.js";
 
 interface TUIChatProps {
   // Remote mode props
@@ -64,6 +66,10 @@ export async function loadAndSetSession(
     // Makes it the current session, so later saves go to its file
     const { loadOrCreateSessionById } = await import("../session.js");
     const session = loadOrCreateSessionById(sessionId);
+
+    // Their reports belong to the chat we just left. Each transcript is saved
+    // there.
+    dropSubagents();
 
     // The previous call's usage belongs to the chat we just left
     clearLastResponseUsage();
@@ -231,9 +237,13 @@ const TUIChat: React.FC<TUIChatProps> = ({
     compactionStartTime,
     inputMode,
     activePermissionRequest,
+    permissionRequests,
     activeQuizQuestion,
+    typedAtPrompt,
     wasInterrupted,
     queuedMessages,
+    handleTypingChange,
+    handleTypeAtPrompt,
     handleUserMessage,
     handleInterrupt,
     handleFileAttached,
@@ -267,6 +277,7 @@ const TUIChat: React.FC<TUIChatProps> = ({
     remoteUrl,
     onShowDiff: handleShowDiff,
     onShowStatusMessage: handleShowStatusMessage,
+    canWake: isScreenActive("chat") || isScreenActive("jobs"),
   });
 
   // Update ref after useChat returns
@@ -388,19 +399,19 @@ const TUIChat: React.FC<TUIChatProps> = ({
   // Fetch organization name based on auth state
   const organizationName = useOrganizationName(services.auth?.organizationId);
 
-  // Track if a Bash tool is currently running via events
-  const [isBashToolRunning, setIsBashToolRunning] = useState(false);
+  // How many running tool calls Ctrl+B can move to the background
+  const [movableTools, setMovableTools] = useState(0);
 
   useEffect(() => {
-    const handleStarted = () => setIsBashToolRunning(true);
-    const handleEnded = () => setIsBashToolRunning(false);
+    const handleStarted = () => setMovableTools((count) => count + 1);
+    const handleEnded = () => setMovableTools((count) => count - 1);
 
-    bashToolEvents.on("started", handleStarted);
-    bashToolEvents.on("ended", handleEnded);
+    movableToolEvents.on("started", handleStarted);
+    movableToolEvents.on("ended", handleEnded);
 
     return () => {
-      bashToolEvents.off("started", handleStarted);
-      bashToolEvents.off("ended", handleEnded);
+      movableToolEvents.off("started", handleStarted);
+      movableToolEvents.off("ended", handleEnded);
     };
   }, []);
 
@@ -444,9 +455,7 @@ const TUIChat: React.FC<TUIChatProps> = ({
           startTime={responseStartTime || 0}
           message=""
           showSpinner={true}
-          additionalHint={
-            isBashToolRunning ? "ctrl+b to background" : undefined
-          }
+          additionalHint={movableTools > 0 ? "ctrl+b to background" : undefined}
         />
 
         {/* Compaction Status */}
@@ -465,6 +474,10 @@ const TUIChat: React.FC<TUIChatProps> = ({
           </Box>
         )}
 
+        {isScreenActive("chat") && (
+          <SubagentPanel permissionRequests={permissionRequests} />
+        )}
+
         {/* All screen-specific content */}
         <BottomSectionContext.Provider value={bottomSection}>
           <ScreenContent
@@ -477,7 +490,11 @@ const TUIChat: React.FC<TUIChatProps> = ({
             handleReload={handleReload}
             closeCurrentScreen={closeCurrentScreen}
             activePermissionRequest={activePermissionRequest}
+            permissionRequests={permissionRequests}
             activeQuizQuestion={activeQuizQuestion}
+            typedAtPrompt={typedAtPrompt}
+            handleTypeAtPrompt={handleTypeAtPrompt}
+            handleTypingChange={handleTypingChange}
             handleToolPermissionResponse={handleToolPermissionResponse}
             handleQuizAnswer={handleQuizAnswer}
             handleUserMessage={handleUserMessage}

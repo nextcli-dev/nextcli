@@ -1,10 +1,18 @@
 import type { ChatHistoryItem } from "@nextcli/chat-contracts";
+import { isSubagentReports } from "@nextcli/subagent";
 import React, { useCallback } from "react";
 
 import {
   MemoizedMessage,
   isReasoningShown,
 } from "../components/MemoizedMessage.js";
+import { SubagentReports } from "../subagents/SubagentReports.js";
+
+/** Background subagents' reports: not the user's words, and shown apart */
+const isReports = ({ message }: ChatHistoryItem) =>
+  message.role === "user" &&
+  typeof message.content === "string" &&
+  isSubagentReports(message.content);
 
 export function useMessageRenderer() {
   const renderMessage = useCallback(
@@ -24,9 +32,14 @@ export function useMessageRenderer() {
       const previousMessage =
         allMessages && index > 0 ? allMessages[index - 1] : null;
       const isContinuation =
-        previousMessage?.message.role === item.message.role;
+        previousMessage?.message.role === item.message.role &&
+        !isReports(previousMessage);
 
       const uniqueKey = `${item.message.role}-${messageContent.slice(0, 50)}-${toolCallsKey}-${index}`;
+
+      if (isReports(item)) {
+        return <SubagentReports key={uniqueKey} text={messageContent} />;
+      }
 
       return (
         <MemoizedMessage

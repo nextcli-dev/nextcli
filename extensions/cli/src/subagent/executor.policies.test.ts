@@ -16,6 +16,7 @@ import type {
 import type { ChildRun } from "../stream/runHistory.js";
 
 import { executeSubAgent } from "./executor.js";
+import { noSubagentUsage } from "./usage.js";
 
 const { containerSet } = vi.hoisted(() => ({ containerSet: vi.fn() }));
 let childPermissions: ToolPermissions | undefined;
@@ -73,6 +74,7 @@ describe("executeSubAgent permissions", () => {
       agent: { model: { name: "child" }, llmApi: {} } as any,
       prompt: "look around",
       parentSessionId: "parent",
+      usage: noSubagentUsage(),
       abortController: new AbortController(),
     });
 
@@ -104,6 +106,7 @@ describe("executeSubAgent permissions", () => {
       agent: { model: { name: "child" }, llmApi: {} } as any,
       prompt: "look around",
       parentSessionId: "parent",
+      usage: noSubagentUsage(),
       abortController: new AbortController(),
     });
 
@@ -134,6 +137,7 @@ describe("executeSubAgent permissions", () => {
         agent: { model: { name: "child" }, llmApi: {} } as any,
         prompt: "look around",
         parentSessionId: "parent",
+        usage: noSubagentUsage(),
         abortController: new AbortController(),
       });
 
@@ -157,6 +161,7 @@ describe("executeSubAgent permissions", () => {
       agent: { model: { name: "child" }, llmApi: {} } as any,
       prompt: "look around",
       parentSessionId: "parent",
+      usage: noSubagentUsage(),
       abortController: new AbortController(),
     });
 
@@ -201,6 +206,7 @@ describe("executeSubAgent permissions", () => {
         agent: { model: { name: "child" }, llmApi: {} } as any,
         prompt: "look around",
         parentSessionId: "parent",
+        usage: noSubagentUsage(),
         abortController: new AbortController(),
       });
 
@@ -227,6 +233,7 @@ describe("executeSubAgent permissions", () => {
         agent: { model: { name: "child" }, llmApi: {} } as any,
         prompt: "look around",
         parentSessionId: "parent",
+        usage: noSubagentUsage(),
         abortController: new AbortController(),
       });
       return childPermissions!;

@@ -6,6 +6,7 @@ import { enableSigintHandler, setTUIUnmount } from "../index.js";
 import { PermissionMode } from "../permissions/types.js";
 import { initializeServices } from "../services/index.js";
 import { ServiceContainerProvider } from "../services/ServiceContainerContext.js";
+import { keepSubagentsAcrossRuns } from "../subagent/background.js";
 import { isHeadlessMode, isTTYless } from "../util/cli.js";
 import { logger } from "../util/logger.js";
 
@@ -47,6 +48,7 @@ export async function startTUIChat(
   } = options;
   // A checkpoint summary prepared in the background waits for the next message
   keepPreparationsAcrossTurns();
+  keepSubagentsAcrossRuns();
 
   // Critical safeguard: Prevent TUI initialization in headless mode
   if (isHeadlessMode()) {

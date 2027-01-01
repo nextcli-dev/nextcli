@@ -5,6 +5,8 @@ import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import { describe, expect, it, vi } from "vitest";
 
 import { getCurrentSession, updateSessionHistory } from "../session.js";
+import { hasBackgroundSubagents } from "../subagent/background.js";
+import { startTestSubagent } from "../test-helpers/backgroundSubagent.js";
 
 import { loadAndSetSession } from "./TUIChat.js";
 
@@ -56,5 +58,19 @@ describe("/resume in the TUI", () => {
     expect(getCurrentSession().sessionId).toBe(chosen);
     expect(fs.readFileSync(sessionFile(chosen), "utf8")).toContain("follow-up");
     expect(fs.readFileSync(sessionFile(current), "utf8")).toBe(currentBefore);
+  });
+
+  it("stops the background subagents of the session it leaves", async () => {
+    const { controller } = startTestSubagent();
+
+    await loadAndSetSession(
+      getCurrentSession().sessionId,
+      vi.fn(),
+      vi.fn(),
+      vi.fn(),
+    );
+
+    expect(controller.signal.aborted).toBe(true);
+    expect(hasBackgroundSubagents()).toBe(false);
   });
 });

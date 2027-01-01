@@ -95,12 +95,13 @@ export function hasSuppliedPrompt(): boolean {
 
 export const escapeEvents = new EventEmitter();
 
-export const bashToolEvents = new EventEmitter();
+/** When a tool call that Ctrl+B moves to the background starts and ends */
+export const movableToolEvents = new EventEmitter();
 
-export function emitBashToolStarted(): void {
-  bashToolEvents.emit("started");
+export function emitMovableToolStarted(): void {
+  movableToolEvents.emit("started");
 }
 
-export function emitBashToolEnded(): void {
-  bashToolEvents.emit("ended");
+export function emitMovableToolEnded(): void {
+  movableToolEvents.emit("ended");
 }

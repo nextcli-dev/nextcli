@@ -3,6 +3,7 @@ import { AssistantUnrolled, ModelConfig } from "@nextcli/config-yaml";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
 
 import { QuestionRequestedEvent } from "../../services/QuizService.js";
+import type { SubagentAsk } from "../../stream/streamChatResponse.types.js";
 import { ToolCallPreview } from "../../tools/types.js";
 
 export interface UseChatProps {
@@ -30,6 +31,11 @@ export interface UseChatProps {
   remoteUrl?: string;
   onShowDiff?: (diffContent: string) => void;
   onShowStatusMessage?: (message: string) => void;
+  /**
+   * Whether a background subagent's report may start a turn now: not while a
+   * screen is open that changes the conversation
+   */
+  canWake?: boolean;
 }
 
 export interface AttachedFile {
@@ -44,7 +50,7 @@ export interface ActivePermissionRequest {
   toolCallPreview?: ToolCallPreview[];
   hasDynamicEvaluation?: boolean;
   /** The subagent that asks, when it isn't the main session */
-  subagent?: string;
+  subagent?: SubagentAsk;
   /** How many calls wait for approval, this one included */
   waiting?: number;
 }

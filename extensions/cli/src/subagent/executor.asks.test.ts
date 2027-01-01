@@ -150,7 +150,12 @@ describe("a subagent's call that needs approval", () => {
     expect(asks).toEqual([
       {
         toolName: "Write",
-        subagent: { name: "reader", toolCallId: "call_1" },
+        subagent: {
+          name: "reader",
+          toolCallId: "call_1",
+          task: args.description,
+          background: false,
+        },
       },
     ]);
     expect(executeToolCall).toHaveBeenCalledTimes(1);

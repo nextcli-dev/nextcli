@@ -15,7 +15,10 @@ import {
   updateSessionHistory,
 } from "../../session.js";
 import { handleSlashCommands } from "../../slashCommands.js";
+import type { AgentLoopBudget } from "../../stream/agentLoopLimits.js";
+import { addReports } from "../../stream/backgroundReports.js";
 import { messageQueue, QueuedMessage } from "../../stream/messageQueue.js";
+import { dropSubagents, runningSubagents } from "../../subagent/background.js";
 import { telemetryService } from "../../telemetry/telemetryService.js";
 import {
   applyRedo,
@@ -28,11 +31,13 @@ import {
 import { formatError } from "../../util/formatError.js";
 import { logger } from "../../util/logger.js";
 
+import { requestToShow } from "./permissionQueue.js";
 import {
   handleAutoCompaction,
   handleCompactCommand,
 } from "./useChat.compaction.js";
 import {
+  dropSubagentsOf,
   formatMessageWithFiles,
   handleSpecialCommands,
   initChatHistory,
@@ -54,6 +59,8 @@ import {
   AttachedFile,
   UseChatProps,
 } from "./useChat.types.js";
+import { useWake } from "./useChat.wake.js";
+import { JOBS_COMMAND } from "./useUserInput.js";
 
 export function useChat({
   assistant,
@@ -78,6 +85,7 @@ export function useChat({
   remoteUrl,
   onShowDiff,
   onShowStatusMessage,
+  canWake = true,
 }: UseChatProps) {
   const { exit } = useApp();
 
@@ -179,16 +187,22 @@ export function useChat({
   // Capture initial rules to prevent re-initialization when rules change
   const [initialRules] = useState(additionalRules);
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
-  // The calls waiting for approval, oldest first. The first is on screen
+  // The calls waiting for approval, oldest first
   const [permissionRequests, setPermissionRequests] = useState<
     ActivePermissionRequest[]
   >([]);
-  const activePermissionRequest: ActivePermissionRequest | null =
-    permissionRequests.length > 0
-      ? { ...permissionRequests[0], waiting: permissionRequests.length }
-      : null;
   const [activeQuizQuestion, setActiveQuizQuestion] =
     useState<ActiveQuizQuestion | null>(null);
+  // Whether the input holds text, and the text typed at a prompt it starts with
+  const [isTyping, setIsTyping] = useState(false);
+  const [typedAtPrompt, setTypedAtPrompt] = useState("");
+  const shownRequestId = useRef<string | undefined>(undefined);
+  const activePermissionRequest = requestToShow(
+    permissionRequests,
+    shownRequestId.current,
+    { typing: isTyping, questionShown: !!activeQuizQuestion },
+  );
+  shownRequestId.current = activePermissionRequest?.requestId;
   const [compactionIndex, setCompactionIndex] = useState<number | null>(() => {
     // When resuming or forking, check for compaction markers in the loaded history
     if ((resume || fork) && currentSession.history.length > 0) {
@@ -329,7 +343,12 @@ export function useChat({
   const executeStreamingResponse = async (
     newHistory: ChatHistoryItem[],
     currentCompactionIndex: number | null,
+    /** The ended run that a wake-up goes on with */
+    continues?: AgentLoopBudget,
   ) => {
+    // Reports that came after an interrupt reach this run
+    allow();
+
     // Clean up previous abort controller if it exists
     if (abortController && !abortController.signal.aborted) {
       abortController.abort();
@@ -370,6 +389,7 @@ export function useChat({
         controller,
         streamCallbacks,
         currentCompactionIndex,
+        continues,
       });
 
       // Save the updated session with the latest chat history that includes the assistant's reply
@@ -429,6 +449,18 @@ export function useChat({
       }
     }
   };
+
+  const { inTurn, isWaking, hold, allow } = useWake({
+    canWake: canWake && !!isChatHistoryInitialized && !!model && !!llmApi,
+    wake: async (continues) => {
+      telemetryService.startActiveTime();
+      await executeStreamingResponse(
+        addReports(services.chatHistory.getHistory()),
+        compactionIndex,
+        continues,
+      );
+    },
+  });
 
   const handleResumeRequest = async (message: string) => {
     if (message !== "" || !wasInterrupted) return false;
@@ -517,9 +549,23 @@ export function useChat({
     ]);
   };
 
+  /** Undo and redo would mix with the files a background subagent writes */
+  const refusedForSubagents = (command: string): boolean => {
+    const running = runningSubagents().length;
+    if (running > 0) {
+      showSystemMessage(
+        `${running === 1 ? "A background subagent is" : `${running} background subagents are`} still running and may change files. Wait for the report, or stop subagents in /jobs, then ${command}.`,
+      );
+    }
+    return running > 0;
+  };
+
   const handleUndoCommand = () => {
     if (isWaitingForResponse) {
       showSystemMessage("Wait for the current turn to finish, then /undo.");
+      return;
+    }
+    if (refusedForSubagents("/undo")) {
       return;
     }
     const target = findUndoTarget(chatHistory);
@@ -531,6 +577,9 @@ export function useChat({
   };
 
   const handleRedoCommand = async () => {
+    if (refusedForSubagents("/redo")) {
+      return;
+    }
     try {
       const result = await applyRedo(services.chatHistory.getHistory());
       if (result.history) {
@@ -555,6 +604,9 @@ export function useChat({
       );
       if (result.history) {
         setQueuedMessages([]);
+        dropSubagentsOf(
+          services.chatHistory.getHistory().slice(plan.fromIndex),
+        );
         setChatHistory(result.history);
         onRefreshStatic?.();
       }
@@ -588,10 +640,6 @@ export function useChat({
     isQueuedMessage: boolean = false,
     baseHistory?: ChatHistoryItem[],
   ) => {
-    // Use baseHistory if provided (e.g., when editing a message), otherwise
-    // the service's history: a queued message runs in the render that started
-    // the turn before it, whose chatHistory doesn't have that turn
-    const currentHistory = baseHistory ?? services.chatHistory.getHistory();
     // Handle special commands
     const handled = await handleSpecialCommands({
       message,
@@ -621,6 +669,13 @@ export function useChat({
 
     // Track telemetry
     trackUserMessage(message, model);
+
+    // Use baseHistory if provided (e.g., when editing a message), otherwise
+    // the service's history: a queued message runs in the render that started
+    // the turn before it, whose chatHistory doesn't have that turn. Reports
+    // that waited for this message come before it.
+    const currentHistory =
+      baseHistory ?? addReports(services.chatHistory.getHistory());
 
     // In remote mode, send message to server instead of processing locally
     if (isRemoteMode && remoteUrl) {
@@ -788,18 +843,27 @@ export function useChat({
     message: string,
     imageMap?: Map<string, Buffer>,
   ) => {
-    // Check if this is a resume request (empty message after interruption)
-    if (await handleResumeRequest(message)) {
+    // Sent just as a report started a turn: it follows that turn, as a message
+    // typed during it does
+    if (message !== "" && message !== JOBS_COMMAND && isWaking()) {
+      await messageQueue.enqueueMessage(message, imageMap);
       return;
     }
 
-    // Clear interrupted state if user types a new message
-    if (wasInterrupted && message !== "") {
-      setWasInterrupted(false);
-    }
+    await inTurn(async () => {
+      // Check if this is a resume request (empty message after interruption)
+      if (await handleResumeRequest(message)) {
+        return;
+      }
 
-    // Use the common message processing logic
-    await processMessage(message, imageMap, false);
+      // Clear interrupted state if user types a new message
+      if (wasInterrupted && message !== "") {
+        setWasInterrupted(false);
+      }
+
+      // Use the common message processing logic
+      await processMessage(message, imageMap, false);
+    });
   };
 
   const handleInterrupt = () => {
@@ -818,7 +882,9 @@ export function useChat({
       return;
     }
 
-    // Local mode: abort the appropriate controller
+    // Local mode: abort the appropriate controller. Background subagents go
+    // on, and their reports wait for the next message.
+    hold();
 
     // If compaction is running, abort compaction
     if (compactionAbortController && isCompacting) {
@@ -864,6 +930,7 @@ export function useChat({
       false, // Don't resume when resetting
       additionalRules,
     );
+    dropSubagents();
     setChatHistory(newHistory);
     // Clear any queued messages when resetting chat
     setQueuedMessages([]);
@@ -880,6 +947,7 @@ export function useChat({
 
     // Rewind chat history to exclude the message being edited
     const rewindedHistory = chatHistory.slice(0, messageIndex);
+    dropSubagentsOf(chatHistory.slice(messageIndex));
 
     logger.debug("Rewinding history for edit", {
       from: chatHistory.length,
@@ -902,7 +970,9 @@ export function useChat({
 
     // Resubmit the edited message with the rewound history as the base
     // This ensures processMessage uses the correct base history
-    await processMessage(newContent, undefined, false, rewindedHistory);
+    await inTurn(() =>
+      processMessage(newContent, undefined, false, rewindedHistory),
+    );
   };
 
   const handleToolPermissionResponse = async (
@@ -954,6 +1024,7 @@ export function useChat({
 
       // If this is a "stop stream" rejection, abort the current request
       if (stopStream && abortController && isWaitingForResponse) {
+        hold();
         abortController.abort();
         setChatHistory((prev) => [
           ...prev,
@@ -973,6 +1044,19 @@ export function useChat({
     }
   };
 
+  const handleTypingChange = (typing: boolean) => {
+    setIsTyping(typing);
+    if (!typing) {
+      setTypedAtPrompt("");
+    }
+  };
+
+  /** Text typed at a background subagent's request goes to the input */
+  const handleTypeAtPrompt = (text: string) => {
+    setTypedAtPrompt(text);
+    setIsTyping(true);
+  };
+
   const handleQuizAnswer = (requestId: string, answers: AnswerSet) => {
     setActiveQuizQuestion(null);
     // Answer first: AskQuestion then returns its result, which is recorded
@@ -983,6 +1067,7 @@ export function useChat({
     // tool call and stopping. wasInterrupted stays false, so an empty Enter
     // does not resume the turn.
     if (answers.dismissed && abortController && isWaitingForResponse) {
+      hold();
       abortController.abort();
       setIsWaitingForResponse(false);
       setResponseStartTime(null);
@@ -1000,9 +1085,13 @@ export function useChat({
     inputMode,
     attachedFiles,
     activePermissionRequest,
+    permissionRequests,
     activeQuizQuestion,
+    typedAtPrompt,
     wasInterrupted,
     queuedMessages,
+    handleTypingChange,
+    handleTypeAtPrompt,
     handleUserMessage,
     handleInterrupt,
     handleFileAttached,

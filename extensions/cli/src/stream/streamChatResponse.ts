@@ -28,7 +28,7 @@ import {
   validateContextLength,
 } from "../util/tokenizer.js";
 
-import type { LimitWrapUp } from "./agentLoopLimits.js";
+import type { AgentLoopBudget, LimitWrapUp } from "./agentLoopLimits.js";
 import { continueRun, endRun, historyForCall } from "./backgroundReports.js";
 import {
   ContextOverflowError,
@@ -342,6 +342,8 @@ async function runAgentLoop(
   summary?: SummaryRequest,
   /** A subagent's run: its own history and system prompt */
   child?: ChildRun,
+  /** An ended run whose limits this one goes on with: a wake-up's */
+  continues?: AgentLoopBudget,
 ) {
   logger.debug("streamChatResponse called", {
     model: model.model,
@@ -359,6 +361,7 @@ async function runAgentLoop(
     isCompacting,
     child,
     summary,
+    continues,
   });
 
   // A subagent and a summary request keep their own history; the main

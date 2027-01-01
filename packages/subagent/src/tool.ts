@@ -93,7 +93,7 @@ To work on independent tasks at the same time, call this tool several times in o
 
   const inBackground = background
     ? `
-Without background, you wait for the subagent's report. Set background to true only when you have other work to do meanwhile: work that doesn't need the report or change the same files. Don't do the subagent's task yourself, and don't say it is done before its report comes. When you have nothing else to do, end your turn: you get the reports before your final answer.
+Without background, you wait for the subagent's report. Set background to true only when you have other work to do meanwhile: work that doesn't need the report or change the same files. Don't do the subagent's task yourself, and don't say it is done before its report comes. When you have nothing else to do, end your turn: you go on when the reports come.
 `
     : "";
 

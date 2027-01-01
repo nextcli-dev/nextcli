@@ -7,6 +7,8 @@ import {
 } from "../stream/agentLoopLimits.js";
 import type { ChildRun } from "../stream/runHistory.js";
 
+import { noSubagentUsage } from "./usage.js";
+
 // The real Subagent tool and executor; the child's stream is scripted
 const { childStream } = vi.hoisted(() => ({ childStream: vi.fn() }));
 
@@ -134,6 +136,7 @@ describe("a subagent's run beside the main session", () => {
       agent: { model: { name: "reader" }, llmApi: {} } as never,
       prompt: "Read b.txt",
       parentSessionId: "parent-session",
+      usage: noSubagentUsage(),
       abortController: new AbortController(),
       toolCallId: "call_1",
     });

@@ -2,6 +2,8 @@ import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { handleAutoCompaction as coreHandleAutoCompaction } from "../../stream/streamChatResponse.autoCompaction.js";
+import { dropSubagents } from "../../subagent/background.js";
+import { startTestSubagent } from "../../test-helpers/backgroundSubagent.js";
 
 import { handleAutoCompaction } from "./useChat.compaction.js";
 
@@ -102,6 +104,27 @@ describe("TUI auto-compaction before a message", () => {
         message,
       ],
       currentCompactionIndex: 0,
+    });
+  });
+
+  it("lists the background subagents that still run after the summary", async () => {
+    vi.mocked(coreHandleAutoCompaction).mockResolvedValue({
+      chatHistory: [summary],
+      compactionIndex: 0,
+      wasCompacted: true,
+    });
+    const { id } = startTestSubagent({ task: "Read the logs" });
+
+    const result = await run();
+    dropSubagents();
+
+    const running = result?.newHistory.at(-2)?.message;
+    expect(running?.role).toBe("user");
+    expect(running?.content).toContain(`- ${id} (reader): Read the logs`);
+    expect(result?.newHistory.at(-1)).toBe(message);
+    // The summary is sized for both
+    expect(vi.mocked(coreHandleAutoCompaction).mock.calls[0][3]).toMatchObject({
+      followedBy: [{ message: running }, message],
     });
   });
 
