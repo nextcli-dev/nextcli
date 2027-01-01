@@ -272,16 +272,14 @@ export async function waitForSubagents(
   if (signal.aborted) {
     return;
   }
+  const { promise: cutShort, resolve } = Promise.withResolvers<void>();
+  const stopWaiting = () => resolve();
+  signal.addEventListener("abort", stopWaiting, { once: true });
   let timer: NodeJS.Timeout | undefined;
-  let stopWaiting = () => {};
-  const cutShort = new Promise<void>((resolve) => {
-    stopWaiting = resolve;
-    signal.addEventListener("abort", stopWaiting, { once: true });
-    if (until !== undefined) {
-      const delay = Math.max(0, until - Date.now());
-      timer = setTimeout(resolve, Math.min(delay, MAX_DELAY_MS));
-    }
-  });
+  if (until !== undefined) {
+    const delay = Math.max(0, until - Date.now());
+    timer = setTimeout(stopWaiting, Math.min(delay, MAX_DELAY_MS));
+  }
   await Promise.race([subagentsEnded(), cutShort]);
   clearTimeout(timer);
   signal.removeEventListener("abort", stopWaiting);

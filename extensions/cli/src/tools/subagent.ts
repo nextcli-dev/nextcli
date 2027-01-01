@@ -170,11 +170,9 @@ async function waitOrLeave(
   run: Promise<string>,
   leave: () => string,
 ): Promise<string> {
-  let moveToBackground = () => {};
-  const moved = new Promise<string>((resolve) => {
-    moveToBackground = () => resolve(leave());
-    backgroundSignalManager.once("backgroundRequested", moveToBackground);
-  });
+  const { promise: moved, resolve } = Promise.withResolvers<string>();
+  const moveToBackground = () => resolve(leave());
+  backgroundSignalManager.once("backgroundRequested", moveToBackground);
   emitMovableToolStarted();
   try {
     return await Promise.race([run, moved]);
