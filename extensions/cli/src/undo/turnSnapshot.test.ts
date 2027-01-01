@@ -24,6 +24,7 @@ import {
   beginTurnSnapshot,
   findUndoTarget,
   finishTurnSnapshot,
+  planUndo,
 } from "./turnSnapshot.js";
 
 vi.mock("../util/logger.js", () => ({
@@ -185,11 +186,10 @@ describe("a background subagent that writes after its turn ended", () => {
     await writeLog("agent\n");
     await addReport(subagent);
 
-    await vi.waitFor(() =>
-      expect(filesOf(0)).toEqual(["a.txt", "b.txt", "debug.log"]),
-    );
+    // Waits until the files it wrote last are stored with the turn
+    const plan = await planUndo(0);
+    expect(filesOf(0)).toEqual(["a.txt", "b.txt", "debug.log"]);
     const history = services.chatHistory.getHistory();
-    const plan = await services.snapshot.planUndo(history, 0);
     expect(plan.plan.conflicts).toEqual([]);
     await applyUndo(history, plan, "code");
     expect(readFileSync(file("debug.log"), "utf8")).toBe("v1\n");
