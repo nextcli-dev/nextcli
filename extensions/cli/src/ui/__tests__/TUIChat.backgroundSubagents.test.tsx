@@ -24,6 +24,7 @@ import {
   dropSubagents,
   hasBackgroundSubagents,
   keepSubagentsAcrossRuns,
+  onSubagentsChanged,
   resetSubagentLifetime,
   runningSubagents,
   subagentsEnded,
@@ -339,6 +340,39 @@ describe("a background subagent's report", () => {
     await answered(3);
 
     expect(last(requests).slice(-2)).toEqual(["Answer 2.", "Same time"]);
+  });
+
+  it("keeps a message for after it also when it follows another report's turn", async () => {
+    await send("Go");
+    await answered(1);
+    const releaseFirst = holdAnswerTo("FIRST");
+    const releaseSecond = holdAnswerTo("SECOND");
+    const first = startTestSubagent({ toolCallId: "a" });
+    const second = startTestSubagent({ toolCallId: "b" });
+    first.report("FIRST");
+    await until(() => expect(requests).toHaveLength(2));
+    // Runs after that turn without a model call, so the agent looks idle
+    await send("/help");
+    second.report("SECOND");
+    await until(() => expect(runningSubagents()).toEqual([]));
+    await type("Same time");
+    await shows("Same time");
+    await settled();
+
+    // The second report is taken: its turn starts, and the screen doesn't
+    // show it yet
+    const stopListening = onSubagentsChanged(() => {
+      stopListening();
+      process.nextTick(() => app!.stdin.write(ENTER));
+    });
+    releaseFirst();
+    await until(() => expect(requests).toHaveLength(3));
+    await settled();
+    expect(requests).toHaveLength(3);
+    releaseSecond();
+    await answered(4);
+
+    expect(last(requests).slice(-2)).toEqual(["Answer 3.", "Same time"]);
   });
 
   it("counts against the limits of the message that started the subagent", async () => {

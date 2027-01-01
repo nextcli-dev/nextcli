@@ -48,9 +48,12 @@ export function useWake({ canWake, wake }: WakeOptions) {
     // A report comes in the async context of the run that started its
     // subagent, which this turn isn't part of
     void outsideTraceChain(() =>
-      inTurn(() => latest.current.wake(run.budget)).finally(() => {
-        waking.current = false;
-      }),
+      inTurn(() =>
+        // Before the turn is over: another report may start the next one then
+        latest.current.wake(run.budget).finally(() => {
+          waking.current = false;
+        }),
+      ),
     );
   };
 
