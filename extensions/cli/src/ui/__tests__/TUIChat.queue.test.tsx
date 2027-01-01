@@ -175,6 +175,8 @@ describe("messages queued during a turn", () => {
     await until(() => expect(sent).toHaveLength(2));
     await settled();
     await shows("Two");
+    // In the chat, and no longer among the queued ones
+    expect(frame().match(/One/g)).toHaveLength(1);
 
     releaseOne();
     await shows("Answer 3.");
