@@ -76,6 +76,9 @@ const settled = async () => {
     await new Promise((resolve) => setImmediate(resolve));
   }
 };
+/** The screen shows no running turn */
+const idle = () =>
+  until(() => expect(frame()).not.toContain("esc to interrupt"));
 /** One key, once the screen that shows listens for it */
 const press = async (key: string) => {
   await settled();
@@ -229,7 +232,7 @@ describe("messages queued during a turn", () => {
     const release = await sendThenQueue("Go", "One");
 
     await press(ESCAPE);
-    await shows("Interrupted by user");
+    await idle();
     await send("Typed");
     await settled();
     expect(sent).toHaveLength(1);
@@ -242,6 +245,20 @@ describe("messages queued during a turn", () => {
     ]);
     // Nothing is left to go on with
     await until(() => expect(frame()).not.toContain("Interrupted by user"));
+  });
+
+  it("go on after Escape, and Enter doesn't resume the stopped turn", async () => {
+    const release = await sendThenQueue("Go", "One");
+
+    await press(ESCAPE);
+    await idle();
+    expect(frame()).not.toContain("Press enter to continue");
+    await press(ENTER);
+    release();
+    await shows("Answer 2.");
+    await settled();
+
+    expect(sent.map((texts) => texts.at(-1))).toEqual(["Go", "One"]);
   });
 
   it("wait for the /model screen, and go to the model chosen there", async () => {

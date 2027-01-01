@@ -835,9 +835,12 @@ export function useChat({
     imageMap?: Map<string, Buffer>,
   ) => {
     // Sent just as a report or a queued message started a turn: it follows
-    // that turn, as a message typed during it does
-    if (message !== "" && message !== JOBS_COMMAND && isBehindOthers()) {
-      await messageQueue.enqueueMessage(message, imageMap);
+    // that turn, as a message typed during it does. An empty one would resume
+    // the turn Escape stopped, and the queue goes on instead.
+    if (message !== JOBS_COMMAND && isBehindOthers()) {
+      if (message !== "") {
+        await messageQueue.enqueueMessage(message, imageMap);
+      }
       return;
     }
 
@@ -1080,7 +1083,8 @@ export function useChat({
     permissionRequests,
     activeQuizQuestion,
     typedAtPrompt,
-    wasInterrupted,
+    // With messages queued, the chat goes on with them
+    wasInterrupted: wasInterrupted && queuedMessages.length === 0,
     queuedMessages,
     handleTypingChange,
     handleTypeAtPrompt,
