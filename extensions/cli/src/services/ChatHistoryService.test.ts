@@ -39,7 +39,7 @@ describe("ChatHistoryService", () => {
       expect(state.history).toEqual([]);
       expect(state.compactionIndex).toBeNull();
       expect(state.sessionId).toBe("");
-      expect(state.isRemoteMode).toBe(false);
+      expect(state.isHeadless).toBe(false);
     });
 
     it("should initialize with provided session", async () => {
@@ -92,10 +92,10 @@ describe("ChatHistoryService", () => {
       expect(state.compactionIndex).toBe(1);
     });
 
-    it("should set remote mode on initialization", async () => {
+    it("should know from initialization that a run is headless", async () => {
       const state = await service.initialize(undefined, true);
 
-      expect(state.isRemoteMode).toBe(true);
+      expect(state.isHeadless).toBe(true);
     });
   });
 
@@ -147,11 +147,11 @@ describe("ChatHistoryService", () => {
       );
     });
 
-    it("should not save to session in remote mode", async () => {
+    it("should not save the session on each change of a headless run", async () => {
       const { updateSessionHistory } = await import("../session.js");
 
       await service.initialize(undefined, true);
-      service.addUserMessage("Remote message");
+      service.addUserMessage("Headless message");
 
       expect(updateSessionHistory).not.toHaveBeenCalled();
     });

@@ -19,7 +19,7 @@ export interface ChatHistoryState {
   history: ChatHistoryItem[];
   compactionIndex: number | null;
   sessionId: string;
-  isRemoteMode: boolean;
+  isHeadless: boolean;
 }
 
 /**
@@ -42,7 +42,7 @@ export class ChatHistoryService extends BaseService<ChatHistoryState> {
       history: [],
       compactionIndex: null,
       sessionId: "",
-      isRemoteMode: false,
+      isHeadless: false,
     });
     this.setMaxListeners(50);
   }
@@ -69,8 +69,8 @@ export class ChatHistoryService extends BaseService<ChatHistoryState> {
           : compactionIndex,
     });
 
-    if (this.currentState.isRemoteMode) {
-      // Skip persistence in remote mode
+    if (this.currentState.isHeadless) {
+      // Saved at the end of a turn instead
     } else if (persist !== false) {
       updateSessionHistory(history);
     }
@@ -82,12 +82,12 @@ export class ChatHistoryService extends BaseService<ChatHistoryState> {
    */
   async doInitialize(
     session?: any,
-    isRemoteMode = false,
+    isHeadless = false,
   ): Promise<ChatHistoryState> {
     logger.debug("Initializing ChatHistoryService", {
       sessionId: session?.sessionId,
       historyLength: session?.history?.length,
-      isRemoteMode,
+      isHeadless,
     });
 
     if (session) {
@@ -95,7 +95,7 @@ export class ChatHistoryService extends BaseService<ChatHistoryState> {
         history: session.history || [],
         compactionIndex: this.findCompactionIndex(session.history || []),
         sessionId: session.sessionId,
-        isRemoteMode,
+        isHeadless,
       };
     }
 
@@ -103,7 +103,7 @@ export class ChatHistoryService extends BaseService<ChatHistoryState> {
       history: [],
       compactionIndex: null,
       sessionId: "",
-      isRemoteMode,
+      isHeadless,
     };
   }
 
@@ -460,7 +460,7 @@ export class ChatHistoryService extends BaseService<ChatHistoryState> {
   }
 
   /**
-   * Set the entire history (for remote mode or special cases)
+   * Set the entire history
    */
   setHistory(history: ChatHistoryItem[]): void {
     this.setHistoryInternal(history);
@@ -521,19 +521,10 @@ export class ChatHistoryService extends BaseService<ChatHistoryState> {
   }
 
   /**
-   * Check if in remote mode
+   * Whether the run is headless, which saves the session at the end of a turn
    */
-  isRemoteMode(): boolean {
-    return this.currentState.isRemoteMode;
-  }
-
-  /**
-   * Set remote mode
-   */
-  setRemoteMode(isRemote: boolean): void {
-    this.setState({
-      isRemoteMode: isRemote,
-    });
+  isHeadless(): boolean {
+    return this.currentState.isHeadless;
   }
 
   /**
@@ -570,9 +561,9 @@ export class ChatHistoryService extends BaseService<ChatHistoryState> {
         enumerable: true,
         get: () => stateRef.sessionId,
       },
-      isRemoteMode: {
+      isHeadless: {
         enumerable: true,
-        get: () => stateRef.isRemoteMode,
+        get: () => stateRef.isHeadless,
       },
     });
 

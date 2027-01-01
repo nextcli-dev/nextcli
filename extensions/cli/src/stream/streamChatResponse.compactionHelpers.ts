@@ -80,7 +80,7 @@ function commitCompacted(
     // A headless run saves the session only at the end of a turn, so the
     // messages a compaction folds mid-turn would never reach the transcript
     // the recall tools read. Save them first; the fold then follows them.
-    if (chatHistorySvc.isRemoteMode()) {
+    if (chatHistorySvc.isHeadless()) {
       updateSessionHistory(chatHistorySvc.getHistory());
     }
     const notices = chatHistorySvc

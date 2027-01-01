@@ -55,7 +55,7 @@ beforeEach(async () => {
     storeRoot: path.join(base, "store"),
   });
   await services.snapshot.settled();
-  // Remote mode keeps the history in memory, without session files.
+  // A headless run keeps the history in memory until its turn ends
   await services.chatHistory.initialize(undefined, true);
 });
 

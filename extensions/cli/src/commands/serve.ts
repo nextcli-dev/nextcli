@@ -176,7 +176,7 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
       ? loadOrCreateSessionById(trimmedId, initialHistory)
       : createSession(initialHistory);
 
-  // Align ChatHistoryService with server session and enable remote mode
+  // The server's session, saved on each change
   try {
     await services.chatHistory.initialize(session, false);
   } catch {
