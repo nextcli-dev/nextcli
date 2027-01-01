@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  AgentLoopBudget,
+  configureAgentLoopLimits,
+  resetAgentLoopLimits,
+} from "../stream/agentLoopLimits.js";
 import type { ChildRun } from "../stream/runHistory.js";
 import type { StreamCallbacks } from "../stream/streamChatResponse.types.js";
 import type { ToolRunContext } from "../tools/types.js";
@@ -136,6 +141,7 @@ afterEach(async () => {
   takeReports();
   resetSubagentLifetime();
   configureMaxSubagents();
+  resetAgentLoopLimits();
   resetAbortRegistryForTests();
 });
 
@@ -313,6 +319,25 @@ describe("runToWake", () => {
     expect(runToWake()).toBeDefined();
     // The main agent learns of the stopped one too
     expect(takeReports()[0]).toContain("status: interrupted");
+  });
+
+  it("passes over a run that is past a limit, whose report stays", async () => {
+    configureAgentLoopLimits({ maxTurns: "1" });
+    const usedUp = new AgentLoopBudget();
+    usedUp.nextTurn();
+    const withCallsLeft = new AgentLoopBudget();
+    await call("a", true, true, { budget: usedUp });
+    await call("b", true, true, { budget: withCallsLeft });
+    await haveStarted("a", "b");
+
+    end.a();
+    await vi.waitFor(() => expect(runningSubagents()).toHaveLength(1));
+    expect(runToWake()).toBeUndefined();
+
+    end.b();
+    await reportCame();
+    expect(runToWake()?.budget).toBe(withCallsLeft);
+    expect(takeReports()[0]).toContain("ANSWER a");
   });
 });
 
