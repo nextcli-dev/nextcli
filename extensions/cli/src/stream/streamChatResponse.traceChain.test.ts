@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { RequestPrefix } from "../context/snapshot.js";
 import { convertToUnifiedHistory } from "../conversion/messageConversion.js";
-import { withTraceChain } from "../trace/trace.js";
+import { outsideTraceChain, withTraceChain } from "../trace/trace.js";
 
 import { streamChatResponse } from "./streamChatResponse.js";
 
@@ -174,9 +174,7 @@ describe("streamChatResponse trace chains", () => {
         llmApi,
         abort(),
         undefined,
-        true,
-        undefined,
-        { systemMessage: "System", tools: [] },
+        { isCompacting: true, summary: { systemMessage: "System", tools: [] } },
       );
       // A subagent: a loop of its own
       await streamChatResponse(
@@ -191,6 +189,30 @@ describe("streamChatResponse trace chains", () => {
     expect(prefixes[0]?.extendsPrevious).toBeUndefined();
     expect(prefixes[1]).toMatchObject({ extendsPrevious: true });
     expect(prefixes[2]?.extendsPrevious).toBeUndefined();
+  });
+
+  it("keeps a turn that a subagent's report starts in the main chain", async () => {
+    const turn = convertToUnifiedHistory([{ role: "user", content: "Go" }]);
+    await streamChatResponse([...turn], model, llmApi, abort());
+
+    // The report comes in the context of the run that started the subagent
+    await insideParent(() =>
+      outsideTraceChain(async () => {
+        await streamChatResponse(
+          turn.concat(
+            convertToUnifiedHistory([
+              { role: "assistant", content: "Done." },
+              { role: "user", content: "Report" },
+            ]),
+          ),
+          model,
+          llmApi,
+          abort(),
+        );
+      }),
+    );
+
+    expect(prefixes[1]).toMatchObject({ extendsPrevious: true });
   });
 
   it("gives a summary prepared in the background a chain of its own", async () => {
@@ -210,9 +232,10 @@ describe("streamChatResponse trace chains", () => {
       llmApi,
       abort(),
       undefined,
-      true,
-      undefined,
-      { systemMessage: "System", tools: [], preparation: "p1" },
+      {
+        isCompacting: true,
+        summary: { systemMessage: "System", tools: [], preparation: "p1" },
+      },
     );
     // The parent's next call extends its own last request, not the summary's
     await streamChatResponse(

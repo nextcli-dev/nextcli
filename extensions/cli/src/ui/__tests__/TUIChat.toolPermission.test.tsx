@@ -53,14 +53,14 @@ describe("TUIChat - Tool Permission Tests", () => {
         toolName="Write"
         toolArgs={{ filepath: "notes.txt", content: "hello" }}
         requestId="test-request-123"
-        subagent="reader"
+        subagent={{ name: "reader", toolCallId: "call_1", task: "Read" }}
         onResponse={vi.fn()}
       />,
     );
 
     await vi.advanceTimersByTimeAsync(50);
 
-    expect(lastFrame()).toContain("Subagent reader asks:");
+    expect(lastFrame()).toContain("Subagent reader (Read) asks:");
     expect(lastFrame()).toContain("Would you like to continue?");
   });
 

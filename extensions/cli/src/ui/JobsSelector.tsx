@@ -5,15 +5,26 @@ import {
   BackgroundJob,
   backgroundJobService,
 } from "../services/BackgroundJobService.js";
+import {
+  BackgroundSubagentState,
+  type BackgroundSubagentView,
+  stopSubagentsForUser,
+} from "../subagent/background.js";
 import { truncateOutputFromStart } from "../util/truncateOutput.js";
 
 import { defaultBoxStyles } from "./styles.js";
+import { useBackgroundSubagents } from "./subagents/useBackgroundSubagents.js";
 
 interface JobsSelectorProps {
   onCancel: () => void;
+  /** Calls wait for approval, which the chat screen asks for */
+  approvalsWaiting?: number;
 }
 
 type ViewMode = "list" | "detail";
+
+const lastLines = (output: string) =>
+  truncateOutputFromStart(output, { maxLines: 10, maxChars: 2000 }).output;
 
 function getStatusColor(status: BackgroundJob["status"]): string {
   if (status === "running" || status === "pending") return "yellow";
@@ -26,11 +37,65 @@ function formatDuration(job: BackgroundJob): string {
   return `${Math.round((endTime - job.startTime.getTime()) / 1000)}s`;
 }
 
-export function JobsSelector({ onCancel }: JobsSelectorProps) {
+function getSubagentColor(state: BackgroundSubagentState): string {
+  if (state === BackgroundSubagentState.Running) return "yellow";
+  return state === BackgroundSubagentState.Reported ? "green" : "red";
+}
+
+function SubagentDetail({ subagent }: { subagent: BackgroundSubagentView }) {
+  const fields: [string, string][] = [
+    ["ID", subagent.id],
+    ["Status", subagent.state],
+    ["Cost", `$${subagent.cost.toFixed(4)}`],
+    ["Task", subagent.task],
+  ];
+  return (
+    <Box {...defaultBoxStyles("blue")} flexDirection="column">
+      <Text color="blue" bold>
+        Subagent {subagent.name}
+      </Text>
+      <Text color="gray">Press Esc/b to go back, x to stop it</Text>
+      <Text> </Text>
+      {fields.map(([label, value]) => (
+        <Box key={label} flexDirection="row" gap={1}>
+          <Text color="gray">{label}:</Text>
+          <Text>{value}</Text>
+        </Box>
+      ))}
+      <Text> </Text>
+      <Text color="gray">Last 10 lines of its work:</Text>
+      <Box borderStyle="single" borderColor="gray" paddingX={1}>
+        <Text>{lastLines(subagent.progress) || "(nothing yet)"}</Text>
+      </Box>
+    </Box>
+  );
+}
+
+export function JobsSelector({
+  onCancel,
+  approvalsWaiting = 0,
+}: JobsSelectorProps) {
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [selectedJob, setSelectedJob] = useState<BackgroundJob | null>(null);
+  const [selectedSubagentId, setSelectedSubagentId] = useState<string>();
   const [jobs, setJobs] = useState(() => backgroundJobService.getAllJobs());
+  // Listed before the jobs. One leaves the list once its report is read
+  const subagents = useBackgroundSubagents();
+  const selectedSubagent = subagents.find(
+    ({ id }) => id === selectedSubagentId,
+  );
+  const rowCount = subagents.length + jobs.length;
+  const cursor = Math.min(selectedIndex, Math.max(0, rowCount - 1));
+  const showsSubagent = viewMode === "detail" && !!selectedSubagentId;
+
+  // Back to the list when the subagent on screen has left it
+  useEffect(() => {
+    if (showsSubagent && !selectedSubagent) {
+      setViewMode("list");
+      setSelectedSubagentId(undefined);
+    }
+  }, [showsSubagent, selectedSubagent]);
 
   // Refetch the job details every 1 second
   useEffect(() => {
@@ -55,6 +120,11 @@ export function JobsSelector({ onCancel }: JobsSelectorProps) {
       if (key.escape || input === "b") {
         setViewMode("list");
         setSelectedJob(null);
+        setSelectedSubagentId(undefined);
+        return;
+      }
+      if (input === "x" && selectedSubagentId) {
+        stopSubagentsForUser(selectedSubagentId);
         return;
       }
       // Cancel the selected job if it's still active
@@ -76,23 +146,36 @@ export function JobsSelector({ onCancel }: JobsSelectorProps) {
 
     // Navigate up and down the job list
     if (key.upArrow) {
-      setSelectedIndex((prev) => (prev > 0 ? prev - 1 : jobs.length - 1));
+      setSelectedIndex(cursor > 0 ? cursor - 1 : rowCount - 1);
       return;
     }
     if (key.downArrow) {
-      setSelectedIndex((prev) => (prev < jobs.length - 1 ? prev + 1 : 0));
+      setSelectedIndex(cursor < rowCount - 1 ? cursor + 1 : 0);
       return;
     }
 
-    // Select a job to view its details
-    if (key.return && jobs[selectedIndex]) {
-      setSelectedJob(jobs[selectedIndex]);
+    if (input === "a") {
+      stopSubagentsForUser();
+      return;
+    }
+
+    // Select a subagent or a job to view its details
+    if (key.return && rowCount > 0) {
+      if (subagents[cursor]) {
+        setSelectedSubagentId(subagents[cursor].id);
+      } else {
+        setSelectedJob(jobs[cursor - subagents.length]);
+      }
       setViewMode("detail");
       return;
     }
   });
 
-  if (jobs.length === 0) {
+  if (selectedSubagent) {
+    return <SubagentDetail subagent={selectedSubagent} />;
+  }
+
+  if (rowCount === 0) {
     return (
       <Box {...defaultBoxStyles("blue")}>
         <Text color="blue" bold>
@@ -108,10 +191,7 @@ export function JobsSelector({ onCancel }: JobsSelectorProps) {
 
   if (viewMode === "detail" && selectedJob) {
     const freshJob = selectedJob;
-    const { output: lastOutput } = truncateOutputFromStart(freshJob.output, {
-      maxLines: 10,
-      maxChars: 2000,
-    });
+    const lastOutput = lastLines(freshJob.output);
 
     return (
       <Box {...defaultBoxStyles("blue")} flexDirection="column">
@@ -170,15 +250,38 @@ export function JobsSelector({ onCancel }: JobsSelectorProps) {
   return (
     <Box {...defaultBoxStyles("blue")}>
       <Text color="blue" bold>
-        Background Jobs ({jobs.length})
+        Background Jobs ({rowCount})
       </Text>
       <Text color="gray">
         ↑/↓ to navigate, Enter to view details, Esc to exit
+        {subagents.length > 0 && ", a to stop all subagents"}
       </Text>
+      {approvalsWaiting > 0 && (
+        <Text color="yellow">
+          {approvalsWaiting === 1
+            ? "A tool call waits for your approval: press Esc to answer it"
+            : `${approvalsWaiting} tool calls wait for your approval: press Esc to answer them`}
+        </Text>
+      )}
       <Text> </Text>
 
+      {subagents.map((subagent, index) => (
+        <Box key={subagent.id} flexDirection="row" gap={1}>
+          <Text color={index === cursor ? "cyan" : undefined}>
+            {index === cursor ? "❯ " : "  "}
+          </Text>
+          <Text color={getSubagentColor(subagent.state)}>
+            {subagent.state.padEnd(10)}
+          </Text>
+          <Text color="cyan">{subagent.id}</Text>
+          <Text wrap="truncate-end">
+            {subagent.name} ({subagent.task})
+          </Text>
+        </Box>
+      ))}
+
       {jobs.map((job, index) => {
-        const isSelected = index === selectedIndex;
+        const isSelected = subagents.length + index === cursor;
         const prefix = isSelected ? "❯ " : "  ";
 
         return (

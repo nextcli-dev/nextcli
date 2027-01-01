@@ -331,6 +331,9 @@ export class AgentLoopBudget {
    * The summary is checked as a run of its own, and that run pays for it.
    * @param options.firstCall the size of the run's first call, before any
    * usage is known. Only called under --max-session-tokens or --max-cost.
+   * @param options.continues an ended run that this one goes on with, when a
+   * background subagent's report wakes the main agent: its calls and usage
+   * count, so a chain of wake-ups can't pass the limits of one message.
    */
   constructor(
     private readonly estimateFinalCallCost?: () => number,
@@ -339,12 +342,15 @@ export class AgentLoopBudget {
     private readonly options: {
       compacts?: AgentLoopBudget;
       firstCall?: () => CallUsage;
+      continues?: AgentLoopBudget;
     } = {},
   ) {
     this.parent = subagent?.parentBudget;
-    this.ledger = this.parent?.ledger ?? new UsageLedger();
+    const shared = this.parent ?? options.continues;
+    this.ledger = shared?.ledger ?? new UsageLedger();
     this.payer = options.compacts ?? this;
-    this.calls = this.parent?.calls ?? { count: 0 };
+    this.calls = shared?.calls ?? { count: 0 };
+    this.unanswered = options.continues?.unanswered ?? new Set();
     this.parent?.unanswered.add(this);
   }
 
@@ -355,14 +361,17 @@ export class AgentLoopBudget {
 
   private readonly limits = getAgentLoopLimits();
   private readonly parent: AgentLoopBudget | undefined;
-  /** What the run used; a subagent's is its parent's */
+  /** What the run used; a subagent's is its parent's, a wake-up's its run's */
   private readonly ledger: UsageLedger;
   /** Whose limits its calls are paid from: a compaction's run, or itself */
   private readonly payer: AgentLoopBudget;
-  /** The run's model calls so far; a subagent's count with its parent's */
+  /**
+   * The run's model calls so far; a subagent's count with its parent's, a
+   * wake-up's with its run's
+   */
   private readonly calls: { count: number };
   /** The run's subagents that still have to make their final call */
-  private readonly unanswered = new Set<AgentLoopBudget>();
+  private readonly unanswered: Set<AgentLoopBudget>;
   /** A subagent's own model calls, for its maxTurns */
   private ownCalls = 0;
   private lastCall: CallUsage | undefined;

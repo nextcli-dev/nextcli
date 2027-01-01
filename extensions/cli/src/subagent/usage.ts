@@ -8,6 +8,11 @@ export interface SubagentRunUsage extends SubagentUsage {
   status: SubagentStatus;
 }
 
+/** What a subagent used before its first model call */
+export function noSubagentUsage(): SubagentUsage {
+  return { calls: 0, promptTokens: 0, completionTokens: 0, cost: 0 };
+}
+
 // The subagents this process ran: a -p run's, or the terminal UI's
 const runs: SubagentRunUsage[] = [];
 

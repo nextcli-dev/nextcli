@@ -87,7 +87,7 @@ A subagent runs under the session's rules, read again for each of its requests, 
 
 The `Subagent` tool itself asks in the TUI and is excluded in `cn -p`, so a headless run needs `--allow Subagent`. See the [defaults](/cli/tool-permissions/defaults).
 
-In the TUI, a subagent's call that needs approval shows in the same prompt as the main agent's, with the subagent's name. In `cn -p` nobody can approve it, so the call is refused and the subagent goes on without it.
+In the TUI, a subagent's call that needs approval shows in the same prompt as the main agent's, with the subagent's name and task. In `cn -p` nobody can approve it, so the call is refused and the subagent goes on without it.
 
 ## Several at once
 
@@ -101,25 +101,48 @@ cn --max-subagents 1
 
 - They all work in the same folder. When a file changed after a subagent prepared its edit, the edit is refused and the subagent has to read the file again. Shell commands have no such check, and one subagent's tests can see another's half-finished change.
 - They cost more than the same subagents run in turn, since they start before the provider has cached the prompt they share. They also reach the provider's rate limits sooner.
-- In the TUI, each shows its last three lines under its own call until all are done. When several need approval, they ask one at a time, in order: `Subagent test-runner asks (1 of 2):`.
+- In the TUI, each shows its last three lines under its own call until all are done. When several need approval, they ask one at a time, in order: `Subagent test-runner (Run the auth tests) asks (1 of 2):`.
 
-<kbd>Esc</kbd> or <kbd>Ctrl</kbd>+<kbd>C</kbd> stops all of them with the rest of the turn.
+<kbd>Esc</kbd> stops the subagents the main agent waits for, with the rest of the turn.
 
 ## In the background
 
-In `cn -p`, the main agent can start a subagent in the background and go on with other work. It decides that for each call, unless the subagent's file sets `background: true`.
+In the TUI and `cn -p`, the main agent can start a subagent in the background and go on with other work. It decides that for each call, unless the subagent's file sets `background: true`.
 
 ```bash
 cn -p "Run the test suite with test-runner in the background. Meanwhile, update the README for the new --json flag." --allow Subagent --allow "Bash(npm test*)" --allow "Edit(README.md)"
 ```
 
-- **Reports:** a subagent's report reaches the main agent before its next model call. `cn` waits for every report before the final answer. When [`--max-time`](#limits) runs short, it stops the ones that still run.
+- **Reports:** a subagent's report reaches the main agent before its next model call.
 - **Stopping one:** the main agent has a `StopSubagent` tool. It returns the last text the subagent finished writing. Files it changed stay changed.
-- **A run that ends early,** at an error or a refused call, stops its subagents. Their transcripts are still saved.
+- **Slots:** background subagents count towards `--max-subagents`. With `1`, none run in the background.
 
-Background subagents count towards `--max-subagents`. With `1`, none run in the background.
+In `cn serve`, the main agent always waits for its subagents.
 
-In the TUI and `cn serve`, the main agent always waits for its subagents.
+### In the TUI
+
+Background subagents go on when the turn ends. A panel above the input shows what each one does, for how long, and what it has cost:
+
+```text
+ Subagents: 2 running, 1 needs approval                 /jobs to see or stop them
+ ! code-explorer (Map the session cookie) asks: Bash(git fetch)       40s $0.0051
+ ◐ test-runner (Run the auth tests) Bash(npm test -- auth)            72s $0.0128
+```
+
+- <kbd>Ctrl</kbd>+<kbd>B</kbd> moves the subagents the main agent waits for to the background.
+- When a report comes while the main agent is idle, it starts a turn to read it. That turn counts towards the limits, such as `--max-turns` and `--max-cost`, of the message that started the subagent. Messages you queued go first.
+- <kbd>Esc</kbd> stops the main agent's turn and leaves background subagents running. Their reports then wait for your next message.
+- `/jobs` lists them, also during a turn. <kbd>Enter</kbd> shows one's work, <kbd>x</kbd> there stops it, and <kbd>a</kbd> in the list stops all of them. A subagent you stop doesn't start a turn.
+- A call that needs approval waits in the panel while you type, so your keys never answer it. At its prompt, <kbd>Esc</kbd> refuses that call only, and the subagent goes on without it.
+- `/undo` and `/redo` wait until no subagent runs. What a subagent writes after its turn ended is undone with the newest turn at that time. Undoing also drops reports the main agent hasn't read, since they may describe work that is undone now. It is told that they won't come.
+
+`/clear`, `/resume` and exiting stop them, and so does editing the message that started them or an earlier one. Their transcripts are saved. When you resume a session whose subagents were stopped that way, the main agent is told which reports won't come.
+
+### In cn -p
+
+`cn` waits for every report before the final answer. When [`--max-time`](#limits) runs short, it stops the ones that still run.
+
+A run that ends early, at an error or a refused call, stops its subagents. Their transcripts are still saved.
 
 ## Limits
 

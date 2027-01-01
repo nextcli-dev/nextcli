@@ -10,9 +10,12 @@ import { tmpdir } from "node:os";
 import * as path from "node:path";
 
 import type { ChatHistoryItem } from "@nextcli/chat-contracts";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { formatSubagentResult, SubagentStatus } from "@nextcli/subagent";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { services } from "../services/index.js";
+import { dropSubagents, subagentsEnded } from "../subagent/background.js";
+import { startTestSubagent } from "../test-helpers/backgroundSubagent.js";
 import { writeFileTool } from "../tools/writeFile.js";
 
 import {
@@ -145,6 +148,88 @@ describe("ignored files written by file tools", () => {
     await writeLog("later\n");
     const [item] = services.chatHistory.getHistory();
     expect(item.checkpoint?.roots[0].written).toBeUndefined();
+  });
+});
+
+describe("a background subagent that writes after its turn ended", () => {
+  const file = (name: string) => path.join(root, name);
+  const filesOf = (index: number) =>
+    services.chatHistory.getHistory()[index].checkpoint?.roots[0].files;
+  const writeLog = async (content: string) => {
+    const { args } = await writeFileTool.preprocess!({
+      filepath: file("debug.log"),
+      content,
+    });
+    await writeFileTool.run(args);
+  };
+  const addReport = (subagent: ReturnType<typeof startTestSubagent>) => {
+    subagent.report();
+    return subagentsEnded();
+  };
+
+  beforeEach(() => {
+    writeFileSync(file(".gitignore"), "*.log\n");
+    writeFileSync(file("debug.log"), "v1\n");
+  });
+  afterEach(() => dropSubagents());
+
+  it("is part of that turn, ignored files included", async () => {
+    let subagent!: ReturnType<typeof startTestSubagent>;
+    await runTurn("delegate", () => {
+      subagent = startTestSubagent();
+      writeFileSync(file("a.txt"), "a2\n");
+    });
+    expect(filesOf(0)).toEqual(["a.txt"]);
+
+    writeFileSync(file("b.txt"), "b\n");
+    await writeLog("agent\n");
+    await addReport(subagent);
+
+    await vi.waitFor(() =>
+      expect(filesOf(0)).toEqual(["a.txt", "b.txt", "debug.log"]),
+    );
+    const history = services.chatHistory.getHistory();
+    const plan = await services.snapshot.planUndo(history, 0);
+    expect(plan.plan.conflicts).toEqual([]);
+    await applyUndo(history, plan, "code");
+    expect(readFileSync(file("debug.log"), "utf8")).toBe("v1\n");
+    expect(existsSync(file("b.txt"))).toBe(false);
+
+    // Nothing runs any more, so later writes are nobody's turn
+    await writeLog("later\n");
+    expect(filesOf(0)).toEqual(["a.txt", "b.txt", "debug.log"]);
+  });
+
+  it("is part of the next turn once that began", async () => {
+    let subagent!: ReturnType<typeof startTestSubagent>;
+    await runTurn("delegate", () => {
+      subagent = startTestSubagent();
+    });
+    writeFileSync(file("between.txt"), "1\n");
+
+    await runTurn("next", async () => {
+      writeFileSync(file("during.txt"), "2\n");
+      await addReport(subagent);
+    });
+
+    expect(filesOf(0)).toEqual(["between.txt"]);
+    expect(filesOf(2)).toEqual(["during.txt"]);
+  });
+
+  it("whose report starts a turn adds that turn's files to the same message", async () => {
+    await runTurn("delegate", () => writeFileSync(file("a.txt"), "a2\n"));
+    const report = formatSubagentResult({
+      name: "reader",
+      status: SubagentStatus.Completed,
+      report: "Done",
+    });
+
+    await runTurn(report, () => writeFileSync(file("b.txt"), "b\n"));
+
+    const history = services.chatHistory.getHistory();
+    expect(findUndoTarget(history)).toEqual({ fromIndex: 0 });
+    expect(filesOf(0)).toEqual(["a.txt", "b.txt"]);
+    expect(history[2].checkpoint).toBeUndefined();
   });
 });
 

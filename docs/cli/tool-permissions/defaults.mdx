@@ -32,7 +32,7 @@ Some tools exist only in some runs:
 | `ReportFailure` | with `--id` |
 | `UploadArtifact` | with `--id` and `--beta-upload-artifact-tool` |
 | `Subagent` | when at least one [subagent is defined](/cli/subagents#where-cn-reads-subagents) |
-| `StopSubagent` | with `Subagent` in `cn -p`, where subagents can run [in the background](/cli/subagents#in-the-background) |
+| `StopSubagent` | with `Subagent` in the TUI and `cn -p`, where subagents can run [in the background](/cli/subagents#in-the-background) |
 | `SearchHistory`, `ReadHistory` | in the TUI and `cn serve`, never in a subagent. Not in `cn -p`, with or without `--auto`, unless [checkpoint compaction](/cli/configuration#compaction) is on; `--allow SearchHistory` opts a run in, except under `--auto`, which ignores the flags. Searching every session, or reading another session's turns or outline, asks first. In `cn -p` they read only this session: any other scope or session is an error the model can recover from, and the run goes on |
 
 A capable model gets `MultiEdit`, and other models get `Edit`. Both have the same permissions.

@@ -3,6 +3,7 @@ import React, { useContext, useRef, useState } from "react";
 
 import { ToolCallTitle } from "src/tools/ToolCallTitle.js";
 
+import type { SubagentAsk } from "../../stream/streamChatResponse.types.js";
 import { ToolCallPreview } from "../../tools/types.js";
 import { BottomSectionContext } from "../context/BottomSectionContext.js";
 import { defaultBoxStyles } from "../styles.js";
@@ -29,9 +30,14 @@ interface ToolPermissionSelectorProps {
   toolCallPreview?: ToolCallPreview[];
   hasDynamicEvaluation?: boolean;
   /** The subagent that asks, when it isn't the main session */
-  subagent?: string;
+  subagent?: SubagentAsk;
   /** How many calls wait for approval, this one included */
   waiting?: number;
+  /**
+   * Text typed at a background subagent's request, which came while the user
+   * could type a message: it goes to the input, and never answers the request
+   */
+  onType?: (text: string) => void;
   onResponse: (
     requestId: string,
     approved: boolean,
@@ -40,7 +46,7 @@ interface ToolPermissionSelectorProps {
   ) => void;
 }
 
-const getPermissionOptions = (): PermissionOption[] => {
+const getPermissionOptions = (inBackground: boolean): PermissionOption[] => {
   return [
     { id: "approve", name: "Continue", color: "green", approved: true },
     {
@@ -50,13 +56,20 @@ const getPermissionOptions = (): PermissionOption[] => {
       approved: true,
       createPolicy: true,
     },
-    {
-      id: "deny_stop",
-      name: "No, and tell NextCLI what to do differently",
-      color: "yellow",
-      approved: false,
-      stopStream: true,
-    },
+    inBackground
+      ? {
+          id: "deny",
+          name: "No, and let the subagent go on without it",
+          color: "yellow",
+          approved: false,
+        }
+      : {
+          id: "deny_stop",
+          name: "No, and tell NextCLI what to do differently",
+          color: "yellow",
+          approved: false,
+          stopStream: true,
+        },
   ];
 };
 
@@ -68,9 +81,11 @@ export const ToolPermissionSelector: React.FC<ToolPermissionSelectorProps> = ({
   hasDynamicEvaluation = false,
   subagent,
   waiting = 1,
+  onType,
   onResponse,
 }) => {
-  const permissionOptions = getPermissionOptions();
+  const inBackground = !!subagent?.background;
+  const permissionOptions = getPermissionOptions(inBackground);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [initialHasShownDangerousCommand] = useState(
     hasShownDangerousCommandWarning,
@@ -118,9 +133,10 @@ export const ToolPermissionSelector: React.FC<ToolPermissionSelectorProps> = ({
       return;
     }
 
-    // Escape or Ctrl+C to reject with stop stream
+    // Escape or Ctrl+C to reject: with stop stream, unless the call is a
+    // background subagent's, which isn't part of the turn
     if (key.escape || (key.ctrl && input === "c")) {
-      onResponse(requestId, false, false, true);
+      onResponse(requestId, false, false, !inBackground);
       return;
     }
 
@@ -130,6 +146,13 @@ export const ToolPermissionSelector: React.FC<ToolPermissionSelectorProps> = ({
       setSelectedIndex(
         Math.min(permissionOptions.length - 1, selectedIndex + 1),
       );
+    }
+
+    if (inBackground) {
+      if (input && !key.ctrl && !key.meta) {
+        onType?.(input);
+      }
+      return;
     }
 
     // Also support y/n for quick responses
@@ -144,7 +167,9 @@ export const ToolPermissionSelector: React.FC<ToolPermissionSelectorProps> = ({
     <Box {...defaultBoxStyles("magenta")}>
       {subagent && (
         <Text color="magenta">
-          Subagent {subagent} asks{waiting > 1 && ` (1 of ${waiting})`}:
+          Subagent {subagent.name}
+          {subagent.task && ` (${subagent.task})`} asks
+          {waiting > 1 && ` (1 of ${waiting})`}:
         </Text>
       )}
       <Text color="magenta" bold>
@@ -182,7 +207,7 @@ export const ToolPermissionSelector: React.FC<ToolPermissionSelectorProps> = ({
           let shortcut = "";
           if (option.id === "approve") shortcut = "(tab)";
           else if (option.id === "approve_policy") shortcut = "(shift+tab)";
-          else if (option.id === "deny_stop") shortcut = "(esc)";
+          else shortcut = "(esc)";
 
           return (
             <Box key={option.id} marginTop={index === 0 ? 1 : 0}>

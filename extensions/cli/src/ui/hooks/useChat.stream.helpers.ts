@@ -9,6 +9,7 @@ import { logger } from "src/util/logger.js";
 
 import { services } from "../../services/index.js";
 import { getCurrentSession, updateSessionTitle } from "../../session.js";
+import type { AgentLoopBudget } from "../../stream/agentLoopLimits.js";
 import type { SubagentAsk } from "../../stream/streamChatResponse.types.js";
 
 import { generateSessionTitle } from "./useChat.helpers.js";
@@ -221,7 +222,7 @@ export function createStreamCallbacks(
         requestId,
         toolCallPreview,
         hasDynamicEvaluation,
-        subagent: subagent?.name,
+        subagent,
       });
     },
 
@@ -255,6 +256,8 @@ interface ExecuteStreamingOptions {
   controller: AbortController;
   streamCallbacks: any;
   currentCompactionIndex: number | null;
+  /** The ended run that a wake-up goes on with */
+  continues?: AgentLoopBudget;
 }
 
 /**
@@ -267,6 +270,7 @@ export async function executeStreaming({
   controller,
   streamCallbacks,
   currentCompactionIndex,
+  continues,
 }: ExecuteStreamingOptions): Promise<void> {
   const { getHistoryForLLM } = await import("../../compaction.js");
   const { streamChatResponse } = await import(
@@ -274,32 +278,19 @@ export async function executeStreaming({
   );
 
   if (model && llmApi) {
-    if (
-      currentCompactionIndex !== null &&
-      currentCompactionIndex !== undefined
-    ) {
-      const historyForLLM = getHistoryForLLM(
-        chatHistory,
-        currentCompactionIndex,
-      );
+    const historyForLLM =
+      currentCompactionIndex !== null && currentCompactionIndex !== undefined
+        ? getHistoryForLLM(chatHistory, currentCompactionIndex)
+        : chatHistory;
 
-      await streamChatResponse(
-        historyForLLM,
-        model,
-        llmApi,
-        controller,
-        streamCallbacks,
-      );
-
-      // Service-driven streaming; history updates occur via ChatHistoryService
-    } else {
-      await streamChatResponse(
-        chatHistory,
-        model,
-        llmApi,
-        controller,
-        streamCallbacks,
-      );
-    }
+    // Service-driven streaming; history updates occur via ChatHistoryService
+    await streamChatResponse(
+      historyForLLM,
+      model,
+      llmApi,
+      controller,
+      streamCallbacks,
+      { continues },
+    );
   }
 }

@@ -5,6 +5,7 @@ import React from "react";
 import { UpdateServiceState } from "src/services/types.js";
 
 import { services as serviceInstances } from "../../services/index.js";
+import { runningSubagents } from "../../subagent/background.js";
 import { RestoreSelector } from "../../undo/RestoreSelector.js";
 import type { UndoPlan } from "../../undo/SnapshotService.js";
 import type { RestoreMode } from "../../undo/turnSnapshot.js";
@@ -35,7 +36,11 @@ interface ScreenContentProps {
   handleReload: () => Promise<void>;
   closeCurrentScreen: () => void;
   activePermissionRequest: ActivePermissionRequest | null;
+  permissionRequests: ActivePermissionRequest[];
   activeQuizQuestion: ActiveQuizQuestion | null;
+  typedAtPrompt: string;
+  handleTypeAtPrompt: (text: string) => void;
+  handleTypingChange: (typing: boolean) => void;
   handleToolPermissionResponse: (
     requestId: string,
     approved: boolean,
@@ -83,7 +88,11 @@ export const ScreenContent: React.FC<ScreenContentProps> = ({
   handleReload: _handleReload,
   closeCurrentScreen,
   activePermissionRequest,
+  permissionRequests,
   activeQuizQuestion,
+  typedAtPrompt,
+  handleTypeAtPrompt,
+  handleTypingChange,
   handleToolPermissionResponse,
   handleQuizAnswer,
   handleUserMessage,
@@ -159,7 +168,12 @@ export const ScreenContent: React.FC<ScreenContentProps> = ({
 
   // Jobs selector
   if (isScreenActive("jobs")) {
-    return <JobsSelector onCancel={closeCurrentScreen} />;
+    return (
+      <JobsSelector
+        onCancel={closeCurrentScreen}
+        approvalsWaiting={permissionRequests.length}
+      />
+    );
   }
 
   // Diff viewer overlay
@@ -184,7 +198,10 @@ export const ScreenContent: React.FC<ScreenContentProps> = ({
           closeCurrentScreen();
         }}
         onExit={closeCurrentScreen}
-        canRestore={(index) => snapshotService.canRestore(chatHistory, index)}
+        canRestore={(index) =>
+          runningSubagents().length === 0 &&
+          snapshotService.canRestore(chatHistory, index)
+        }
         onRestore={onShowRestore}
       />
     );
@@ -225,6 +242,9 @@ export const ScreenContent: React.FC<ScreenContentProps> = ({
         onImageInClipboardChange={onImageInClipboardChange}
         onShowEditSelector={onShowEditSelector}
         onRefreshScreen={onRefreshScreen}
+        typedAtPrompt={typedAtPrompt}
+        handleTypeAtPrompt={handleTypeAtPrompt}
+        handleTypingChange={handleTypingChange}
       />
     );
   }

@@ -2,6 +2,11 @@
  * @vitest-environment jsdom
  */
 import type { ChatHistoryItem } from "@nextcli/chat-contracts";
+import {
+  formatSubagentResult,
+  subagentReports,
+  SubagentStatus,
+} from "@nextcli/subagent";
 import { render } from "@testing-library/react";
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -38,6 +43,29 @@ describe("EditMessageSelector", () => {
   });
 
   describe("Initialization", () => {
+    it("lists only what a person wrote, not a background subagent's report", () => {
+      const report = subagentReports([
+        formatSubagentResult({
+          name: "reader",
+          status: SubagentStatus.Completed,
+          report: "All read",
+        }),
+      ]);
+      const { container } = render(
+        <EditMessageSelector
+          chatHistory={[
+            { message: { role: "user", content: "Mine" }, contextItems: [] },
+            { message: { role: "user", content: report }, contextItems: [] },
+          ]}
+          onEdit={mockOnEdit}
+          onExit={mockOnExit}
+        />,
+      );
+
+      expect(container.textContent).toContain("Mine");
+      expect(container.textContent).not.toContain("subagent_result");
+    });
+
     it("should render 'no user messages' when chat history is empty", () => {
       const { container } = render(
         <EditMessageSelector

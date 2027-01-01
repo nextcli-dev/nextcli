@@ -7,6 +7,8 @@ import {
 } from "../stream/agentLoopLimits.js";
 import type { ChildRun } from "../stream/runHistory.js";
 
+import { noSubagentUsage } from "./usage.js";
+
 // The real Subagent tool and executor; the child's stream is scripted
 const { childStream } = vi.hoisted(() => ({ childStream: vi.fn() }));
 
@@ -70,7 +72,7 @@ describe("a subagent's run beside the main session", () => {
     let during: { prompt: string; ready: boolean } | undefined;
     let child: ChildRun | undefined;
     childStream.mockImplementationOnce(async (...args: unknown[]) => {
-      child = args[8] as ChildRun;
+      child = (args[5] as { child: ChildRun }).child;
       during = {
         prompt: await services.systemMessage.getSystemMessage("normal"),
         ready: services.chatHistory.isReady(),
@@ -110,7 +112,7 @@ describe("a subagent's run beside the main session", () => {
     };
     childStream.mockImplementationOnce(async (...streamArgs: unknown[]) => {
       const given = streamArgs[0] as unknown[];
-      const child = streamArgs[8] as ChildRun;
+      const child = (streamArgs[5] as { child: ChildRun }).child;
       // Before the compaction, in place; then on the compacted history
       given.push({
         message: { role: "assistant", content: "READ-A" },
@@ -134,6 +136,7 @@ describe("a subagent's run beside the main session", () => {
       agent: { model: { name: "reader" }, llmApi: {} } as never,
       prompt: "Read b.txt",
       parentSessionId: "parent-session",
+      usage: noSubagentUsage(),
       abortController: new AbortController(),
       toolCallId: "call_1",
     });
@@ -156,7 +159,7 @@ describe("a subagent's run beside the main session", () => {
       const budget = new AgentLoopBudget();
       let child: ChildRun | undefined;
       childStream.mockImplementationOnce(async (...streamArgs: unknown[]) => {
-        child = streamArgs[8] as ChildRun;
+        child = (streamArgs[5] as { child: ChildRun }).child;
         // Its loop wrapped up at the limit and answered from what it had
         child.answer = "Read a.ts only";
         child.limitReached = "turns";

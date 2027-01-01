@@ -272,9 +272,13 @@ describe("streamChatResponse - the request prefix of a turn", () => {
         abort: vi.fn(),
       } as unknown as AbortController,
       undefined,
-      true,
-      undefined,
-      { systemMessage: "The turn's system message", tools: turnTools },
+      {
+        isCompacting: true,
+        summary: {
+          systemMessage: "The turn's system message",
+          tools: turnTools,
+        },
+      },
     );
 
     // The fake model calls a tool even without tools: no summary to keep
@@ -308,10 +312,7 @@ describe("streamChatResponse - the request prefix of a turn", () => {
         abort: vi.fn(),
       } as unknown as AbortController,
       undefined,
-      false,
-      undefined,
-      undefined,
-      { systemMessage: "Child system" },
+      { child: { systemMessage: "Child system" } },
     );
 
     expect(new Set(requests.map((r) => r.system))).toEqual(
@@ -343,9 +344,10 @@ describe("streamChatResponse - the request prefix of a turn", () => {
           abort: vi.fn(),
         } as unknown as AbortController,
         undefined,
-        true,
-        undefined,
-        { systemMessage: "The turn's system message", tools: [] },
+        {
+          isCompacting: true,
+          summary: { systemMessage: "The turn's system message", tools: [] },
+        },
       ).catch(() => {});
     } finally {
       resetAgentLoopLimits();
@@ -383,10 +385,7 @@ describe("streamChatResponse - the request prefix of a turn", () => {
         abort: vi.fn(),
       } as unknown as AbortController,
       undefined,
-      false,
-      undefined,
-      undefined,
-      child,
+      { child },
     );
 
     // Three tool rounds, then the answer
@@ -414,10 +413,7 @@ describe("streamChatResponse - the request prefix of a turn", () => {
           abort: vi.fn(),
         } as unknown as AbortController,
         undefined,
-        false,
-        undefined,
-        undefined,
-        child,
+        { child },
       );
 
       // One call, the wrap-up: no tools, and the run's limit doesn't end it

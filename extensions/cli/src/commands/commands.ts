@@ -110,7 +110,7 @@ export const SYSTEM_SLASH_COMMANDS: SystemCommand[] = [
   },
   {
     name: "jobs",
-    description: "List background jobs",
+    description: "List background jobs and subagents, and stop them",
     category: "system",
   },
   {

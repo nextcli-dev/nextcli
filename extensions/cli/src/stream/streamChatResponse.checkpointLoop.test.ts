@@ -237,10 +237,7 @@ describe("checkpoint compaction in the agent loop", () => {
       llmApi,
       new AbortController(),
       undefined,
-      false,
-      undefined,
-      undefined,
-      { systemMessage: "Child system" },
+      { child: { systemMessage: "Child system" } },
     );
 
     expect(seen.length).toBeGreaterThan(0);

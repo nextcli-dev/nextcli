@@ -163,10 +163,21 @@ describe("TUIChat live area", () => {
     expect(output.split("reply 00").length - 1).toBe(1);
   });
 
-  it("keeps a step live until its tools finish, even after the turn stops", async () => {
-    // Escape stops the turn before the running tools report back
+  it.each([
+    ["Escape stops the turn", []],
+    // Refusing a call adds a notice after the step
+    [
+      "a call is refused",
+      [
+        {
+          message: { role: "system" as const, content: "[Tool canceled]" },
+          contextItems: [],
+        },
+      ],
+    ],
+  ])("keeps a step live until its tools finish when %s", async (_, notices) => {
     setChat({
-      chatHistory: [user("run it"), toolStep("calling")],
+      chatHistory: [user("run it"), toolStep("calling"), ...notices],
       isWaitingForResponse: false,
     });
     const { stdout, rerender } = renderApp({ rows: 40 });
@@ -176,6 +187,7 @@ describe("TUIChat live area", () => {
       chatHistory: [
         user("run it"),
         toolStep("canceled", "Interrupted by the user"),
+        ...notices,
       ],
       isWaitingForResponse: false,
     });
@@ -346,7 +358,7 @@ describe("TUIChat live area", () => {
         toolArgs: { filepath: "src/a.ts" },
         requestId: "req-1",
         toolCallPreview: [{ type: "diff", content: wrappingDiff }],
-        subagent: "reader",
+        subagent: { name: "reader", toolCallId: "call_1" },
       },
     });
     const { stdout } = renderApp({ rows });

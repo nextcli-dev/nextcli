@@ -395,6 +395,14 @@ export function withTraceChain<A extends unknown[], R>(
 }
 
 /**
+ * Runs something that started inside an agent loop's context but isn't part
+ * of that loop: a turn of the main session, whose calls continue its chain
+ */
+export function outsideTraceChain<T>(run: () => T): T {
+  return chains.exit(run);
+}
+
+/**
  * Appends one event to the trace file. Writes are synchronous, so a run that
  * fails or exits early keeps its last events.
  */

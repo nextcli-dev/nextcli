@@ -24,6 +24,7 @@ import { FileSearchUI } from "./FileSearchUI.js";
 import { useClipboardMonitor } from "./hooks/useClipboardMonitor.js";
 import {
   handleControlKeys,
+  JOBS_COMMAND,
   updateTextBufferState,
 } from "./hooks/useUserInput.js";
 import { SlashCommandUI } from "./SlashCommandUI.js";
@@ -114,6 +115,10 @@ interface UserInputProps {
   onImageInClipboardChange?: (hasImage: boolean) => void;
   onShowEditSelector?: () => void;
   onRefreshScreen?: () => void;
+  /** Text it starts with, which was typed at a prompt in its place */
+  initialText?: string;
+  /** Called when the input gets its first text, and when it has none again */
+  onTypingChange?: (typing: boolean) => void;
 }
 
 const UserInput: React.FC<UserInputProps> = ({
@@ -132,6 +137,8 @@ const UserInput: React.FC<UserInputProps> = ({
   onImageInClipboardChange,
   onShowEditSelector,
   onRefreshScreen,
+  initialText = "",
+  onTypingChange,
 }) => {
   const [textBuffer] = useState(() => new TextBuffer());
   const [inputHistory] = useState(() => new InputHistory());
@@ -152,7 +159,7 @@ const UserInput: React.FC<UserInputProps> = ({
       textBuffer.clear();
     };
   }, [textBuffer, onStateChange]);
-  const [inputText, setInputText] = useState("");
+  const [inputText, setInputText] = useState(initialText);
   const [cursorPosition, setCursorPosition] = useState(0);
   const [showSlashCommands, setShowSlashCommands] = useState(false);
 
@@ -453,6 +460,12 @@ const UserInput: React.FC<UserInputProps> = ({
     }
   };
 
+  // We don't queue, we just send in remote mode because the server handles queueing
+  const queuesMessage = (message: string) =>
+    !isRemoteMode &&
+    (isWaitingForResponse || isCompacting) &&
+    message !== JOBS_COMMAND;
+
   const handleSlashCommandNavigation = (key: any): boolean => {
     const filteredCommands = getFilteredCommands();
 
@@ -479,7 +492,7 @@ const UserInput: React.FC<UserInputProps> = ({
           inputHistory.addEntry(commandText);
 
           // queue up when responding/generating
-          if (!isRemoteMode && (isWaitingForResponse || isCompacting)) {
+          if (queuesMessage(commandText)) {
             void messageQueue.enqueueMessage(commandText);
           } else {
             onSubmit(commandText);
@@ -588,8 +601,7 @@ const UserInput: React.FC<UserInputProps> = ({
 
         inputHistory.addEntry(submittedText);
 
-        // We don't queue, we just send in remote mode because the server handles queueing
-        if (!isRemoteMode && (isWaitingForResponse || isCompacting)) {
+        if (queuesMessage(submittedText)) {
           // Process message later when LLM has responded or compaction is complete
           void messageQueue.enqueueMessage(submittedText, imageMap);
         } else {
@@ -696,6 +708,18 @@ const UserInput: React.FC<UserInputProps> = ({
     updateBashModeState(newText);
     inputHistory.resetNavigation();
   };
+
+  useEffect(() => {
+    if (initialText) {
+      textBuffer.setText(initialText);
+      textBuffer.setCursor(initialText.length);
+      handleTextBufferUpdate();
+    }
+    return () => onTypingChange?.(false);
+  }, []);
+
+  const isTyping = inputText !== "";
+  useEffect(() => onTypingChange?.(isTyping), [isTyping]);
 
   // State for showing image paste hint
   const [_hasImageInClipboard, _setHasImageInClipboard] = useState(false);

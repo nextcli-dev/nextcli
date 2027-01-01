@@ -14,6 +14,12 @@ import type {
 } from "../stream/streamChatResponse.types.js";
 import type { PreprocessedToolCall, Tool } from "../tools/types.js";
 
+/** What the executor starts the child's run with */
+interface ChildRunOptions {
+  getPermissions: ToolPermissionsSource;
+  child: ChildRun;
+}
+
 // The real Subagent tool, executor, tool execution and permission prompt.
 // Only the child's model is scripted: it makes one Write call.
 const { childStream, parent } = vi.hoisted(() => ({
@@ -105,7 +111,7 @@ beforeEach(() => {
   childStream.mockImplementation(async (...streamArgs: unknown[]) => {
     const controller = streamArgs[3] as AbortController;
     const callbacks = streamArgs[4] as StreamCallbacks;
-    const getPermissions = streamArgs[6] as ToolPermissionsSource;
+    const { getPermissions, child } = streamArgs[5] as ChildRunOptions;
     const { chatHistoryEntries } = await executeStreamedToolCalls(
       [writeCall],
       callbacks,
@@ -119,7 +125,7 @@ beforeEach(() => {
       results: chatHistoryEntries,
     };
     // Its loop records the answer, as the real one does
-    (streamArgs[8] as ChildRun).answer = "CHILD-ANSWER";
+    child.answer = "CHILD-ANSWER";
     return "CHILD-ANSWER";
   });
 });
@@ -150,7 +156,12 @@ describe("a subagent's call that needs approval", () => {
     expect(asks).toEqual([
       {
         toolName: "Write",
-        subagent: { name: "reader", toolCallId: "call_1" },
+        subagent: {
+          name: "reader",
+          toolCallId: "call_1",
+          task: args.description,
+          background: false,
+        },
       },
     ]);
     expect(executeToolCall).toHaveBeenCalledTimes(1);
@@ -215,10 +226,10 @@ describe("a subagent's call that needs approval", () => {
         streamArgs[4] as StreamCallbacks,
         false,
         (streamArgs[3] as AbortController).signal,
-        streamArgs[6] as ToolPermissionsSource,
+        (streamArgs[5] as ChildRunOptions).getPermissions,
         () => {},
       );
-      (streamArgs[8] as ChildRun).answer = "CHILD-ANSWER";
+      (streamArgs[5] as ChildRunOptions).child.answer = "CHILD-ANSWER";
       return "CHILD-ANSWER";
     });
     // The second Read fails before the first one ends
@@ -251,7 +262,7 @@ describe("a subagent's call that needs approval", () => {
       const callbacks = streamArgs[4] as StreamCallbacks;
       callbacks.onContent?.("Looking at ");
       callbacks.onContent?.("a.txt");
-      (streamArgs[8] as ChildRun).answer = "CHILD-ANSWER";
+      (streamArgs[5] as ChildRunOptions).child.answer = "CHILD-ANSWER";
       return "CHILD-ANSWER";
     });
     const shown: string[] = [];

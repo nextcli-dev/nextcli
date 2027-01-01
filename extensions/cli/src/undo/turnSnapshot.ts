@@ -2,19 +2,37 @@ import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 
 import { services } from "../services/index.js";
 import { getCurrentSession } from "../session.js";
+import { isPersonsMessage } from "../stream/hostMessages.js";
+import { runningSubagents, subagentsEnded } from "../subagent/background.js";
 import { logger } from "../util/logger.js";
 
 import { setBeforeFileWriteHook } from "./beforeFileWrite.js";
 import type { OpenTurn, UndoPlan } from "./SnapshotService.js";
 
+/**
+ * The message a turn answers: the newest one a person wrote, so a turn that
+ * a subagent's report starts is part of that message's turn. After a
+ * compaction only cn's own messages may be left.
+ */
 function lastUserIndex(history: readonly ChatHistoryItem[]): number {
-  for (let i = history.length - 1; i >= 0; i--) {
-    if (history[i].message.role === "user") return i;
-  }
-  return -1;
+  const index = history.findLastIndex(isPersonsMessage);
+  return index >= 0
+    ? index
+    : history.findLastIndex((item) => item.message.role === "user");
 }
 
+/** A turn that ended while background subagents, which may write files, ran */
+let unfinished: OpenTurn | undefined;
+/** Stores that turn's end again, once the last of them has ended */
+let storingLateEnd: Promise<void> = Promise.resolve();
+
 export async function beginTurnSnapshot(): Promise<OpenTurn | undefined> {
+  if (unfinished) {
+    // What they write from now on is part of the new turn
+    const previous = unfinished;
+    unfinished = undefined;
+    await storeTurnEnd(previous);
+  }
   const snapshot = services.snapshot;
   if (!snapshot.isEnabled()) return undefined;
   const history = services.chatHistory.getHistory();
@@ -24,7 +42,10 @@ export async function beginTurnSnapshot(): Promise<OpenTurn | undefined> {
     getCurrentSession().sessionId,
     history[index].checkpoint,
   );
-  if (!begun) return undefined;
+  if (!begun) {
+    setBeforeFileWriteHook(undefined);
+    return undefined;
+  }
   if (!history[index].checkpoint) {
     services.chatHistory.setCheckpoint(index, begun.checkpoint);
   }
@@ -56,8 +77,41 @@ async function preserveBeforeWrite(
   }
 }
 
+/**
+ * Ends the turn. While background subagents run, their writes still belong to
+ * it: its end is stored now, and again once the last of them has ended.
+ */
 export async function finishTurnSnapshot(turn: OpenTurn): Promise<void> {
-  setBeforeFileWriteHook(undefined);
+  if (runningSubagents().length === 0) {
+    setBeforeFileWriteHook(undefined);
+    await storeTurnEnd(turn);
+    return;
+  }
+  unfinished = turn;
+  const stored = storeTurnEnd(turn);
+  storingLateEnd = Promise.all([stored, subagentsEnded()]).then(async () => {
+    // A turn that began meanwhile stored this one's end
+    if (unfinished === turn) {
+      unfinished = undefined;
+      await finishTurnSnapshot(turn);
+    }
+  });
+  await stored;
+}
+
+/**
+ * What undoing the turns from a message on would do, once the files that
+ * background subagents wrote last are part of their turn
+ */
+export async function planUndo(fromIndex: number): Promise<UndoPlan> {
+  await storingLateEnd;
+  return services.snapshot.planUndo(
+    services.chatHistory.getHistory(),
+    fromIndex,
+  );
+}
+
+async function storeTurnEnd(turn: OpenTurn): Promise<void> {
   const checkpoint = await services.snapshot.finishTurn(turn);
   if (!checkpoint) return;
   // By start snapshot: compaction may have moved the message

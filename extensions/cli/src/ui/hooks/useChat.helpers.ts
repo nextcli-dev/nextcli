@@ -9,6 +9,7 @@ import { logger } from "src/util/logger.js";
 import { DEFAULT_SESSION_TITLE } from "../../constants/session.js";
 import { clearLastResponseUsage } from "../../context/lastUsage.js";
 import { loadSession, startNewSession } from "../../session.js";
+import { dropSubagents } from "../../subagent/background.js";
 import { telemetryService } from "../../telemetry/telemetryService.js";
 
 import { processImagePlaceholder } from "./useChat.imageProcessing.js";
@@ -124,6 +125,7 @@ export function processSlashCommandResult({
 
   if (result.clear) {
     clearLastResponseUsage();
+    dropSubagents();
     const systemMessage = chatHistory.find(
       (item) => item.message.role === "system",
     );
@@ -180,6 +182,17 @@ export function processSlashCommandResult({
   }
 
   return result.newInput || null;
+}
+
+/**
+ * Stops the background subagents that messages being removed started, and
+ * drops their reports: nothing in the conversation would say what they are
+ */
+export function dropSubagentsOf(removed: ChatHistoryItem[]): void {
+  const toolCallIds = removed.flatMap(
+    (item) => item.toolCallStates?.map((state) => state.toolCallId) ?? [],
+  );
+  dropSubagents(new Set(toolCallIds));
 }
 
 /**

@@ -21,6 +21,7 @@ import { streamChatResponse } from "../stream/streamChatResponse.js";
 import { outputCapMessage } from "../stream/turnContinuation.js";
 
 import { executeSubAgent } from "./executor.js";
+import { noSubagentUsage } from "./usage.js";
 
 // The real executor and agent loop; only the child's model is scripted, and
 // its tool calls end without running
@@ -170,6 +171,7 @@ const runChild = (
     agent: { model, llmApi } as unknown as ModelServiceState,
     prompt: "Read a.ts",
     parentSessionId: "parent-session",
+    usage: noSubagentUsage(),
     abortController: new AbortController(),
     parentBudget,
   });
@@ -272,9 +274,7 @@ describe("a subagent through the agent loop", () => {
           llmApi,
           new AbortController(),
           { onContent: () => {} },
-          true,
-          undefined,
-          { systemMessage: "BASE", tools: [] },
+          { isCompacting: true, summary: { systemMessage: "BASE", tools: [] } },
         );
         return { chatHistory, wasCompacted: false };
       });
@@ -329,9 +329,14 @@ describe("a subagent through the agent loop", () => {
           llmApi,
           new AbortController(),
           { onContent: () => {} },
-          true,
-          undefined,
-          { systemMessage: "BASE", tools: [], runBudget: compaction.budget },
+          {
+            isCompacting: true,
+            summary: {
+              systemMessage: "BASE",
+              tools: [],
+              runBudget: compaction.budget,
+            },
+          },
         );
         return { chatHistory, wasCompacted: false };
       },

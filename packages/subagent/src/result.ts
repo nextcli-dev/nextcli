@@ -141,9 +141,11 @@ export function subagentStarted({ id }: BackgroundSubagent): string {
   return `${STARTED_LEAD}${id}. Its report comes in a later message. Until then, don't do its task yourself and don't say it is done. Go on with other work, or end your turn to wait for the report.`;
 }
 
-/** Whether a Subagent tool output says that the subagent went on in the background */
-export function isSubagentStarted(content: string): boolean {
-  return content.startsWith(STARTED_LEAD);
+/** The id in `subagentStarted`'s output; undefined for any other output */
+export function startedSubagentId(content: string): string | undefined {
+  return content.startsWith(STARTED_LEAD)
+    ? /^[\w-]+/.exec(content.slice(STARTED_LEAD.length))?.[0]
+    : undefined;
 }
 
 /** The message that hands the main session's model its background reports */
@@ -156,6 +158,13 @@ export function isSubagentReports(text: string): boolean {
   return text.startsWith(OPEN_TAG) && text.endsWith(SUBAGENT_REPORT_NOTE);
 }
 
+/** One line for each, which `listedSubagents` reads */
+function listed(subagents: BackgroundSubagent[]): string {
+  return subagents
+    .map(({ id, name, task }) => `- ${id} (${name}): ${oneLine(task)}`)
+    .join("\n");
+}
+
 const STILL_RUNNING_LEAD = "Subagents that still run in the background:\n";
 const STILL_RUNNING_END =
   "\nTheir reports come in later messages. Don't do their tasks yourself.";
@@ -165,10 +174,7 @@ const STILL_RUNNING_END =
  * the calls that started them may be in the summary only
  */
 export function subagentsStillRunning(running: BackgroundSubagent[]): string {
-  const list = running.map(
-    ({ id, name, task }) => `- ${id} (${name}): ${oneLine(task)}`,
-  );
-  return `${STILL_RUNNING_LEAD}${list.join("\n")}${STILL_RUNNING_END}`;
+  return `${STILL_RUNNING_LEAD}${listed(running)}${STILL_RUNNING_END}`;
 }
 
 /** Whether a user message is one `subagentsStillRunning` wrote */
@@ -178,7 +184,34 @@ export function isSubagentsStillRunning(text: string): boolean {
   );
 }
 
+const LOST_LEAD =
+  "Background subagents that no longer run, and didn't report in this conversation:\n";
+const LOST_END =
+  "\nTheir reports won't come, and they may have changed files. Start one again if its work is still needed.";
+
+/** What a resumed conversation goes on with when reports it waits for are lost */
+export function subagentsLost(lost: BackgroundSubagent[]): string {
+  return `${LOST_LEAD}${listed(lost)}${LOST_END}`;
+}
+
+/** Whether a user message is one `subagentsLost` wrote */
+export function isSubagentsLost(text: string): boolean {
+  return text.startsWith(LOST_LEAD) && text.endsWith(LOST_END);
+}
+
+/** The subagents that `subagentsStillRunning` or `subagentsLost` listed */
+export function listedSubagents(text: string): BackgroundSubagent[] {
+  return [...text.matchAll(/^- (subagent_\d+) \((.*?)\): (.*)$/gm)].map(
+    ([, id, name, task]) => ({ id, name, task }),
+  );
+}
+
 export interface ParsedSubagentResult {
+  /** The subagent's name; missing while it runs */
+  name?: string;
+  /** Set in a background subagent's report */
+  id?: string;
+  task?: string;
   /** Missing while the subagent runs: the output is its progress */
   status?: SubagentStatus;
   /** The report, or the progress so far */
@@ -213,10 +246,19 @@ export function parseSubagentResult(content: string): ParsedSubagentResult {
   }
   const status = fields.get("status");
   return {
+    name: /^ name="([^"]*)"/.exec(content.slice(open + OPEN_TAG.length))?.[1],
+    id: fields.get("id"),
+    task: fields.get("task"),
     status: isStatus(status) ? status : undefined,
     text: content.slice(bodyStart, close).trim(),
     error: fields.get("error"),
     limit: fields.get("limit"),
     truncated: fields.get("truncated") === "true",
   };
+}
+
+/** The reports in a `subagentReports` message, each for `parseSubagentResult` */
+export function splitSubagentReports(text: string): string[] {
+  // A report's own text can't open a wrapper: escapeTags
+  return text.split(/(?=<subagent_result )/).map((report) => report.trim());
 }

@@ -9,6 +9,7 @@ import {
 } from "@continuedev/terminal-security";
 
 import { backgroundJobService } from "../services/BackgroundJobService.js";
+import { getMaxSubagents } from "../subagent/slots.js";
 import { telemetryService } from "../telemetry/telemetryService.js";
 import {
   isGitCommitCommand,
@@ -16,7 +17,7 @@ import {
 } from "../telemetry/utils.js";
 import { backgroundSignalManager } from "../util/backgroundSignalManager.js";
 import { childProcessEnv } from "../util/childEnv.js";
-import { emitBashToolEnded, emitBashToolStarted } from "../util/cli.js";
+import { emitMovableToolEnded, emitMovableToolStarted } from "../util/cli.js";
 import {
   killProcessTree,
   processTreeSpawnOptions,
@@ -188,7 +189,12 @@ Secret-like environment variables (API keys, tokens, passwords) are removed befo
       return "[Command interrupted]";
     }
 
-    emitBashToolStarted();
+    // In a subagent's run, Ctrl+B moves the subagent, where it can, and not
+    // the command it waits for
+    const movable = !context?.budget?.subagentCall || getMaxSubagents() === 1;
+    if (movable) {
+      emitMovableToolStarted();
+    }
 
     let removeAbortListener = () => {};
     let spawnedChild: ChildProcess | undefined;
@@ -282,7 +288,9 @@ Secret-like environment variables (API keys, tokens, passwords) are removed befo
         }
       };
 
-      backgroundSignalManager.on("backgroundRequested", moveToBackground);
+      if (movable) {
+        backgroundSignalManager.on("backgroundRequested", moveToBackground);
+      }
 
       // #12701: an interrupted turn must not leave the command running
       const onAbort = () => {
@@ -444,9 +452,10 @@ Secret-like environment variables (API keys, tokens, passwords) are removed befo
       if (spawnedChild) {
         releaseForeground(spawnedChild);
       }
+      if (movable) {
+        emitMovableToolEnded();
+      }
     }
-
-    emitBashToolEnded();
 
     return terminalOutput;
   },

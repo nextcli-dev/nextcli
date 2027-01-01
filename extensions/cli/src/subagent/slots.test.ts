@@ -90,7 +90,7 @@ beforeEach(() => {
       // As the real stream: an abort ends it
       controller.signal.addEventListener("abort", () => resolve());
     });
-    (args[8] as ChildRun).answer = `ANSWER ${task}`;
+    (args[5] as { child: ChildRun }).child.answer = `ANSWER ${task}`;
     return `ANSWER ${task}`;
   });
 });

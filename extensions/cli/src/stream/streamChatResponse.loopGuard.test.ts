@@ -372,7 +372,7 @@ describe("streamChatResponse - agent loop limits", () => {
         llmApi,
         { signal: { aborted: false }, abort: vi.fn() } as any,
         undefined,
-        true,
+        { isCompacting: true },
       );
 
     it("is one call with the turn's tools when it answers with text", async () => {
@@ -430,9 +430,10 @@ describe("streamChatResponse - agent loop limits", () => {
           llmApi,
           { signal: { aborted: false }, abort: vi.fn() } as any,
           undefined,
-          true,
-          undefined,
-          { systemMessage: "System", tools: [], runBudget },
+          {
+            isCompacting: true,
+            summary: { systemMessage: "System", tools: [], runBudget },
+          },
         ),
       ).resolves.toBe("Summary");
 
@@ -455,9 +456,14 @@ describe("streamChatResponse - agent loop limits", () => {
           llmApi,
           { signal: { aborted: false }, abort: vi.fn() } as any,
           undefined,
-          true,
-          undefined,
-          { systemMessage: "System", tools: [fakeTool] as any, runBudget },
+          {
+            isCompacting: true,
+            summary: {
+              systemMessage: "System",
+              tools: [fakeTool] as any,
+              runBudget,
+            },
+          },
         );
 
       it("counts the second call as one of the run's calls", async () => {
@@ -522,13 +528,14 @@ describe("streamChatResponse - agent loop limits", () => {
             llmApi,
             { signal: { aborted: false }, abort: vi.fn() } as any,
             undefined,
-            true,
-            undefined,
             {
-              systemMessage: "System",
-              tools: [],
-              thinkingOff: true,
-              runBudget: runAt(1),
+              isCompacting: true,
+              summary: {
+                systemMessage: "System",
+                tools: [],
+                thinkingOff: true,
+                runBudget: runAt(1),
+              },
             },
           ),
         ).rejects.toThrow(/cut off at its output limit.*maxTokens/);
@@ -593,10 +600,7 @@ describe("streamChatResponse - agent loop limits", () => {
       llmApi,
       { signal: { aborted: false }, abort: vi.fn() } as any,
       undefined,
-      false,
-      undefined,
-      undefined,
-      { systemMessage: "Subagent", parentBudget },
+      { child: { systemMessage: "Subagent", parentBudget } },
     );
 
   it("counts a call that died after its first chunk", async () => {

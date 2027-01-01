@@ -170,9 +170,14 @@ export const StaticChatContent: React.FC<StaticChatContentProps> = ({
   const slots = printedSlots.current;
   const keepLastLive =
     isTurnRunning || hasUnfinishedTools(processedChatHistory[total - 1]);
+  // Refusing a call adds a notice before the step's results arrive
+  const keepStepLive =
+    processedChatHistory[total - 1]?.message.role === "system" &&
+    hasUnfinishedTools(processedChatHistory[total - 2]);
+  const liveCount = keepStepLive ? 2 : keepLastLive ? 1 : 0;
   const stableCount = Math.max(
     committedCount.current,
-    keepLastLive ? Math.max(0, total - 1) : total,
+    Math.max(0, total - liveCount),
   );
   committedCount.current = stableCount;
 

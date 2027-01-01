@@ -8,11 +8,8 @@ import { compactChatHistory } from "../compaction.js";
 import { convertToUnifiedHistory } from "../conversion/messageConversion.js";
 import { ChatHistoryService } from "../services/ChatHistoryService.js";
 import { updateSessionHistory } from "../session.js";
-import {
-  startInBackground,
-  stopSubagents,
-  takeReports,
-} from "../subagent/background.js";
+import { stopSubagents, takeReports } from "../subagent/background.js";
+import { startTestSubagent } from "../test-helpers/backgroundSubagent.js";
 import { ToolCall } from "../tools/index.js";
 
 import {
@@ -181,13 +178,7 @@ describe("compaction helpers", () => {
       history.map((item) => item.message.content);
 
     beforeEach(() => {
-      startInBackground(
-        { name: "reader", task: "Read the logs" },
-        (_, { signal }) =>
-          new Promise((resolve) =>
-            signal.addEventListener("abort", () => resolve("")),
-          ),
-      );
+      startTestSubagent({ task: "Read the logs" });
     });
 
     afterEach(async () => {

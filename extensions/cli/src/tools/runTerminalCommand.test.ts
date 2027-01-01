@@ -3,6 +3,11 @@ import os from "os";
 import path from "path";
 
 import { backgroundJobService } from "../services/BackgroundJobService.js";
+import { AgentLoopBudget } from "../stream/agentLoopLimits.js";
+import { configureMaxSubagents } from "../subagent/slots.js";
+import { noSubagentUsage } from "../subagent/usage.js";
+import { backgroundSignalManager } from "../util/backgroundSignalManager.js";
+import { movableToolEvents } from "../util/cli.js";
 import { signalAllProcessTrees } from "../util/processTree.js";
 
 import { setRunSafetyOptions } from "./runSafetyOptions.js";
@@ -185,6 +190,68 @@ async function waitUntilDead(pid: number): Promise<boolean> {
   }
   return !isAlive(pid);
 }
+
+describe("runTerminalCommandTool and Ctrl+B", () => {
+  const command =
+    process.platform === "win32" ? "Start-Sleep -Seconds 60" : "sleep 60";
+  const run = (budget?: AgentLoopBudget) => {
+    const controller = new AbortController();
+    const result = runTerminalCommandTool.run(
+      { command },
+      {
+        toolCallId: "call_1",
+        parallelToolCallCount: 1,
+        signal: controller.signal,
+        budget,
+      },
+    );
+    return { result, stop: () => controller.abort() };
+  };
+  let movable: number;
+  const started = () => movable++;
+  const ended = () => movable--;
+
+  beforeEach(() => {
+    movable = 0;
+    movableToolEvents.on("started", started);
+    movableToolEvents.on("ended", ended);
+  });
+  afterEach(() => {
+    movableToolEvents.off("started", started);
+    movableToolEvents.off("ended", ended);
+    backgroundJobService.killAllJobs();
+    configureMaxSubagents();
+  });
+
+  it("moves the main agent's command to a job", async () => {
+    const { result } = run(new AgentLoopBudget());
+    expect(movable).toBe(1);
+
+    backgroundSignalManager.signalBackground();
+
+    expect(await result).toContain("Command moved to background. Job ID:");
+    expect(movable).toBe(0);
+  });
+
+  it("leaves a subagent's command alone, where it moves the subagent", async () => {
+    const child = new AgentLoopBudget(undefined, true, {
+      call: { name: "reader", toolCallId: "call_0", usage: noSubagentUsage() },
+    });
+    const { result, stop } = run(child);
+
+    expect(movable).toBe(0);
+    backgroundSignalManager.signalBackground();
+    stop();
+    expect(await result).toContain("[Command interrupted]");
+
+    // One at a time: subagents don't run in the background
+    configureMaxSubagents("1");
+    const { result: moved } = run(child);
+    expect(movable).toBe(1);
+    backgroundSignalManager.signalBackground();
+    expect(await moved).toContain("Command moved to background");
+  });
+});
 
 // #12699: a backgrounded child must not block the tool call, and must not
 // outlive a timeout or the CLI itself

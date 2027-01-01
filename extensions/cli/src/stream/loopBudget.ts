@@ -17,15 +17,22 @@ import { summaryCallSize, type SummaryRequest } from "./summaryResponse.js";
 export function loopBudget(
   model: ModelConfig,
   history: () => ChatHistoryItem[],
-  run: { isCompacting: boolean; child?: ChildRun; summary?: SummaryRequest },
+  run: {
+    isCompacting: boolean;
+    child?: ChildRun;
+    summary?: SummaryRequest;
+    /** The run a wake-up goes on with */
+    continues?: AgentLoopBudget;
+  },
 ): AgentLoopBudget {
-  const { isCompacting, child, summary } = run;
+  const { isCompacting, child, summary, continues } = run;
   const nextCall = () => {
     const tokens = countTotalInputTokens({ chatHistory: history(), model });
     return { tokens, cost: estimateFinalCallCost(model, tokens) };
   };
   return new AgentLoopBudget(() => nextCall().cost, !isCompacting, child, {
     compacts: summary?.runBudget,
+    continues,
     firstCall: isCompacting
       ? () =>
           summaryCallSize(model, {

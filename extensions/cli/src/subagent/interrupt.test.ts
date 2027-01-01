@@ -142,7 +142,7 @@ describe("interrupting a turn while its subagent runs", () => {
     let child!: AbortController;
     childStream.mockImplementationOnce(async (...streamArgs: unknown[]) => {
       child = streamArgs[3] as AbortController;
-      (streamArgs[8] as ChildRun).answer = "Two files";
+      (streamArgs[5] as { child: ChildRun }).child.answer = "Two files";
       return "Two files";
     });
     const tool = (await subagentTool())!;

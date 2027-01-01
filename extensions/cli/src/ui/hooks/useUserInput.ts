@@ -7,6 +7,9 @@ import {
 import { logger } from "../../util/logger.js";
 import type { TextBuffer } from "../TextBuffer.js";
 
+/** Opens at once during a turn: a subagent can be stopped while others work */
+export const JOBS_COMMAND = "/jobs";
+
 // Helper function to handle control keys
 interface ControlKeysOptions {
   input: string;

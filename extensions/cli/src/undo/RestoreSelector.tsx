@@ -2,12 +2,11 @@ import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import { Box, Text, useInput } from "ink";
 import React, { useEffect, useState } from "react";
 
-import { services } from "../services/index.js";
 import { defaultBoxStyles } from "../ui/styles.js";
 import { formatError } from "../util/formatError.js";
 
 import type { UndoPlan } from "./SnapshotService.js";
-import type { RestoreMode } from "./turnSnapshot.js";
+import { planUndo, type RestoreMode } from "./turnSnapshot.js";
 
 const MAX_FILES_SHOWN = 12;
 
@@ -62,8 +61,7 @@ export function RestoreSelector({
 
   useEffect(() => {
     let cancelled = false;
-    services.snapshot
-      .planUndo(chatHistory, fromIndex)
+    planUndo(fromIndex)
       .then((result) => {
         if (!cancelled) setPlan(result);
       })
@@ -73,7 +71,7 @@ export function RestoreSelector({
     return () => {
       cancelled = true;
     };
-    // The plan is for the history as it was when the screen opened.
+    // Once: nothing changes the conversation while this screen is open
   }, []);
 
   useInput((input, key) => {

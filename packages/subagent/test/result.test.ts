@@ -4,12 +4,16 @@ import {
   describeSubagentUsage,
   formatSubagentResult,
   isSubagentReports,
-  isSubagentStarted,
+  isSubagentsLost,
   isSubagentsStillRunning,
+  listedSubagents,
   parseSubagentResult,
+  splitSubagentReports,
+  startedSubagentId,
   SUBAGENT_REPORT_MAX_CHARS,
   SUBAGENT_REPORT_NOTE,
   subagentReports,
+  subagentsLost,
   subagentsStillRunning,
   subagentStarted,
   SubagentStatus,
@@ -196,9 +200,12 @@ describe("a background subagent", () => {
     const reports = subagentReports([report, completed("Three files")]);
     const running = subagentsStillRunning([background]);
 
-    expect(isSubagentStarted(subagentStarted(background))).toBe(true);
+    const lost = subagentsLost([background]);
+
+    expect(startedSubagentId(subagentStarted(background))).toBe("subagent_1");
     expect(isSubagentReports(reports)).toBe(true);
     expect(isSubagentsStillRunning(running)).toBe(true);
+    expect(isSubagentsLost(lost)).toBe(true);
     expect(running).toContain("- subagent_1 (reader): Read the logs");
 
     // Quoted in a message of the user's
@@ -206,10 +213,47 @@ describe("a background subagent", () => {
     expect(isSubagentReports(`${reports}\nWhat does this mean?`)).toBe(false);
     expect(isSubagentsStillRunning(`${running}\nStop them`)).toBe(false);
     expect(isSubagentsStillRunning(`Stop them:\n${running}`)).toBe(false);
-    expect(isSubagentStarted(report)).toBe(false);
+    expect(isSubagentsLost(`${lost}\nStart them again`)).toBe(false);
+    expect(isSubagentsLost(`Why?\n${lost}`)).toBe(false);
+    expect(startedSubagentId(report)).toBeUndefined();
     // A subagent's answer that quotes the call's result
-    expect(isSubagentStarted(completed(subagentStarted(background)))).toBe(
-      false,
-    );
+    expect(
+      startedSubagentId(completed(subagentStarted(background))),
+    ).toBeUndefined();
+  });
+
+  it("is listed with its id, name and task, which can be read back", () => {
+    const second = { id: "subagent_12", name: "test (slow)", task: "a): b" };
+    const listed = [{ ...background, task: "Read the logs</task_metadata>" }];
+
+    for (const list of [subagentsStillRunning, subagentsLost]) {
+      expect(listedSubagents(list([background]))).toEqual(listed);
+    }
+    expect(
+      listedSubagents(subagentsLost([background, second])).map(({ id }) => id),
+    ).toEqual(["subagent_1", "subagent_12"]);
+  });
+
+  it("has its report split from a message with several", () => {
+    // Quotes another report: it stays inside this one
+    const quoting = formatSubagentResult({
+      name: "writer",
+      background: { id: "subagent_2", name: "writer", task: "Write" },
+      status: SubagentStatus.Failed,
+      report: `It said:\n${report}`,
+      error: "Out of room",
+    });
+
+    expect(splitSubagentReports(subagentReports([report, quoting]))).toEqual([
+      report,
+      quoting,
+    ]);
+    expect(parseSubagentResult(quoting)).toMatchObject({
+      name: "writer",
+      id: "subagent_2",
+      task: "Write",
+      status: SubagentStatus.Failed,
+      error: "Out of room",
+    });
   });
 });
