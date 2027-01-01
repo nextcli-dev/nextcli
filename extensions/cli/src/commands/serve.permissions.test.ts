@@ -29,6 +29,7 @@ vi.mock("../stream/streamChatResponse.js", () => ({
         const answer = toolPermissionManager.requestPermission(
           { name: "Bash", arguments: { command } },
           controller.signal,
+          async () => allowed.has(command),
         );
         callbacks.onToolPermissionRequest!(
           "Bash",
@@ -41,7 +42,7 @@ vi.mock("../stream/streamChatResponse.js", () => ({
       };
       await Promise.all([
         ask("npm test", "first"),
-        ask("npm run build", "second"),
+        ask(secondCommand, "second"),
       ]);
       return "DONE";
     },
@@ -71,6 +72,8 @@ const until = <T>(check: () => T | Promise<T>) =>
   vi.waitFor(check, { timeout: 10_000 });
 
 const answers: Record<string, boolean> = {};
+const allowed = new Set<string>();
+let secondCommand: string;
 let base: string;
 
 async function freePort(): Promise<number> {
@@ -93,8 +96,11 @@ const post = async (route: string, body: object = {}) => {
 const getState = async () => (await fetch(`${base}/state`)).json();
 
 /** Starts a turn and waits until both subagents ask */
-async function startTurn() {
+async function startTurn(command = "npm run build") {
   for (const name of Object.keys(answers)) delete answers[name];
+  allowed.clear();
+  secondCommand = command;
+  vi.mocked(rememberToolApproval).mockReset();
   await post("/message", { message: "Go" });
   return until(async () => {
     const state = await getState();
@@ -105,6 +111,7 @@ async function startTurn() {
 
 beforeAll(async () => {
   vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.spyOn(services.toolPermissions, "reloadPermissions").mockResolvedValue();
   const port = await freePort();
   base = `http://localhost:${port}`;
   await serve(undefined, { port: String(port) });
@@ -212,15 +219,41 @@ describe("cn serve with two calls waiting for approval", () => {
     await until(() => expect(answers).toEqual({ first: false, second: false }));
   });
 
-  it("remembers only the server's call and rechecks other pending calls", async () => {
-    const reload = vi
-      .spyOn(services.toolPermissions, "reloadPermissions")
-      .mockResolvedValue();
-    const recheck = vi.spyOn(toolPermissionManager, "approveAllowed");
-    vi.mocked(rememberToolApproval).mockResolvedValueOnce(["Bash(npm test*)"]);
+  it("serializes overlapping saves even when both calls are already approved", async () => {
     const {
       pendingPermissions: [first, second],
     } = await startTurn();
+    const saving = Promise.withResolvers<string[]>();
+    vi.mocked(rememberToolApproval)
+      .mockReturnValueOnce(saving.promise)
+      .mockResolvedValueOnce(["Bash(npm run*)"]);
+    const save = (requestId: string) =>
+      post("/permission", { requestId, approved: true, remember: true });
+    const firstSave = save(first.requestId);
+    await until(() => expect(rememberToolApproval).toHaveBeenCalledOnce());
+    const secondSave = save(second.requestId);
+    try {
+      // Both HTTP handlers have consumed their requests, but the first write
+      // is still open. The second must not read the old file.
+      await until(() => expect(answers).toEqual({ first: true, second: true }));
+      expect(rememberToolApproval).toHaveBeenCalledOnce();
+    } finally {
+      saving.resolve(["Bash(npm test*)"]);
+    }
+    for (const result of await Promise.all([firstSave, secondSave])) {
+      expect(result).toMatchObject({ status: 200, body: { remembered: true } });
+    }
+    expect(rememberToolApproval).toHaveBeenCalledTimes(2);
+  });
+
+  it("remembers only the server's call and approves a sibling covered by the reloaded rule", async () => {
+    const { pendingPermission: first } = await startTurn("npm test");
+    vi.mocked(rememberToolApproval).mockResolvedValueOnce(["Bash(npm test*)"]);
+    vi.mocked(
+      services.toolPermissions.reloadPermissions,
+    ).mockImplementationOnce(async () => {
+      allowed.add("npm test");
+    });
     const decision = {
       requestId: first.requestId,
       approved: true,
@@ -237,24 +270,32 @@ describe("cn serve with two calls waiting for approval", () => {
       { command: "npm test" },
       services.toolPermissions.getPermissions(),
     );
-    expect(reload).toHaveBeenCalledOnce();
-    expect(recheck).toHaveBeenCalledOnce();
+    expect((await getState()).pendingPermissions).toEqual([]);
+    await until(() => expect(answers).toEqual({ first: true, second: true }));
     expect((await post("/permission", decision)).status).toBe(400);
     expect(rememberToolApproval).toHaveBeenCalledOnce();
+  });
 
-    // The policy writer may decline to save a rule. Approval still applies once.
+  it("approves just once when the writer declines to save a rule", async () => {
+    const { pendingPermission: first } = await startTurn("npm test");
+    vi.mocked(services.toolPermissions.reloadPermissions).mockClear();
     vi.mocked(rememberToolApproval).mockResolvedValueOnce(undefined);
     expect(
-      (await post("/permission", { ...decision, requestId: second.requestId }))
-        .body,
+      (
+        await post("/permission", {
+          requestId: first.requestId,
+          approved: true,
+          remember: true,
+        })
+      ).body,
     ).toEqual({
       success: true,
       approved: true,
       remembered: false,
     });
-    expect(reload).toHaveBeenCalledOnce();
-    await until(() => expect(answers).toEqual({ first: true, second: true }));
-    reload.mockRestore();
-    recheck.mockRestore();
+    expect(services.toolPermissions.reloadPermissions).not.toHaveBeenCalled();
+    expect((await getState()).pendingPermissions).toHaveLength(1);
+    await post("/pause");
+    await until(() => expect(answers).toEqual({ first: true, second: false }));
   });
 });

@@ -102,11 +102,7 @@ export async function streamChatResponseWithInterruption(
         requestId,
         timestamp: Date.now(),
         toolCallPreview,
-        hasDynamicEvaluation: !!(
-          tool &&
-          "evaluateToolCallPolicy" in tool &&
-          tool.evaluateToolCallPolicy
-        ),
+        hasDynamicEvaluation: Boolean(tool?.evaluateToolCallPolicy),
         ...(subagent && { subagent }),
       });
 

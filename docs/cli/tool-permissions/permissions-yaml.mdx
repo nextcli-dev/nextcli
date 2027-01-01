@@ -1,7 +1,7 @@
 ---
 title: "permissions.yaml"
 sidebarTitle: "permissions.yaml"
-description: "Personal tool permission rules for cn, saved from the TUI's \"don't ask again\" choice"
+description: "Personal tool permission rules for cn, saved from the terminal or through cn serve"
 ---
 
 ```yaml
@@ -17,7 +17,11 @@ exclude:
   - Read(.env*)
 ```
 
-Personal permissions live in `~/.continue/permissions.yaml` (`CONTINUE_GLOBAL_DIR` moves the directory). `cn` creates the file on first start. It has three optional lists, `allow`, `ask` and `exclude`, in the same [pattern syntax](/cli/tool-permissions/flags-and-patterns#tool-matching-patterns) as the flags. You can edit it, but it is mostly written by the TUI: choosing **Continue + don't ask again** at an approval prompt appends a rule to `allow`.
+Personal permissions live in `~/.continue/permissions.yaml` (`CONTINUE_GLOBAL_DIR` moves the directory). `cn` creates the file on first start. It has three optional lists, `allow`, `ask` and `exclude`, in the same [pattern syntax](/cli/tool-permissions/flags-and-patterns#tool-matching-patterns) as the flags.
+
+You can edit the file yourself or choose **Continue + don't ask again** at a terminal prompt to add a rule to `allow`. A `cn serve` client can do the same by sending `approved: true` and `remember: true` with the pending `requestId` to `POST /permission`. The server chooses the rule from the pending call. If it replies with `remembered: false`, the call was still approved.
+
+**`cn serve` has no authentication.** Anyone who can connect can save these rules on the server for future sessions. Keep the default `127.0.0.1` binding unless you trust everyone who can reach the server.
 
 ## What gets remembered
 
@@ -33,9 +37,9 @@ Personal permissions live in `~/.continue/permissions.yaml` (`CONTINUE_GLOBAL_DI
 
 ## Things to know
 
-- The file is re-read at startup, after each **don't ask again**, and on a mode switch (Shift+Tab). A rule you add by hand applies on the next session or mode switch.
+- The file is re-read at startup, after the terminal or `cn serve` saves a rule, and on a mode switch (Shift+Tab). A rule you add by hand applies on the next session or mode switch.
 - Saving a rule rewrites the file; comments are dropped.
 - A key other than `allow`, `ask` or `exclude`, or a value that isn't a list, makes `cn` ignore the whole file with a warning in `~/.continue/logs/cn.log`. A pattern that can't work (`github_create_issue(x)`) stops `cn` at startup with a message that names the file.
 - Within the file, `exclude` rules come before `ask` rules, which come before `allow` rules.
-- A headless run (`cn -p`) uses only the `exclude` rules. The file holds answers you gave at the terminal, so a remembered `allow: Bash(git status*)` or `allow: Write` doesn't carry over to unattended runs. An `exclude: Bash` does: it removes the shell from `cn -p` too. To open up a headless run, use `--allow` or an [agent file](/cli/tool-permissions/agent-files).
+- A headless run (`cn -p`) uses only the `exclude` rules. A remembered `allow: Bash(git status*)` or `allow: Write` doesn't carry over to unattended runs. An `exclude: Bash` does: it removes the shell from `cn -p` too. To open up a headless run, use `--allow` or an [agent file](/cli/tool-permissions/agent-files).
 - [Plan mode](/cli/modes/plan-mode) and sessions with an [agent file](/cli/tool-permissions/agent-files) ignore the file entirely. A rule saved with **don't ask again** in such a session applies only to plain sessions.

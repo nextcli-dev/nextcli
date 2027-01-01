@@ -97,6 +97,28 @@ const hold = (text: string) => {
   held.set(text, gate.promise);
   return gate.resolve;
 };
+
+function askForApproval(background?: ReturnType<typeof startTestSubagent>) {
+  const [, , , controller, callbacks] = turn.mock.lastCall as Turn;
+  const { signal } = background?.controller ?? controller;
+  const args = { command: "npm test" };
+  const answer = toolPermissionManager.requestPermission(
+    { name: "Bash", arguments: args },
+    signal,
+  );
+  const requestId = toolPermissionManager.getPendingRequestIds().at(-1)!;
+  callbacks!.onToolPermissionRequest!(
+    "Bash",
+    args,
+    requestId,
+    undefined,
+    background
+      ? { name: "reader", toolCallId: "call_2", background: true }
+      : undefined,
+  );
+  return { requestId, answer, signal };
+}
+
 /** This many turns ran, and the main agent is idle */
 const answered = (count: number) =>
   until(async () => {
@@ -231,23 +253,47 @@ describe("a background subagent in cn serve", () => {
     expect(asked[1]).toEqual([expect.stringContaining("LATE"), "Queued"]);
   });
 
+  it("rejects a background call with stopStream without pausing the main turn or withdrawing its ask", async () => {
+    const release = hold("Go");
+    await send("Go");
+    await until(() => expect(asked).toHaveLength(1));
+    const subagent = startTestSubagent({ toolCallId: "call_2" });
+    const main = askForApproval();
+    const background = askForApproval(subagent);
+    try {
+      expect(await getState()).toMatchObject({
+        pendingPermissions: [
+          { requestId: main.requestId },
+          { requestId: background.requestId, subagent: { background: true } },
+        ],
+      });
+      expect(
+        await post("/permission", {
+          requestId: background.requestId,
+          approved: false,
+          stopStream: true,
+        }),
+      ).toEqual({ status: 200, body: { success: true, approved: false } });
+      expect(await background.answer).toEqual({ approved: false });
+      expect(main.signal.aborted).toBe(false);
+      expect(await getState()).toMatchObject({
+        isProcessing: true,
+        pendingPermissions: [{ requestId: main.requestId }],
+      });
+      await post("/permission", { requestId: main.requestId, approved: true });
+      expect(await main.answer).toMatchObject({ approved: true });
+    } finally {
+      release();
+    }
+    await answered(1);
+  });
+
   it("goes on after /pause, with its request for approval, and reports with the next message", async () => {
     const release = hold("Go");
     await send("Go");
     await until(() => expect(asked).toHaveLength(1));
     const subagent = startTestSubagent({ toolCallId: "call_2" });
-    const answer = toolPermissionManager.requestPermission(
-      { name: "Bash", arguments: { command: "npm test" } },
-      subagent.controller.signal,
-    );
-    const callbacks = (turn.mock.lastCall as Turn)[4]!;
-    callbacks.onToolPermissionRequest!(
-      "Bash",
-      { command: "npm test" },
-      toolPermissionManager.getPendingRequestIds().at(-1)!,
-      undefined,
-      { name: "reader", toolCallId: "call_2", background: true },
-    );
+    const { answer } = askForApproval(subagent);
 
     expect(await post("/pause")).toMatchObject({ body: { success: true } });
     release();

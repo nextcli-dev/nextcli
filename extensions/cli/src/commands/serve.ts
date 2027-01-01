@@ -444,7 +444,7 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
     if (!isLoopback(server.address() as AddressInfo)) {
       console.log(
         chalk.yellow(
-          "Warning: other machines may be able to connect. Anyone who can reach this address can give the agent tasks and approve its tool calls: there is no authentication.",
+          "Warning: there is no authentication. Anyone who can reach this address can give the agent tasks, approve its tool calls and save allow rules in ~/.continue/permissions.yaml for future sessions.",
         ),
       );
     }

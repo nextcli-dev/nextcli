@@ -16,7 +16,30 @@ const { streamChatResponseWithInterruption } = await import(
   "./serve.helpers.js"
 );
 
-describe("cn serve's permission requests", () => {
+describe("cn serve's stream callbacks", () => {
+  it("reports compaction only while the stream is compacting", async () => {
+    const state = {
+      session: { history: [] },
+      isCompacting: false,
+    } as unknown as Parameters<typeof streamChatResponseWithInterruption>[0];
+    streamChatResponse.mockImplementationOnce(async (...args: unknown[]) => {
+      const callbacks = args[4] as StreamCallbacks;
+      callbacks.onCompacting!(true);
+      expect(state.isCompacting).toBe(true);
+      callbacks.onCompacting!(false);
+      expect(state.isCompacting).toBe(false);
+      return "";
+    });
+
+    await streamChatResponseWithInterruption(
+      state,
+      {},
+      new AbortController(),
+      () => false,
+    );
+    expect(streamChatResponse).toHaveBeenCalled();
+  });
+
   // GET /state shows the client which call waits for an answer
   it("names the subagent that asks", async () => {
     const state = {
