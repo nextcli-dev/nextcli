@@ -56,7 +56,8 @@ Returns the current chat state including message history and processing status.
 
 - `toolCallId` is the `Subagent` call that started it. An entry of `pendingPermissions` has the same id in its `subagent`.
 - `startedAt` is in milliseconds since the epoch, `cost` in US dollars.
-- `isProcessing` is about the main agent. It turns `true` again when a report starts a turn, without a `POST /message`. The final answer is there once it is `false` and no subagent's `state` is `running`.
+- `isProcessing` is about the main agent. It turns `true` again when a report starts a turn, without a `POST /message`.
+- The last answer is final once `isProcessing` is `false` and `subagents` is empty. While one is `running`, the main agent may go on by itself. When all that are left are `reported` or `stopped`, their reports wait for the next `POST /message`: after `POST /pause`, after a stop, or when the run that started the subagent is past a limit.
 
 ### `POST /subagents/:id/stop`
 

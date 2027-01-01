@@ -146,9 +146,10 @@ A run that ends early, at an error or a refused call, stops its subagents. Their
 
 As in the TUI, background subagents go on when the turn ends, and a report that comes while the main agent is idle starts a turn. Messages in the queue go first.
 
-- `GET /state` lists them in `subagents`, with their state, progress and cost. `isProcessing` is about the main agent only: it is `false` while only subagents work. To wait for the final answer, wait until it is `false` and no subagent's `state` is `running`.
+- `GET /state` lists them in `subagents`, with their state, progress and cost. `isProcessing` is about the main agent only: it is `false` while only subagents work. The last answer is final once it is `false` and `subagents` is empty.
 - `POST /subagents/<id>/stop` stops one. That doesn't start a turn: the main agent is told with your next message.
 - `POST /pause` stops the main agent's turn and leaves them running. Their reports then wait for your next message.
+- When `isProcessing` is `false` and the subagents still listed are `reported` or `stopped`, nothing goes on until your next message, which gives the main agent their reports. That happens after `/pause`, after you stop one, and when the message that started one has used up its limits.
 - A call that needs approval is in `pendingPermissions` with the subagent's name and task. `/pause` doesn't take it back.
 
 The server doesn't shut down for inactivity while a subagent runs. `POST /exit` stops them, and their transcripts are saved.
