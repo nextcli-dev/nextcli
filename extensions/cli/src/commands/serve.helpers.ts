@@ -5,6 +5,7 @@ import type {
 } from "@nextcli/chat-contracts";
 
 import { services } from "../services/index.js";
+import type { AgentLoopBudget } from "../stream/agentLoopLimits.js";
 import { streamChatResponse } from "../stream/streamChatResponse.js";
 import {
   StreamCallbacks,
@@ -43,6 +44,8 @@ export async function streamChatResponseWithInterruption(
   llmApi: any,
   abortController: AbortController,
   shouldInterrupt: () => boolean,
+  /** The ended run that a wake-up goes on with */
+  continues?: AgentLoopBudget,
 ): Promise<string> {
   // Import the original streamChatResponse logic but add interruption checks
   // Create a wrapper that checks for interruption
@@ -133,6 +136,7 @@ export async function streamChatResponseWithInterruption(
       llmApi,
       abortController,
       callbacks,
+      { continues },
     );
     return response || "";
   } finally {

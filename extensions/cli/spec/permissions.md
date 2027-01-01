@@ -118,7 +118,7 @@ An allow matches one command, as written. A line the rules don't allow as a whol
 | `cn review` worker | nobody                                                | closed headless defaults plus `allow` `Edit`, `MultiEdit`, `Write`. The operator's flags aren't passed |
 | Subagent           | whoever answers the parent's asks; in `cn -p`, nobody | the parent's rules and limits, re-read each request, with its definition's ceilings (see Guarantees)   |
 
-Several calls can wait for approval at once. They are asked in the order they came, and one whose run is interrupted is taken back. The TUI shows the first, with the number waiting, and keeps it on screen until it is answered. A background subagent's call waits while the user types, and refusing it doesn't stop the turn (`ui/hooks/permissionQueue.ts`). `GET /state` lists them all in `pendingPermissions`, the first also as `pendingPermission`, and `POST /permission` answers any of them by `requestId`.
+Several calls can wait for approval at once. They are asked in the order they came, and one whose run is interrupted is taken back. The TUI shows the first, with the number waiting, and keeps it on screen until it is answered. A background subagent's call waits while the user types, and refusing it doesn't stop the turn (`ui/hooks/permissionQueue.ts`). `GET /state` lists them all in `pendingPermissions`, the first also as `pendingPermission`, and `POST /permission` answers any of them by `requestId`. `POST /pause` takes back those of the turn, not a background subagent's.
 
 The review worker's rules are set in `reviewWorker.ts`, and a subagent's in `subagent/executor.ts`.
 

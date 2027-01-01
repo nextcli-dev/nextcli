@@ -29,10 +29,17 @@ import {
 } from "../session.js";
 import { configureAgentLoopLimits } from "../stream/agentLoopLimits.js";
 import { messageQueue } from "../stream/messageQueue.js";
+import {
+  backgroundSubagents,
+  dropSubagents,
+  keepSubagentsAcrossRuns,
+  runningSubagents,
+  stopSubagentsForUser,
+} from "../subagent/background.js";
 import { configureMaxSubagents } from "../subagent/slots.js";
+import { subagentsSaved } from "../subagent/unsaved.js";
 import { constructSystemMessage } from "../systemMessage.js";
 import { telemetryService } from "../telemetry/telemetryService.js";
-import { reportFailureTool } from "../tools/reportFailure.js";
 import { gracefulExit, updateAgentMetadata } from "../util/exit.js";
 import { formatError } from "../util/formatError.js";
 import { getGitDiffSnapshot } from "../util/git.js";
@@ -41,12 +48,8 @@ import { setSessionEffort } from "../util/modelSettings.js";
 import { readStdinSync } from "../util/stdin.js";
 
 import { ExtendedCommandOptions } from "./BaseCommandOptions.js";
-import {
-  checkAgentComplete,
-  removePartialAssistantMessage,
-  streamChatResponseWithInterruption,
-  type ServerState,
-} from "./serve.helpers.js";
+import { type ServerState } from "./serve.helpers.js";
+import { serverTurns } from "./serve.turns.js";
 
 interface ServeOptions extends ExtendedCommandOptions {
   timeout?: string;
@@ -121,8 +124,10 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
     // Tool calls are approved through POST /permission
     approvalsAvailable: true,
   });
-  // As in the TUI: a prepared checkpoint summary waits for the next message
+  // As in the TUI: a prepared checkpoint summary waits for the next message,
+  // and background subagents go on between turns
   keepPreparationsAcrossTurns();
+  keepSubagentsAcrossRuns();
 
   // Get initialized services from the service container
   const [configState, modelState, permissionsState, agentFileState] =
@@ -216,18 +221,21 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
     }
   };
 
+  const stateSnapshot = () =>
+    getCompleteStateSnapshot(
+      state.session,
+      state.isProcessing,
+      messageQueue.getQueueLength(),
+      state.pendingPermissions,
+      backgroundSubagents(),
+    );
+
   const storageSyncService = services.storageSync;
   let storageSyncActive = await storageSyncService.startFromOptions({
     storageOption: options.id,
     accessToken: null,
     syncSessionHistory,
-    getCompleteStateSnapshot: () =>
-      getCompleteStateSnapshot(
-        state.session,
-        state.isProcessing,
-        messageQueue.getQueueLength(),
-        state.pendingPermissions,
-      ),
+    getCompleteStateSnapshot: stateSnapshot,
     isActive: () => state.serverRunning,
   });
 
@@ -242,6 +250,8 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
   telemetryService.recordSessionStart();
   telemetryService.startActiveTime();
 
+  const turns = serverTurns(state, llmApi);
+
   const app = express();
   app.use(express.json());
 
@@ -249,13 +259,7 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
   app.get("/state", (_req: Request, res: Response) => {
     state.lastActivity = Date.now();
     syncSessionHistory();
-    const stateSnapshot = getCompleteStateSnapshot(
-      state.session,
-      state.isProcessing,
-      messageQueue.getQueueLength(),
-      state.pendingPermissions,
-    );
-    res.json(stateSnapshot);
+    res.json(stateSnapshot());
   });
 
   // POST /message - Queue a message and potentially interrupt
@@ -277,7 +281,7 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
 
     // Process messages if not already processing
     if (!state.isProcessing) {
-      processMessages(state, llmApi);
+      void turns.run();
     }
   });
 
@@ -323,6 +327,9 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
       });
     }
 
+    // Background subagents go on, and their reports wait for the next message
+    turns.holdReports();
+
     // Abort the current processing. That also takes back its pending
     // permission requests, so they no longer wait for an answer
     if (state.currentAbortController) {
@@ -336,6 +343,18 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
       success: true,
       message: "Agent run paused",
     });
+  });
+
+  // POST /subagents/:id/stop - Stop a background subagent
+  app.post("/subagents/:id/stop", (req: Request, res: Response) => {
+    state.lastActivity = Date.now();
+
+    const { id } = req.params;
+    if (!runningSubagents().some((subagent) => subagent.id === id)) {
+      return res.status(404).json({ error: `No running subagent ${id}` });
+    }
+    stopSubagentsForUser(id);
+    res.json({ success: true });
   });
 
   // GET /diff - Return git diff against main branch
@@ -368,6 +387,39 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
   // Track intervals for cleanup
   let inactivityChecker: NodeJS.Timeout | null = null;
 
+  /** Stops the turn and the background subagents, and starts no more turns */
+  const stopServing = () => {
+    state.serverRunning = false;
+    stopStorageSync();
+    if (inactivityChecker) {
+      clearInterval(inactivityChecker);
+      inactivityChecker = null;
+    }
+    state.currentAbortController?.abort();
+    dropSubagents();
+  };
+
+  const closeAndExit = () =>
+    server.close(async () => {
+      telemetryService.stopActiveTime();
+      // The usage posted below includes the calls of what was stopped
+      await stopPreparations();
+      await subagentsSaved();
+
+      // Update metadata one final time before exiting (with completion flag)
+      try {
+        const history = services.chatHistory?.getHistory();
+        await updateAgentMetadata({ history, isComplete: true });
+      } catch (err) {
+        logger.debug("Failed to update metadata (non-critical)", err as any);
+      }
+
+      gracefulExit(0).catch((err) => {
+        logger.error(`Graceful exit failed: ${formatError(err)}`);
+        process.exit(1);
+      });
+    });
+
   // POST /exit - Gracefully shut down the server
   app.post("/exit", async (_req: Request, res: Response) => {
     console.log(
@@ -380,43 +432,10 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
       success: true,
     });
 
-    // Set server running flag to false to stop processing
-    state.serverRunning = false;
-    stopStorageSync();
-
-    // Abort any current processing
-    if (state.currentAbortController) {
-      state.currentAbortController.abort();
-    }
-
-    // Clean up intervals
-    if (inactivityChecker) {
-      clearInterval(inactivityChecker);
-      inactivityChecker = null;
-    }
+    stopServing();
 
     // Give a moment for the response to be sent
-    const handleExitResponse = async () => {
-      server.close(async () => {
-        telemetryService.stopActiveTime();
-        // The usage posted below includes the summary calls this stops
-        await stopPreparations();
-
-        // Update metadata one final time before exiting (with completion flag)
-        try {
-          const history = services.chatHistory?.getHistory();
-          await updateAgentMetadata({ history, isComplete: true });
-        } catch (err) {
-          logger.debug("Failed to update metadata (non-critical)", err as any);
-        }
-
-        gracefulExit(0).catch((err) => {
-          logger.error(`Graceful exit failed: ${formatError(err)}`);
-          process.exit(1);
-        });
-      });
-    };
-    setTimeout(handleExitResponse, 100);
+    setTimeout(closeAndExit, 100);
   });
 
   const server = app.listen(port, async () => {
@@ -434,6 +453,9 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
       ),
     );
     console.log(chalk.dim("  POST /pause      - Pause the current agent run"));
+    console.log(
+      chalk.dim("  POST /subagents/:id/stop - Stop a background subagent"),
+    );
     console.log(
       chalk.dim("  GET  /diff       - Get git diff against main branch"),
     );
@@ -465,7 +487,7 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
       if (shouldQueueInitialPrompt(existingHistory, initialPrompt)) {
         logger.info(chalk.dim("\nProcessing initial prompt..."));
         await messageQueue.enqueueMessage(initialPrompt);
-        processMessages(state, llmApi);
+        void turns.run();
       } else {
         logger.info(
           chalk.dim(
@@ -476,165 +498,27 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
     }
   });
 
-  async function processMessages(state: ServerState, llmApi: any) {
-    let processedMessage = false;
-    while (state.serverRunning) {
-      const queuedMessage = messageQueue.getNextMessage();
-      if (!queuedMessage) {
-        break;
-      }
-
-      const userMessage = queuedMessage.message;
-      state.isProcessing = true;
-      state.lastActivity = Date.now();
-      processedMessage = true;
-
-      // Add user message via ChatHistoryService (single source of truth)
-      try {
-        services.chatHistory.addUserMessage(userMessage);
-      } catch {
-        // Fallback to local array if service unavailable
-        state.session.history.push({
-          message: { role: "user", content: userMessage },
-          contextItems: [],
-        });
-      }
-
-      try {
-        // Create new abort controller for this response
-        state.currentAbortController = new AbortController();
-
-        // Stream the response with interruption support
-        await streamChatResponseWithInterruption(
-          state,
-          llmApi,
-          state.currentAbortController,
-          () => false,
-        );
-
-        // No direct persistence here; ChatHistoryService handles persistence when appropriate
-
-        state.lastActivity = Date.now();
-
-        // Update metadata after successful agent turn
-        try {
-          const history = services.chatHistory?.getHistory();
-          await updateAgentMetadata({
-            history,
-            isComplete: checkAgentComplete(history),
-          });
-        } catch (metadataErr) {
-          logger.debug(
-            "Failed to update metadata after turn (non-critical)",
-            metadataErr as any,
-          );
-        }
-      } catch (e: any) {
-        if (e.name === "AbortError") {
-          logger.debug("Response interrupted");
-          removePartialAssistantMessage(state.session.history);
-        } else {
-          logger.error(`Error: ${formatError(e)}`);
-
-          // Add error message via ChatHistoryService
-          const errorMessage = `Error: ${formatError(e)}`;
-          try {
-            services.chatHistory.addAssistantMessage(errorMessage);
-          } catch {
-            state.session.history.push({
-              message: { role: "assistant", content: errorMessage },
-              contextItems: [],
-            });
-          }
-
-          // Report failure to control plane (retries exhausted or non-retryable error)
-          try {
-            await reportFailureTool.run({
-              errorMessage: formatError(e),
-            });
-          } catch (reportError) {
-            logger.error(
-              `Failed to report agent failure: ${formatError(reportError)}`,
-            );
-            // Don't block on reporting failure
-          }
-        }
-      } finally {
-        state.currentAbortController = null;
-        state.isProcessing = false;
-      }
-    }
-
-    if (
-      processedMessage &&
-      state.serverRunning &&
-      messageQueue.getQueueLength() === 0
-    ) {
-      await storageSyncService.markAgentStatusUnread();
-    }
-  }
-
   // Check for inactivity and shutdown
   inactivityChecker = setInterval(() => {
-    if (!state.isProcessing && Date.now() - state.lastActivity > timeoutMs) {
+    if (
+      !state.isProcessing &&
+      runningSubagents().length === 0 &&
+      Date.now() - state.lastActivity > timeoutMs
+    ) {
       console.log(
         chalk.yellow(
           `\nShutting down due to ${timeoutSeconds} seconds of inactivity`,
         ),
       );
-      state.serverRunning = false;
-      stopStorageSync();
-      server.close(async () => {
-        telemetryService.stopActiveTime();
-        // The usage posted below includes the summary calls this stops
-        await stopPreparations();
-
-        // Update metadata one final time before exiting (with completion flag)
-        try {
-          const history = services.chatHistory?.getHistory();
-          await updateAgentMetadata({ history, isComplete: true });
-        } catch (err) {
-          logger.debug("Failed to update metadata (non-critical)", err as any);
-        }
-
-        gracefulExit(0).catch((err) => {
-          logger.error(`Graceful exit failed: ${formatError(err)}`);
-          process.exit(1);
-        });
-      });
-      if (inactivityChecker) {
-        clearInterval(inactivityChecker);
-        inactivityChecker = null;
-      }
+      stopServing();
+      closeAndExit();
     }
   }, 1000);
 
   // Handle graceful shutdown
   process.on("SIGINT", () => {
     console.log(chalk.yellow("\nShutting down server..."));
-    state.serverRunning = false;
-    stopStorageSync();
-    if (inactivityChecker) {
-      clearInterval(inactivityChecker);
-      inactivityChecker = null;
-    }
-    server.close(async () => {
-      telemetryService.stopActiveTime();
-      // The usage posted below includes the summary calls this stops
-      await stopPreparations();
-
-      // Update metadata one final time before exiting (with completion flag)
-      try {
-        const history = services.chatHistory?.getHistory();
-        await updateAgentMetadata({ history, isComplete: true });
-      } catch (err) {
-        logger.debug("Failed to update metadata (non-critical)", err as any);
-      }
-
-      gracefulExit(0).catch((err) => {
-        logger.error(`Graceful exit failed: ${formatError(err)}`);
-        process.exit(1);
-      });
-    });
+    stopServing();
+    closeAndExit();
   });
 }

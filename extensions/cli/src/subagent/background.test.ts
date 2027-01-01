@@ -360,9 +360,9 @@ describe("dropSubagents", () => {
 });
 
 describe("offersBackgroundSubagents", () => {
-  it("is for cn -p and the terminal UI, with more than one subagent at a time", () => {
+  it("is for cn -p, the terminal UI and cn serve, with more than one subagent at a time", () => {
     expect(offersBackgroundSubagents(true)).toBe(true);
-    // cn serve: nothing reads a report that comes between its turns yet
+    // Nothing would read a report that comes after the run
     expect(offersBackgroundSubagents(false)).toBe(false);
 
     keepSubagentsAcrossRuns();
