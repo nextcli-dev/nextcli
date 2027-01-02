@@ -90,6 +90,12 @@ const FileSearchMaybe: React.FC<{
   selectedIndex: number;
   onSelect: (path: string) => void | Promise<void>;
   onFilesUpdated: (files: Array<{ path: string; displayName: string }>) => void;
+  searchFiles?: (
+    filter: string,
+  ) => Promise<
+    Array<{ path: string; displayName: string; positions?: Set<number> }>
+  >;
+  refreshFiles?: () => Promise<void>;
 }> = ({
   show,
   inputMode,
@@ -99,6 +105,8 @@ const FileSearchMaybe: React.FC<{
   selectedIndex,
   onSelect,
   onFilesUpdated,
+  searchFiles,
+  refreshFiles,
 }) => {
   if (!show || !inputMode || hideNormalUI || isRemoteMode) return null;
   return (
@@ -107,6 +115,8 @@ const FileSearchMaybe: React.FC<{
       selectedIndex={selectedIndex}
       onSelect={onSelect}
       onFilesUpdated={onFilesUpdated}
+      searchFiles={searchFiles}
+      refreshFiles={refreshFiles}
     />
   );
 };
@@ -124,8 +134,17 @@ interface UserInputProps {
   placeholder?: string;
   hideNormalUI?: boolean;
   isRemoteMode?: boolean;
-  /** Disable local-only input features (file index, shell mode, clipboard images, mode cycling) */
+  /** Disable local-only inputs (local file index and reads, mode cycling). Host shell and clipboard use hostInput. */
   localFeatures?: boolean;
+  /** Search files on the serve host instead of this machine. */
+  searchFiles?: (
+    filter: string,
+  ) => Promise<
+    Array<{ path: string; displayName: string; positions?: Set<number> }>
+  >;
+  refreshFiles?: () => Promise<void>;
+  /** Enable host shell mode and clipboard paste; pair with localFeatures={false} and searchFiles to avoid local file access. */
+  hostInput?: boolean;
   /** Custom slash command list for autocomplete (overrides assistant commands) */
   slashCommands?: SlashCommand[];
   /** Shift+Tab in attach is handled by the server. */
@@ -153,6 +172,9 @@ const UserInput: React.FC<UserInputProps> = ({
   hideNormalUI = false,
   isRemoteMode = false,
   localFeatures = true,
+  searchFiles,
+  refreshFiles,
+  hostInput = false,
   slashCommands: customSlashCommands,
   onCycleModes,
   onImageInClipboardChange,
@@ -255,7 +277,7 @@ const UserInput: React.FC<UserInputProps> = ({
 
   // Update shell mode state based on input
   const updateBashModeState = (text: string) => {
-    if (!localFeatures) {
+    if (!localFeatures && !hostInput) {
       setShowBashMode(false);
       return;
     }
@@ -334,8 +356,8 @@ const UserInput: React.FC<UserInputProps> = ({
 
   // Update file search UI state based on input
   const updateFileSearchState = (text: string, cursor: number) => {
-    // Don't show file search in remote mode or when local features are disabled
-    if (isRemoteMode || !localFeatures) {
+    // Don't show file search in remote mode or when neither local nor host search is available
+    if (isRemoteMode || (!localFeatures && !searchFiles)) {
       setShowFileSearch(false);
       return;
     }
@@ -453,9 +475,14 @@ const UserInput: React.FC<UserInputProps> = ({
       const beforeAt = inputText.slice(0, firstAtIndex);
       const afterCursor = inputText.slice(cursorPosition);
 
-      // Replace the partial file reference with the full file path
-      const newText = beforeAt + "@" + filePath + " " + afterCursor;
-      const newCursorPos = firstAtIndex + 1 + filePath.length + 1;
+      // Replace the partial file reference with the full file path. Serve
+      // reads a path with spaces in either quotes, without escapes.
+      const quote = filePath.includes('"') ? "'" : '"';
+      const mention = /\s/.test(filePath)
+        ? `${quote}${filePath}${quote}`
+        : filePath;
+      const newText = beforeAt + "@" + mention + " " + afterCursor;
+      const newCursorPos = firstAtIndex + 1 + mention.length + 1;
 
       textBuffer.setText(newText);
       textBuffer.setCursor(newCursorPos);
@@ -463,8 +490,8 @@ const UserInput: React.FC<UserInputProps> = ({
       setCursorPosition(newCursorPos);
       setShowFileSearch(false);
 
-      // Read the file content and notify parent component
-      if (onFileAttached) {
+      // Attach reads the file on the serve host when the message is sent.
+      if (onFileAttached && localFeatures) {
         try {
           const fs = await import("fs/promises");
           const path = await import("path");
@@ -759,7 +786,7 @@ const UserInput: React.FC<UserInputProps> = ({
         onImageInClipboardChange(hasImage);
       }
     },
-    enabled: localFeatures && !disabled && inputMode,
+    enabled: (localFeatures || hostInput) && !disabled && inputMode,
     pollInterval: 2000,
   });
 
@@ -782,7 +809,7 @@ const UserInput: React.FC<UserInputProps> = ({
         textBuffer,
         onTextBufferUpdate: handleTextBufferUpdate,
         onRefreshScreen,
-        enableClipboardPaste: localFeatures,
+        enableClipboardPaste: localFeatures || hostInput,
         enableBackgroundSignal: localFeatures,
       })
     ) {
@@ -960,11 +987,13 @@ const UserInput: React.FC<UserInputProps> = ({
         show={showFileSearch}
         inputMode={inputMode}
         hideNormalUI={!!hideNormalUI}
-        isRemoteMode={!!isRemoteMode || !localFeatures}
+        isRemoteMode={!!isRemoteMode || (!localFeatures && !searchFiles)}
         filter={fileSearchFilter}
         selectedIndex={selectedFileIndex}
         onSelect={selectFile}
         onFilesUpdated={setCurrentFiles}
+        searchFiles={searchFiles}
+        refreshFiles={refreshFiles}
       />
     </Box>
   );

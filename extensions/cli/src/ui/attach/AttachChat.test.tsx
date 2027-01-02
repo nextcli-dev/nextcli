@@ -1,5 +1,6 @@
 import * as http from "http";
 import type { AddressInfo } from "net";
+import { once } from "node:events";
 
 import { normalizeQuestionArgs } from "@nextcli/ask-question";
 import { render } from "ink-testing-library";
@@ -19,6 +20,7 @@ import type { ServeSnapshot } from "../../session.js";
 import { BackgroundSubagentState } from "../../subagent/background.js";
 import { settled } from "../../test-helpers/settled.js";
 import { renderInTty } from "../../test-helpers/ttyRender.js";
+import { escapeEvents } from "../../util/cli.js";
 
 import { AttachChat } from "./AttachChat.js";
 
@@ -40,6 +42,7 @@ interface MockServe {
   /** Refuses the answers, and keeps the requests pending */
   permissionError?: ErrorResponse;
   exitError?: ErrorResponse;
+  editError?: ErrorResponse;
   /** By subagent id */
   stopErrors: Record<string, ErrorResponse>;
   failState: boolean;
@@ -215,8 +218,32 @@ async function startMockServe(
         }
         return;
       }
+      if (req.method === "GET" && req.url?.startsWith("/files")) {
+        const query = new URL(req.url, "http://attach.test").searchParams.get(
+          "q",
+        );
+        send(200, {
+          files: ["my notes.txt", 'the "old" notes.txt', "src/app.ts"]
+            .filter((path) => !query || path.includes(query))
+            .map((path) => ({ path, displayName: path })),
+        });
+        return;
+      }
+      if (req.method === "POST" && req.url === "/files/refresh") {
+        send(200, { success: true });
+        return;
+      }
+      if (req.method === "POST" && req.url === "/edit") {
+        if (mock.editError) {
+          send(mock.editError.status, { error: mock.editError.error });
+          return;
+        }
+        mock.messages.push(`edit:${body.fromIndex}:${body.message}`);
+        send(200, { queued: true, position: 1 });
+        return;
+      }
       if (req.method === "POST" && req.url === "/message") {
-        mock.messages.push(body.message);
+        mock.messages.push(body.shell ? `shell:${body.message}` : body.message);
         mock.state = {
           ...mock.state,
           session: {
@@ -861,7 +888,7 @@ describe("AttachChat", () => {
     expect(mock.messages).toEqual([]);
   });
 
-  it("sends a message at once while the server works, without shell mode or file search", async () => {
+  it("sends shell lines and @ picks to the server while it works", async () => {
     mock.state = makeSnapshot({ isProcessing: true });
     app = render(
       <AttachChat client={createServeClient(mock.url)} pollIntervalMs={20} />,
@@ -869,13 +896,139 @@ describe("AttachChat", () => {
     await shows("esc to interrupt");
 
     await press("!ls");
-    await shows("● !ls");
+    await shows("$ !ls");
     await press(ENTER);
-    await until(() => expect(mock.messages).toEqual(["!ls"]));
+    await until(() => expect(mock.messages).toEqual(["shell:!ls"]));
 
-    // File search would take this Enter to pick a file
-    await send("@src");
-    await until(() => expect(mock.messages).toEqual(["!ls", "@src"]));
+    await press("@src");
+    await shows("src/app.ts");
+    await press(ENTER);
+    await press(ENTER);
+    await until(() =>
+      expect(mock.messages).toEqual(["shell:!ls", "@src/app.ts"]),
+    );
+
+    await press("@my");
+    await shows("my notes.txt");
+    await press(ENTER);
+    await press(ENTER);
+    await until(() =>
+      expect(mock.messages).toEqual([
+        "shell:!ls",
+        "@src/app.ts",
+        '@"my notes.txt"',
+      ]),
+    );
+
+    // The server reads no escapes, so a path with " goes in the other quotes
+    await press("@the");
+    await shows('the "old" notes.txt');
+    await press(ENTER);
+    await press(ENTER);
+    await until(() =>
+      expect(mock.messages.at(-1)).toBe(`@'the "old" notes.txt'`),
+    );
+  });
+
+  it("edits an earlier message on the server", async () => {
+    mock.state = makeSnapshot({
+      session: {
+        ...makeSnapshot().session,
+        history: [
+          {
+            message: { role: "user", content: "Original question" },
+            contextItems: [],
+          },
+        ],
+      },
+    });
+    app = render(
+      <AttachChat client={createServeClient(mock.url)} pollIntervalMs={20} />,
+    );
+    await shows("Original question");
+    await settled();
+    const firstEscape = once(escapeEvents, "user-escape");
+    app!.stdin.write(ESCAPE);
+    await firstEscape;
+    const secondEscape = once(escapeEvents, "user-escape");
+    app!.stdin.write(ESCAPE);
+    await secondEscape;
+    await shows("Edit Message (Rewind Conversation)");
+    await press(ENTER);
+    await press(" edited");
+    await press(ENTER);
+    await until(() =>
+      expect(mock.messages).toEqual(["edit:0:Original question edited"]),
+    );
+  });
+
+  it("opens /diff from the edit box", async () => {
+    mock.state = makeSnapshot({
+      session: {
+        ...makeSnapshot().session,
+        history: [
+          {
+            message: { role: "user", content: "Original question" },
+            contextItems: [],
+          },
+        ],
+      },
+    });
+    app = render(
+      <AttachChat client={createServeClient(mock.url)} pollIntervalMs={20} />,
+    );
+    await shows("Original question");
+    await settled();
+    const firstEscape = once(escapeEvents, "user-escape");
+    app!.stdin.write(ESCAPE);
+    await firstEscape;
+    const secondEscape = once(escapeEvents, "user-escape");
+    app!.stdin.write(ESCAPE);
+    await secondEscape;
+    await shows("Edit Message (Rewind Conversation)");
+    await press(ENTER);
+    await press("\u0015");
+    await press("/diff");
+    await press(ENTER);
+    await shows("Git Diff");
+  });
+
+  it("keeps the editor open when the server rejects an edit", async () => {
+    mock.state = makeSnapshot({
+      session: {
+        ...makeSnapshot().session,
+        history: [
+          {
+            message: { role: "user", content: "Original question" },
+            contextItems: [],
+          },
+        ],
+      },
+    });
+    mock.editError = {
+      status: 409,
+      error: "Wait for the current turn to finish.",
+    };
+    app = render(
+      <AttachChat client={createServeClient(mock.url)} pollIntervalMs={20} />,
+    );
+    await shows("Original question");
+    await settled();
+    const firstEscape = once(escapeEvents, "user-escape");
+    app!.stdin.write(ESCAPE);
+    await firstEscape;
+    const secondEscape = once(escapeEvents, "user-escape");
+    app!.stdin.write(ESCAPE);
+    await secondEscape;
+    await shows("Edit Message (Rewind Conversation)");
+    await press(ENTER);
+    await press(" edited");
+    await press(ENTER);
+    await shows(
+      "Failed to edit message: Wait for the current turn to finish.",
+      "Original question edited",
+    );
+    expect(mock.messages).toEqual([]);
   });
 
   it("asks again when an answer didn't reach the server, but not when it was stale", async () => {

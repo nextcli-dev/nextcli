@@ -71,7 +71,26 @@ export interface ServeClient {
   previewUndo(id: string): Promise<UndoPreview>;
   undo(id: string, mode: RestoreMode): Promise<{ message: string }>;
   redo(id: string): Promise<{ message: string }>;
-  sendMessage(message: string, signal?: AbortSignal): Promise<MessageResponse>;
+  sendMessage(
+    message: string,
+    images?: { placeholder: string; data: string }[],
+    signal?: AbortSignal,
+    shell?: boolean,
+  ): Promise<MessageResponse>;
+  searchFiles(
+    query: string,
+    signal?: AbortSignal,
+  ): Promise<{
+    files: Array<{ path: string; displayName: string; positions?: number[] }>;
+    error?: string | null;
+  }>;
+  refreshFiles(signal?: AbortSignal): Promise<{ success: boolean }>;
+  editMessage(
+    fromIndex: number,
+    message: string,
+    signal?: AbortSignal,
+    shell?: boolean,
+  ): Promise<MessageResponse>;
   answerPermission(
     decision: PermissionDecision,
     signal?: AbortSignal,
@@ -167,8 +186,8 @@ export function createServeClient(
 ): ServeClient {
   const baseUrl = normalizeServeUrl(url);
 
-  const withTimeout = (signal?: AbortSignal) => {
-    const timeout = AbortSignal.timeout(timeoutMs);
+  const withTimeout = (signal?: AbortSignal, ms = timeoutMs) => {
+    const timeout = AbortSignal.timeout(ms);
     return signal ? AbortSignal.any([signal, timeout]) : timeout;
   };
 
@@ -225,8 +244,33 @@ export function createServeClient(
         { requestId, answers },
         withTimeout(),
       ),
-    sendMessage: (message, signal) =>
-      post<MessageResponse>("/message", { message }, signal),
+    sendMessage: (message, images, signal, shell) =>
+      post<MessageResponse>(
+        "/message",
+        {
+          message,
+          ...(images?.length ? { images } : {}),
+          ...(shell ? { shell: true } : {}),
+        },
+        images?.length ? withTimeout(signal, 60_000) : signal,
+      ),
+    searchFiles: (query, signal) =>
+      get<{
+        files: Array<{
+          path: string;
+          displayName: string;
+          positions?: number[];
+        }>;
+        error?: string | null;
+      }>(`/files?q=${encodeURIComponent(query)}`, withTimeout(signal)),
+    refreshFiles: (signal) =>
+      post<{ success: boolean }>("/files/refresh", undefined, signal),
+    editMessage: (fromIndex, message, signal, shell) =>
+      post<MessageResponse>(
+        "/edit",
+        { fromIndex, message, ...(shell ? { shell: true } : {}) },
+        signal,
+      ),
     answerPermission: (decision, signal) => {
       const payload: PermissionDecision = {
         requestId: decision.requestId,

@@ -23,6 +23,7 @@ export interface ServerState extends Omit<ServeSnapshot, "session"> {
     };
     history: {
       message: { role: string; content: unknown };
+      contextItems?: { content: string }[];
       toolCallStates?: ToolCallState[];
     }[];
   };

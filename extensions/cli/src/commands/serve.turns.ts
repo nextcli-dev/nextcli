@@ -1,6 +1,6 @@
 import { services } from "../services/index.js";
 import { addReports } from "../stream/backgroundReports.js";
-import { messageQueue } from "../stream/messageQueue.js";
+import { messageQueue, type QueuedMessage } from "../stream/messageQueue.js";
 import {
   onSubagentsChanged,
   runningSubagents,
@@ -19,6 +19,39 @@ import {
   type ServerState,
   streamChatResponseWithInterruption,
 } from "./serve.helpers.js";
+import { historyItemForMessage, runServeShell } from "./serve.input.js";
+
+function endTurn(state: ServerState): void {
+  state.currentAbortController = null;
+  state.isProcessing = false;
+}
+
+/** Apply reports and the queued line. Shell commands finish without a model turn. */
+async function applyQueuedInput(
+  state: ServerState,
+  queuedMessage: QueuedMessage | undefined,
+): Promise<boolean> {
+  if (queuedMessage?.shell) {
+    try {
+      await runServeShell(queuedMessage.message, state);
+    } catch (error) {
+      services.chatHistory.addAssistantMessage(`Error: ${formatError(error)}`);
+    }
+    return true;
+  }
+  addReports(services.chatHistory.getHistory());
+  if (queuedMessage) {
+    const item = await historyItemForMessage(
+      queuedMessage.message,
+      queuedMessage.imageMap,
+    );
+    services.chatHistory.setHistory([
+      ...services.chatHistory.getHistory(),
+      item,
+    ]);
+  }
+  return false;
+}
 
 /**
  * The turns of the server's main agent, one at a time: on the messages in the
@@ -42,17 +75,23 @@ export function serverTurns(state: ServerState) {
         break;
       }
 
-      reportsHeld = false;
+      // A shell line is not a model turn, so a pause still holds reports.
+      if (!queuedMessage?.shell) reportsHeld = false;
       state.isProcessing = true;
       state.lastActivity = Date.now();
       processedMessage = true;
 
+      // /pause can arrive even before files, images or the first capture finish.
+      const controller = new AbortController();
+      state.currentAbortController = controller;
+
       // Add what the turn answers via ChatHistoryService (single source of
-      // truth): the reports that came, then the user's message
+      // truth): the reports that came, then the queued input (shell commands
+      // run without a model turn).
       try {
-        addReports(services.chatHistory.getHistory());
-        if (queuedMessage) {
-          services.chatHistory.addUserMessage(queuedMessage.message);
+        if (await applyQueuedInput(state, queuedMessage)) {
+          endTurn(state);
+          continue;
         }
       } catch {
         // Fallback to local array if service unavailable
@@ -64,9 +103,11 @@ export function serverTurns(state: ServerState) {
         }
       }
 
-      // /pause can arrive even before the first capture has finished.
-      const controller = new AbortController();
-      state.currentAbortController = controller;
+      if (controller.signal.aborted) {
+        endTurn(state);
+        continue;
+      }
+
       const snapshotTurn = await beginTurnSnapshot().catch((error) => {
         logger.warn("Turn snapshot failed", { error });
         return undefined;
@@ -137,8 +178,7 @@ export function serverTurns(state: ServerState) {
             logger.warn("Turn end snapshot failed", { error }),
           );
         }
-        state.currentAbortController = null;
-        state.isProcessing = false;
+        endTurn(state);
       }
     }
     running = false;

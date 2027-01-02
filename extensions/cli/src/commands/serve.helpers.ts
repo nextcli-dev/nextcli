@@ -178,6 +178,8 @@ export interface ServerState {
   /** The calls waiting for approval, oldest first */
   pendingPermissions: PendingPermission[];
   systemMessage?: string;
+  /** Started with --readonly: shell mode and restores stay off. */
+  readonly?: boolean;
 }
 
 /**

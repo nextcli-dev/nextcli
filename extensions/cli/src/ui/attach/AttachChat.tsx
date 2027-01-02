@@ -19,6 +19,7 @@ import { StaticChatContent } from "../components/StaticChatContent.js";
 import { ToolPermissionSelector } from "../components/ToolPermissionSelector.js";
 import { BottomSectionContext } from "../context/BottomSectionContext.js";
 import { DiffViewer } from "../DiffViewer.js";
+import { EditMessageSelector } from "../EditMessageSelector.js";
 import { useMessageRenderer } from "../hooks/useMessageRenderer.js";
 import { useTerminalSize } from "../hooks/useTerminalSize.js";
 import { JobsSelectorView } from "../JobsSelector.js";
@@ -29,7 +30,7 @@ import { AttachStatusBar } from "./AttachStatusBar.js";
 import { CommandScreen } from "./CommandScreen.js";
 import { useAttachChat } from "./useAttachChat.js";
 
-type AttachScreen = "chat" | "jobs" | "diff";
+type AttachScreen = "chat" | "jobs" | "diff" | "edit";
 
 const ATTACH_SLASH_COMMANDS: SlashCommand[] = Object.entries(
   attachCommands,
@@ -41,6 +42,13 @@ interface AttachActiveScreenProps {
   chat: ReturnType<typeof useAttachChat>;
   onCloseScreen: () => void;
   onRefreshScreen: () => void;
+  onShowEdit: () => void;
+  searchFiles: NonNullable<
+    React.ComponentProps<typeof UserInput>["searchFiles"]
+  >;
+  refreshFiles: NonNullable<
+    React.ComponentProps<typeof UserInput>["refreshFiles"]
+  >;
 }
 
 const AttachActiveScreen: React.FC<AttachActiveScreenProps> = ({
@@ -49,6 +57,9 @@ const AttachActiveScreen: React.FC<AttachActiveScreenProps> = ({
   chat,
   onCloseScreen,
   onRefreshScreen,
+  onShowEdit,
+  searchFiles,
+  refreshFiles,
 }) => {
   const { snapshot, activePermissionRequest, commandScreen } = chat;
   const question = snapshot?.pendingQuestion;
@@ -113,6 +124,31 @@ const AttachActiveScreen: React.FC<AttachActiveScreenProps> = ({
       />
     );
   }
+  if (screen === "edit") {
+    const history = snapshot?.session.history ?? [];
+    const undoChoices = snapshot?.undo?.choices ?? [];
+    return (
+      <EditMessageSelector
+        chatHistory={history}
+        onEdit={(messageIndex, newContent) => {
+          void chat
+            .handleEditMessage(messageIndex, newContent)
+            .then((result) => {
+              if (result === "close") onCloseScreen();
+            });
+        }}
+        onExit={onCloseScreen}
+        canRestore={(index) =>
+          (snapshot?.subagents ?? []).every((s) => s.state !== "running") &&
+          undoChoices.some((choice) => choice.fromIndex === index)
+        }
+        onRestore={(index) => {
+          chat.startRestore(index);
+          onCloseScreen();
+        }}
+      />
+    );
+  }
   return (
     <UserInput
       onSubmit={chat.handleUserMessage}
@@ -124,8 +160,12 @@ const AttachActiveScreen: React.FC<AttachActiveScreenProps> = ({
       wasInterrupted={false}
       disabled={false}
       localFeatures={false}
+      hostInput={true}
+      searchFiles={searchFiles}
+      refreshFiles={refreshFiles}
       slashCommands={ATTACH_SLASH_COMMANDS}
-      placeholder="Ask anything, / for commands"
+      placeholder="Ask anything, @ for context, / for slash commands, ! for shell mode"
+      onShowEditSelector={onShowEdit}
       onRefreshScreen={onRefreshScreen}
       initialText={chat.typedAtPrompt}
       onTypingChange={chat.handleTypingChange}
@@ -205,6 +245,21 @@ export const AttachChat: React.FC<AttachChatProps> = ({
     exit();
   }, [exit, onExit]);
 
+  const searchFiles = useCallback(
+    async (filter: string) => {
+      const { files, error } = await client.searchFiles(filter);
+      if (error) throw new Error(error);
+      return files.map((file) => ({
+        ...file,
+        positions: file.positions ? new Set(file.positions) : undefined,
+      }));
+    },
+    [client],
+  );
+  const refreshFiles = useCallback(async () => {
+    await client.refreshFiles();
+  }, [client]);
+
   const chat = useAttachChat({
     client,
     initialState,
@@ -229,17 +284,34 @@ export const AttachChat: React.FC<AttachChatProps> = ({
   const chatHistory = snapshot?.session.history ?? [];
   const sessionId = snapshot?.session.sessionId;
   const [refreshTrigger, setRefreshTrigger] = useState(0);
-  const previous = useRef({ sessionId, length: chatHistory.length });
+  const historyKey = chatHistory
+    .map((item) =>
+      typeof item.message.content === "string"
+        ? `${item.message.role}:${item.message.content}`
+        : `${item.message.role}:parts`,
+    )
+    .join("\n");
+  const previous = useRef({
+    sessionId,
+    length: chatHistory.length,
+    historyKey,
+  });
   useEffect(() => {
     const last = previous.current;
     if (
       last.sessionId &&
-      (last.sessionId !== sessionId || last.length > chatHistory.length)
+      (last.sessionId !== sessionId ||
+        last.length > chatHistory.length ||
+        (last.length === chatHistory.length && last.historyKey !== historyKey))
     ) {
       setRefreshTrigger((value) => value + 1);
     }
-    previous.current = { sessionId, length: chatHistory.length };
-  }, [sessionId, chatHistory.length]);
+    previous.current = {
+      sessionId,
+      length: chatHistory.length,
+      historyKey,
+    };
+  }, [sessionId, chatHistory.length, historyKey]);
   const isProcessing = snapshot?.isProcessing ?? false;
   const isCompacting = snapshot?.isCompacting ?? false;
   const messageQueueLength = snapshot?.messageQueueLength ?? 0;
@@ -305,7 +377,10 @@ export const AttachChat: React.FC<AttachChatProps> = ({
             screen={screen}
             diffContent={diffContent}
             chat={chat}
+            searchFiles={searchFiles}
+            refreshFiles={refreshFiles}
             onCloseScreen={closeScreen}
+            onShowEdit={() => setScreen("edit")}
             onRefreshScreen={() => setRedrawTrigger((prev) => prev + 1)}
           />
         </BottomSectionContext.Provider>

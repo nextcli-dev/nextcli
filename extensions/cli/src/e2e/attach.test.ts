@@ -107,6 +107,14 @@ describe("E2E: cn attach", () => {
       expect(
         fs.existsSync(path.join(context.testDir, ".continue", "snapshots")),
       ).toBe(false);
+      if (flag === "--readonly") {
+        await expect(
+          client.sendMessage("!echo nope", undefined, undefined, true),
+        ).rejects.toMatchObject({ status: 400 });
+        expect(
+          JSON.stringify((await client.getState()).session.history),
+        ).not.toContain("nope");
+      }
     },
   );
 
@@ -439,5 +447,112 @@ describe("E2E: cn attach", () => {
     // /exit shuts down the serve process cleanly
     expect(await client.exitServer()).toMatchObject({ success: true });
     expect(await server.exited()).toBe(0);
+  });
+
+  it("resolves @ files, runs ! on the host, and edits an earlier message", async () => {
+    mockServer = await setupMockLLMTest(context, {
+      customHandler: (_req, res) => {
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream",
+          "Cache-Control": "no-cache",
+        });
+        res.write(sse({ content: "HOST-INPUT" }, "stop"));
+        res.write(
+          `data: {"usage":{"prompt_tokens":8,"completion_tokens":4}}\n\n`,
+        );
+        res.write(`data: [DONE]\n\n`);
+        res.end();
+      },
+    });
+    fs.writeFileSync(path.join(context.testDir, "notes.txt"), "from serve");
+    execFileSync("git", ["init", "-q"], { cwd: context.testDir });
+    server = await startServe(context);
+    const client = createServeClient(server.base);
+
+    await expect
+      .poll(async () => (await client.searchFiles("notes")).files)
+      .toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ path: "notes.txt" }),
+        ]),
+      );
+
+    await client.sendMessage("Read @notes.txt");
+    const mentioned = await server.waitForState(
+      "mention answer",
+      (s) => !s.isProcessing && s.session.history.length >= 2,
+    );
+    expect(mentioned.session.history[0]).toMatchObject({
+      contextItems: [expect.objectContaining({ content: "from serve" })],
+    });
+
+    const requestsAfterMention = mockServer.requests.length;
+    await client.sendMessage("!echo host-shell", undefined, undefined, true);
+    const shelled = await server.waitForState(
+      "shell output",
+      (s) =>
+        !s.isProcessing &&
+        s.session.history.some((item) =>
+          item.toolCallStates?.some(
+            (call) =>
+              call.status === "done" &&
+              JSON.stringify(call.output).includes("host-shell"),
+          ),
+        ),
+    );
+    expect(shelled.session.history.at(-1)?.message.role).toBe("assistant");
+    expect(mockServer.requests).toHaveLength(requestsAfterMention);
+
+    await client.editMessage(0, "Read the notes again");
+    const edited = await server.waitForState(
+      "edit answer",
+      (s) =>
+        !s.isProcessing &&
+        s.session.history[0]?.message.content === "Read the notes again",
+    );
+    expect(edited.session.history[0].message.content).toBe(
+      "Read the notes again",
+    );
+
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "base64",
+    ).toString("base64");
+    await client.sendMessage("see [Image #1]", [
+      { placeholder: "[Image #1]", data: png },
+    ]);
+    const pictured = await server.waitForState(
+      "image message",
+      (s) =>
+        !s.isProcessing &&
+        s.session.history.some(
+          (item) =>
+            Array.isArray(item.message.content) &&
+            item.message.content.some(
+              (part: { type?: string }) => part.type === "imageUrl",
+            ),
+        ),
+    );
+    expect(pictured.session.history.some((item) => "editorState" in item)).toBe(
+      false,
+    );
+  });
+
+  it("refuses ! in plan mode and when Bash is excluded", async () => {
+    mockServer = await setupMockLLMTest(context, { response: "DONE" });
+    execFileSync("git", ["init", "-q"], { cwd: context.testDir });
+    server = await startServe(context);
+    const client = createServeClient(server.base);
+    await client.command("mode", "plan");
+    await expect(
+      client.sendMessage("!echo nope", undefined, undefined, true),
+    ).rejects.toMatchObject({ status: 400 });
+
+    await server.stop();
+    server = await startServe(context, ["--exclude", "Bash"]);
+    const excluded = createServeClient(server.base);
+    await expect(
+      excluded.sendMessage("!echo nope", undefined, undefined, true),
+    ).rejects.toMatchObject({ status: 400 });
   });
 });

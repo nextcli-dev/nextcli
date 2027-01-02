@@ -178,7 +178,7 @@ cn ls --json
 - `cn trust [folder]`: Trust a folder (default: this one), so its `.env` and `.continue/.env` load
 - `cn untrust [folder]`: Stop trusting a folder, even if a parent folder is trusted
 - `cn cleanup`: Delete the codebase index and @docs data that older versions left in `~/.continue/index`
-- `cn serve`: Start HTTP server mode. It listens on `127.0.0.1`, so only this machine can connect. `--host 0.0.0.0` opens it to others. **There is no authentication.** Anyone who can reach the server can give the agent tasks, approve its tool calls and save allow rules in `~/.continue/permissions.yaml` on the server for future sessions. They can also switch modes and configurations, resume chats and restore files.
+- `cn serve`: Start HTTP server mode. It listens on `127.0.0.1`, so only this machine can connect. `--host 0.0.0.0` opens it to others. **There is no authentication.** Anyone who can reach the server can give the agent tasks, approve its tool calls and save allow rules in `~/.continue/permissions.yaml` on the server for future sessions. They can also switch modes and configurations, resume chats, restore files, read workspace files named in `@` mentions, and run `!` shell commands on the host.
 - `cn attach [prompt]`: Open an interactive terminal UI for a running `cn serve`. `--url <url>` sets its address (default: `http://127.0.0.1:8000`)
 
 ### Session Listing (`cn ls`)
@@ -197,7 +197,7 @@ Session commands such as `/model`, `/mode`, `/compact`, `/resume`, `/undo` and `
 - `/diff`: show the server's git diff against its main branch
 - `/exit`: shut down the server and leave
 
-Ctrl+C twice or Ctrl+D leaves without stopping the server. File search (`@`), shell mode (`!`) and pasted images aren't available while attached.
+Ctrl+C twice or Ctrl+D leaves without stopping the server. `@` file search lists files on the server, `!` runs a shell command there (except on a read-only or plan-mode server), pasted images go with the message, and Esc twice edits an earlier message. Messages you send while the agent works are queued on the server.
 
 ## TTY-less Support
 

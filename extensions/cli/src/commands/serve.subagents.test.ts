@@ -324,6 +324,37 @@ describe("a background subagent in cn serve", () => {
     expect(asked[1]).toEqual([expect.stringContaining("DONE"), "Go on"]);
   });
 
+  it("keeps its report held after /pause when a ! command runs", async () => {
+    const release = hold("Go");
+    await send("Go");
+    await until(() => expect(asked).toHaveLength(1));
+    const subagent = startTestSubagent();
+    await post("/pause");
+    release();
+    subagent.report("HELD");
+    await until(async () =>
+      expect(await getState()).toMatchObject({
+        isProcessing: false,
+        subagents: [{ state: "reported" }],
+      }),
+    );
+
+    await post("/message", { message: "!echo hi", shell: true });
+    const state = await until(async () => {
+      const current = await getState();
+      expect(current.session.history.at(-1).toolCallStates).toMatchObject([
+        { status: "done" },
+      ]);
+      return current;
+    });
+    expect(state.subagents).toMatchObject([{ state: "reported" }]);
+    expect(asked).toHaveLength(1);
+
+    await send("Go on");
+    await answered(2);
+    expect(asked[1]).toEqual([expect.stringContaining("HELD"), "Go on"]);
+  });
+
   it("is stopped by /subagents/:id/stop, which starts no turn", async () => {
     await send("Go");
     await answered(1);
