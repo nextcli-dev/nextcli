@@ -4,7 +4,7 @@ import { sessionCheckpointState } from "../checkpoint/state.js";
 import * as compaction from "../compaction.js";
 import { historyManager } from "../historyManager.js";
 import { services } from "../services/index.js";
-import { createSession } from "../session.js";
+import { createSession, getSessionFilePath } from "../session.js";
 import { messageQueue } from "../stream/messageQueue.js";
 import { dropSubagents, subagentsEnded } from "../subagent/background.js";
 import { startTestSubagent } from "../test-helpers/backgroundSubagent.js";
@@ -170,5 +170,32 @@ describe("serve session commands", () => {
     await expect(
       runServeCommand(state, { command: "resume", arg: "missing-session" }),
     ).rejects.toThrow(/Session not found in this workspace/);
+  });
+
+  it("reports on the session without the host's paths, except the working directory", async () => {
+    const state = await setup();
+    const configPath = "/home/someone/.continue/config.yaml";
+    vi.spyOn(services.config, "getState").mockReturnValue({
+      config: { name: "Team config", version: "1.0.0" },
+      configPath,
+    });
+
+    const { report } = (await runServeCommand(state, {
+      command: "info",
+    })) as { report: string };
+
+    expect(report).toContain(state.session.sessionId);
+    expect(report).toContain("Team config");
+    expect(report).toContain(process.cwd());
+    expect(report).toContain("Usage:");
+    for (const path of [
+      configPath,
+      getSessionFilePath(),
+      process.execPath,
+      process.argv[1],
+    ]) {
+      expect(report).not.toContain(path);
+    }
+    expect(report).not.toContain("Diagnostic Info");
   });
 });

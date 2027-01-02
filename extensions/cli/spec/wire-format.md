@@ -177,7 +177,7 @@ Send a command name without the slash and an optional string argument, for examp
 
 To select an option, send its `value` as `arg` with the same command, for example `{"command":"model","arg":"1"}`. Don't send a model definition, config path or MCP command line.
 
-- `help`, `info`, `context` and `fork` return reports. `fork` shows the `cn --fork` command to run on the host.
+- `help`, `info`, `context` and `fork` return reports. `info` names no path on the host except the working directory. `fork` shows the `cn --fork` command to run on the host.
 - `model`, `config`, `mcp` and `mode` list or apply server choices. `plan`, `auto` and `normal` select modes directly. Shift+Tab sends `mode` with `arg: "cycle"`. `--readonly` locks plan mode.
 - `title` and `rename` take a new title. `clear` starts a fresh chat; `resume` lists recent chats in the serve workspace or loads one by ID. Both discard prepared checkpoint summaries and prior redo state.
 - `compact` summarizes the chat and can be interrupted with `POST /pause`. `init` queues the project initialization prompt built in the serve workspace.

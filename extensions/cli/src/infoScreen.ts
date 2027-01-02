@@ -23,7 +23,7 @@ function getVersionInfo(): string[] {
   ];
 }
 
-function getConfigInfo(): string[] {
+function getConfigInfo(withPath = true): string[] {
   const lines: string[] = ["", chalk.white("Configuration:")];
 
   try {
@@ -33,7 +33,7 @@ function getConfigInfo(): string[] {
     } else {
       lines.push(`  ${chalk.red(`Config not found`)}`);
     }
-    if (configState.configPath) {
+    if (withPath && configState.configPath) {
       lines.push(`  Path: ${chalk.blue(configState.configPath)}`);
     }
 
@@ -55,17 +55,18 @@ function getConfigInfo(): string[] {
   return lines;
 }
 
-function getSessionInfo(): string[] {
+function getSessionInfo(withPath = true): string[] {
   const lines: string[] = ["", chalk.white("Session:")];
 
   try {
     const currentSession = getCurrentSession();
-    const sessionFilePath = getSessionFilePath();
     lines.push(
       `  Title: ${chalk.green(currentSession.title)}`,
       `  ID: ${chalk.gray(currentSession.sessionId)}`,
-      `  File: ${chalk.blue(sessionFilePath)}`,
     );
+    if (withPath) {
+      lines.push(`  File: ${chalk.blue(getSessionFilePath())}`);
+    }
   } catch {
     lines.push(`  ${chalk.red("Session not available")}`);
   }
@@ -153,4 +154,18 @@ export async function handleInfoSlashCommand() {
     exit: false,
     output: infoLines.join("\n"),
   };
+}
+
+/**
+ * /info for the clients of `cn serve`, which may be on another machine. Of the
+ * host's paths it has only the working directory, which GET /state sends too,
+ * and it doesn't start npm, which would hold up the server.
+ */
+export function serveInfoReport(): string {
+  return [
+    ...getVersionInfo(),
+    ...getConfigInfo(false),
+    ...getSessionInfo(false),
+    ...getUsageInfo(),
+  ].join("\n");
 }

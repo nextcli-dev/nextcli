@@ -6,7 +6,7 @@ import { compactChatHistory, compactionDoneMessage } from "../compaction.js";
 import { clearLastResponseUsage } from "../context/lastUsage.js";
 import { interactiveContextReport } from "../context/report.js";
 import { historyManager } from "../historyManager.js";
-import { handleInfoSlashCommand } from "../infoScreen.js";
+import { serveInfoReport } from "../infoScreen.js";
 import { services } from "../services/index.js";
 import {
   resumeWorkspaceSession,
@@ -98,7 +98,7 @@ export async function runServeCommand(
         ].join("\n"),
       };
     case "info":
-      return { report: (await handleInfoSlashCommand()).output };
+      return { report: serveInfoReport() };
     case "context":
       return { report: await interactiveContextReport() };
     case "title":
