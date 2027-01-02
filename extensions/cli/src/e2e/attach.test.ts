@@ -201,13 +201,13 @@ describe("E2E: cn attach", () => {
             ),
           );
           res.writeHead(200, { "Content-Type": "text/event-stream" });
-          if (offered.length === 2) {
+          if (offered.length === 2 || offered.length === 4) {
             res.write(
               sse({
                 tool_calls: [
                   {
                     index: 0,
-                    id: "ask-1",
+                    id: `ask-${offered.length}`,
                     type: "function",
                     function: {
                       name: "AskQuestion",
@@ -264,6 +264,27 @@ describe("E2E: cn attach", () => {
       (s) => !s.isProcessing && !s.pendingQuestion,
     );
     expect(followUp).toContain("Blue");
+
+    await client.getState(undefined, true);
+    await client.sendMessage("Ask again");
+    const again = await server.waitForState(
+      "second question",
+      (s) => !!s.pendingQuestion,
+    );
+    await client.answerQuestion(again.pendingQuestion!.requestId, {
+      dismissed: true,
+    });
+    // A new message must be the next provider request. Dismissing the
+    // previous question must not prompt another step of the old turn.
+    await client.sendMessage("Fresh turn");
+    await server.waitForState(
+      "fresh turn",
+      (s) =>
+        !s.isProcessing &&
+        !s.messageQueueLength &&
+        followUp.includes("Fresh turn"),
+    );
+    expect(offered).toHaveLength(5);
   });
 
   it("drives a real cn serve session through the attach HTTP client and guards TTY-less attach", async () => {

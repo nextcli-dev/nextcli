@@ -103,7 +103,7 @@ export class ServeQuestions {
     return this.question;
   }
 
-  answer(body: unknown): void {
+  answer(body: unknown): AnswerSet {
     const pending = this.question;
     if (!pending || !isRecord(body) || body.requestId !== pending.requestId) {
       throw new Error("No matching pending question");
@@ -112,6 +112,7 @@ export class ServeQuestions {
     if (!quizService.answerQuestions(pending.requestId, answers)) {
       throw new Error("Question is no longer pending");
     }
+    return answers;
   }
 
   private disconnect(): void {

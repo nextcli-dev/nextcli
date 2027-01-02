@@ -203,7 +203,7 @@ Answer the current `requestId` using an `AnswerSet`, in question order:
 }
 ```
 
-To dismiss the whole prompt, send `{"requestId":"quiz-1","answers":{"dismissed":true}}`. Success returns `{"success":true}`. A stale ID or invalid answer returns `400` without answering another question.
+To dismiss the whole prompt and end the main turn (Ctrl+C), send `{"requestId":"quiz-1","answers":{"dismissed":true}}`. Skipping a question (Esc) lets the turn continue. Success returns `{"success":true}`. A stale ID or invalid answer returns `400` without answering another question or stopping the turn.
 
 ### `POST /undo/preview`, `POST /undo`, `POST /redo`
 

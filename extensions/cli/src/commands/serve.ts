@@ -303,7 +303,9 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
   app.post("/question", (req, res) => {
     state.lastActivity = Date.now();
     try {
-      questions.answer(req.body);
+      // Resolve the tool first, as in the local TUI. Only Ctrl+C ends the
+      // turn; a skipped question or an expired poll lets the agent continue.
+      if (questions.answer(req.body).dismissed) pause();
       res.json({ success: true });
     } catch (error) {
       res.status(400).json({ error: formatError(error) });
