@@ -103,13 +103,16 @@ cn attach "Fix the failing tests" --url http://127.0.0.1:9000
 
 You see the server's chat, send it messages, and answer its [tool permission](#tool-permissions) requests. The agent, its tools and its files stay on the server.
 
+Session commands act on the server: `/model`, `/config`, `/mcp`, `/mode`, `/compact`, `/context`, `/clear`, `/resume`, `/undo`, `/redo` and the others that `/help` lists. <kbd>Shift</kbd>+<kbd>Tab</kbd> switches its permission mode, except on a server started with `--readonly`. These differ from a local session:
+
 | Command | What it does |
 |---------|-------------|
+| `/fork` | Show the command that forks the chat, to run on the server's machine |
 | `/jobs` | List the server's [background subagents](/cli/subagents#in-the-background), and stop them |
 | `/diff` | Show the server's git diff against its main branch |
 | `/exit` | Shut down the server and leave |
 
-To leave without stopping the server, press <kbd>Ctrl</kbd>+<kbd>C</kbd> twice or <kbd>Ctrl</kbd>+<kbd>D</kbd>. `@` file search, `!` shell mode, pasted images and switching the permission mode aren't available while attached. Messages you send while the agent works are queued on the server.
+To leave without stopping the server, press <kbd>Ctrl</kbd>+<kbd>C</kbd> twice or <kbd>Ctrl</kbd>+<kbd>D</kbd>. `@` file search, `!` shell mode and pasted images aren't available while attached. Messages you send while the agent works are queued on the server.
 
 ## Undo a turn
 
@@ -128,7 +131,7 @@ Undo restores only the files the undone turns changed, so your own edits to othe
 - what a background job writes after the turn ends (a [background subagent](/cli/subagents#in-the-background)'s files are covered, and `/undo` waits for it)
 - anything outside your files, such as commits, network calls or databases
 
-Snapshots live in `~/.continue/snapshots`, one store per repository, and are deleted after 30 days. They need git 2.26 or later and a folder inside a git repository. They never run in `cn -p`, `cn review` or `cn serve`. Turn them off with `--no-snapshots` or `NEXTCLI_SNAPSHOTS=0`.
+Snapshots live in `~/.continue/snapshots`, one store per repository, and are deleted after 30 days. They need git 2.26 or later and a folder inside a git repository. They never run in `cn -p` or `cn review`. Turn them off with `--no-snapshots` or `NEXTCLI_SNAPSHOTS=0`. `cn serve --readonly` takes none either.
 
 ## Interactive questions in TUI mode
 
@@ -141,7 +144,7 @@ The agent can use the `AskQuestion` tool to ask you up to four questions before 
 - <kbd>Esc</kbd> skips a question. The agent then decides on its own and says what it assumed.
 - <kbd>Ctrl</kbd>+<kbd>C</kbd> dismisses all the questions and ends the turn, so you can answer in your own words.
 
-Only the main session asks: subagents can't, and `cn -p` doesn't offer the tool.
+Only the main session asks: subagents can't, and `cn -p` doesn't offer the tool. `cn serve` offers it while `cn attach` is connected, which shows the questions.
 
 ## Tool permissions
 

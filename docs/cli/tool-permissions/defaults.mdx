@@ -28,7 +28,7 @@ Some tools exist only in some runs:
 | Tool | Available |
 |------|-----------|
 | `Exit` | in `cn -p` |
-| `AskQuestion` | only in the TUI, and never in a subagent. Nobody can answer a question in `cn -p` or `cn serve` |
+| `AskQuestion` | in the TUI, and in `cn serve` while a client that can answer is connected, such as [`cn attach`](/cli/tui-mode#attach-to-a-running-server). The server stops offering it 15 seconds after that client's last request. Never in a subagent or `cn -p`, where nobody can answer |
 | `ReportFailure` | with `--id` |
 | `UploadArtifact` | with `--id` and `--beta-upload-artifact-tool` |
 | `Subagent` | when at least one [subagent is defined](/cli/subagents#where-cn-reads-subagents) |
