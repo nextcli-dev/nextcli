@@ -1,6 +1,7 @@
 import type { ChatHistoryItem, Session } from "@nextcli/chat-contracts";
 
 import { compactChatHistory, compactionDoneMessage } from "../../compaction.js";
+import { services } from "../../services/index.js";
 import { updateSessionHistory } from "../../session.js";
 import { stillRunningMessage } from "../../stream/backgroundReports.js";
 import { handleAutoCompaction as coreHandleAutoCompaction } from "../../stream/streamChatResponse.autoCompaction.js";
@@ -63,7 +64,10 @@ export async function handleCompactCommand({
     }
 
     // Replace chat history with compacted version
-    const history = [...result.compactedHistory, ...stillRunning()];
+    const history = [
+      ...services.chatHistory.latest(result.compactedHistory),
+      ...stillRunning(),
+    ];
     setChatHistory(history);
     setCompactionIndex(result.compactionIndex);
 

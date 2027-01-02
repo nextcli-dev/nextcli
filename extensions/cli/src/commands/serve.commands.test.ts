@@ -6,20 +6,28 @@ import { historyManager } from "../historyManager.js";
 import { services } from "../services/index.js";
 import { createSession } from "../session.js";
 import { messageQueue } from "../stream/messageQueue.js";
+import { dropSubagents, subagentsEnded } from "../subagent/background.js";
+import { startTestSubagent } from "../test-helpers/backgroundSubagent.js";
 import * as exit from "../util/exit.js";
 
 import { runServeCommand } from "./serve.commands.js";
 import * as helpers from "./serve.helpers.js";
 import { serverTurns } from "./serve.turns.js";
 
+let server: helpers.ServerState;
+
 async function setup() {
   const session = createSession();
   await services.chatHistory.initialize(session, false);
   services.chatHistory.addUserMessage("Keep this history");
-  return { session, serverRunning: true } as helpers.ServerState;
+  server = { session, serverRunning: true } as helpers.ServerState;
+  return server;
 }
 
 afterEach(() => {
+  // Its turns listen to the subagents of the next test too
+  server.serverRunning = false;
+  dropSubagents();
   vi.restoreAllMocks();
   messageQueue.clear();
 });
@@ -77,6 +85,47 @@ describe("serve session commands", () => {
     expect(state.session.history.map((entry) => entry.message.content)).toEqual(
       ["Keep this history", "After compaction"],
     );
+  });
+
+  it("reads a report that came during a compaction in the turn after it", async () => {
+    const state = await setup();
+    const turns = serverTurns(state);
+    const summary = Promise.withResolvers<compaction.CompactionResult>();
+    vi.spyOn(compaction, "compactChatHistory").mockReturnValue(summary.promise);
+    const stream = vi
+      .spyOn(helpers, "streamChatResponseWithInterruption")
+      .mockResolvedValue("");
+    vi.spyOn(exit, "updateAgentMetadata").mockResolvedValue(undefined);
+    vi.spyOn(services.storageSync, "markAgentStatusUnread").mockResolvedValue(
+      undefined,
+    );
+    const compact = turns.command(() =>
+      runServeCommand(state, { command: "compact" }),
+    );
+    startTestSubagent().report("LATE-REPORT");
+    await subagentsEnded();
+    expect(stream).not.toHaveBeenCalled();
+
+    summary.resolve({
+      compactedHistory: [
+        {
+          message: { role: "assistant", content: "Summary" },
+          contextItems: [],
+          conversationSummary: "Summary",
+        },
+      ],
+      compactionIndex: 0,
+      compactionContent: "Summary",
+      omittedMessages: 0,
+      shortenedOutputs: 0,
+    });
+    await compact;
+    await vi.waitFor(() => expect(stream).toHaveBeenCalledOnce());
+
+    expect(
+      services.chatHistory.getHistory().map(({ message }) => message.content),
+    ).toEqual(["Summary", expect.stringContaining("LATE-REPORT")]);
+    await vi.waitFor(() => expect(turns.busy).toBe(false));
   });
 
   it("resumes a saved chat that is older than the 100 most recent sessions", async () => {

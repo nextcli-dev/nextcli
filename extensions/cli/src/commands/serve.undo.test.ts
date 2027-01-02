@@ -22,7 +22,11 @@ import {
   subagentsEnded,
 } from "../subagent/background.js";
 import { startTestSubagent } from "../test-helpers/backgroundSubagent.js";
-import { beginTurnSnapshot, finishTurnSnapshot } from "../undo/turnSnapshot.js";
+import {
+  beginTurnSnapshot,
+  finishTurnSnapshot,
+  planUndo,
+} from "../undo/turnSnapshot.js";
 import * as exit from "../util/exit.js";
 
 import { runServeCommand } from "./serve.commands.js";
@@ -207,6 +211,42 @@ describe("serve restore choices", () => {
     );
     expect(existsSync(file("late.txt"))).toBe(false);
     expect(backgroundSubagents()).toEqual([]);
+  });
+
+  it("still covers the files a subagent wrote last when it ends during a compaction", async () => {
+    services.chatHistory.addUserMessage("delegate");
+    const turn = await beginTurnSnapshot();
+    const subagent = startTestSubagent();
+    await finishTurnSnapshot(turn!);
+    const summarized = Promise.withResolvers<compaction.CompactionResult>();
+    vi.spyOn(compaction, "compactChatHistory").mockReturnValue(
+      summarized.promise,
+    );
+    const state = { session: createSession() } as helpers.ServerState;
+    const kept = services.chatHistory.getHistory();
+    const compact = runServeCommand(state, { command: "compact" });
+
+    writeFileSync(file("late.txt"), "late");
+    subagent.report();
+    await planUndo(0);
+    // A checkpoint keeps the newest messages after its summary
+    const summary = {
+      message: { role: "assistant" as const, content: "summary" },
+      contextItems: [],
+      conversationSummary: "summary",
+    };
+    summarized.resolve({
+      compactedHistory: [summary, ...kept],
+      compactionIndex: 0,
+      compactionContent: "summary",
+      omittedMessages: 0,
+      shortenedOutputs: 0,
+    });
+    await compact;
+
+    expect(await previewUndo(latest())).toMatchObject({
+      plan: { delete: ["late.txt"] },
+    });
   });
 
   it("clears redo after compact so undone turns cannot be spliced onto the summary", async () => {

@@ -398,10 +398,21 @@ export class ChatHistoryService extends BaseService<ChatHistoryState> {
   }
 
   /**
+   * The items as they are now, those the history still has. Since they were
+   * read, a subagent that ended may have stored its turn's snapshot on one.
+   */
+  latest(items: readonly ChatHistoryItem[]): ChatHistoryItem[] {
+    const current = new Map(
+      this.currentState.history.map((item) => [item.message, item]),
+    );
+    return items.map((item) => current.get(item.message) ?? item);
+  }
+
+  /**
    * Perform compaction on the history
    */
   compact(newHistory: ChatHistoryItem[], compactionIndex: number): void {
-    this.setHistoryInternal(newHistory, { compactionIndex });
+    this.setHistoryInternal(this.latest(newHistory), { compactionIndex });
 
     logger.debug("Compacted history", {
       oldLength: this.currentState.history.length,
