@@ -121,6 +121,11 @@ describe("decide", () => {
 
     it("prepares one between messages, and commits it as any window does", () => {
       const idle = { idle: true };
+      // Not for a short conversation: it has to reach prepareAt as well
+      expect(at(22_831, Preparation.None, idle)).toEqual({
+        kind: DecisionKind.None,
+        reason: DecisionReason.Below,
+      });
       expect(at(22_832, Preparation.None, idle).kind).toBe(
         DecisionKind.Prepare,
       );
