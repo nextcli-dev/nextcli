@@ -41,7 +41,7 @@ Each code section in the AI response includes action buttons:
 
 ## Compact the Conversation
 
-A long session fills the model's context window. Once it's full, the oldest messages are left out of each request. Compacting replaces the conversation up to a response with a summary, so later requests send the summary and the turns after it instead.
+A long session fills the model's context window. Compacting replaces the conversation up to a response with a summary, so later requests send the summary and the turns after it instead. The chat does this [by itself](#compact-automatically) as the window fills up, and you can do it at any time.
 
 ### Start a Compaction
 
@@ -62,15 +62,15 @@ If an earlier response already has a summary, the latest one stands in for every
 
 Without an earlier summary, it contains every message up to that response. Compacting a response again replaces its summary, starting from the summary before it.
 
-The request leaves out the agent's system prompt, your rules and the tool definitions, because it runs without tools.
+The request also carries the agent's system prompt, your rules and the tool definitions, so the provider reads it from its prompt cache. With **Checkpoint compaction** off, it leaves them out.
 
 If the request doesn't fit the model's window, the longest tool outputs are shortened until it does, and a notification says how many. If it still doesn't fit, compaction fails and the conversation is left as it is.
 
 The summary appears under the response it covers. The latest one comes after a **Previous Conversation Compacted** divider, and the messages up to and including its response stay in the chat, dimmed. The context ring stays visible and shows an empty arc until the next request reports the new size.
 
-### Compact Automatically (Experimental)
+### Compact Automatically
 
-Turn on **Checkpoint compaction** in the extension's settings, under experimental settings. `NEXTCLI_COMPACTION=checkpoint` (or `legacy`) in VS Code's environment overrides the setting. Then, before each request, the chat compacts itself when it reaches the compaction threshold:
+Before each request, the chat compacts itself when it reaches the compaction threshold. To stop that, turn off **Checkpoint compaction** in the extension's settings, under experimental settings: once the window is full, the oldest messages are then left out of each request. `NEXTCLI_COMPACTION=legacy` (or `checkpoint`) in VS Code's environment overrides the setting.
 
 - It counts in the tokens the provider measured for the last request, plus an estimate of what was added since. The summary request is fit to the window by that count too.
 - It summarizes the older messages and keeps the newest ones, about a fifth of the threshold, as they were. The summary is stored on the last message it covers, like one you make yourself.
