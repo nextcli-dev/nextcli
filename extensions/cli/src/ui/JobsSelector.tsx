@@ -71,20 +71,36 @@ function SubagentDetail({ subagent }: { subagent: BackgroundSubagentView }) {
   );
 }
 
-export function JobsSelector({
+export interface JobsSelectorViewProps {
+  onCancel: () => void;
+  /** Calls wait for approval, which the chat screen asks for */
+  approvalsWaiting?: number;
+  /** Listed before the jobs. One leaves the list once its report is read */
+  subagents: readonly BackgroundSubagentView[];
+  jobs?: readonly BackgroundJob[];
+  onStopSubagent: (id: string) => void;
+  onStopAllSubagents: () => void;
+  /** Called for the job on screen, which may have ended already */
+  onCancelJob?: (id: string) => void;
+}
+
+export function JobsSelectorView({
   onCancel,
   approvalsWaiting = 0,
-}: JobsSelectorProps) {
+  subagents,
+  jobs = [],
+  onStopSubagent,
+  onStopAllSubagents,
+  onCancelJob,
+}: JobsSelectorViewProps) {
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [viewMode, setViewMode] = useState<ViewMode>("list");
-  const [selectedJob, setSelectedJob] = useState<BackgroundJob | null>(null);
+  const [selectedJobId, setSelectedJobId] = useState<string>();
   const [selectedSubagentId, setSelectedSubagentId] = useState<string>();
-  const [jobs, setJobs] = useState(() => backgroundJobService.getAllJobs());
-  // Listed before the jobs. One leaves the list once its report is read
-  const subagents = useBackgroundSubagents();
   const selectedSubagent = subagents.find(
     ({ id }) => id === selectedSubagentId,
   );
+  const selectedJob = jobs.find(({ id }) => id === selectedJobId);
   const rowCount = subagents.length + jobs.length;
   const cursor = Math.min(selectedIndex, Math.max(0, rowCount - 1));
   const showsSubagent = viewMode === "detail" && !!selectedSubagentId;
@@ -97,42 +113,22 @@ export function JobsSelector({
     }
   }, [showsSubagent, selectedSubagent]);
 
-  // Refetch the job details every 1 second
-  useEffect(() => {
-    const interval = setInterval(() => {
-      if (viewMode === "detail" && selectedJob) {
-        const freshJob = backgroundJobService.getJob(selectedJob.id);
-        if (freshJob) {
-          setSelectedJob(freshJob);
-        }
-      } else {
-        setJobs(backgroundJobService.getAllJobs());
-      }
-    }, 1000);
-
-    return () => clearInterval(interval);
-  }, [viewMode, selectedJob]);
-
   useInput((input, key) => {
     // Handle key input when viewing job details
     if (viewMode === "detail") {
       // Go back to list view
       if (key.escape || input === "b") {
         setViewMode("list");
-        setSelectedJob(null);
+        setSelectedJobId(undefined);
         setSelectedSubagentId(undefined);
         return;
       }
       if (input === "x" && selectedSubagentId) {
-        stopSubagentsForUser(selectedSubagentId);
+        onStopSubagent(selectedSubagentId);
         return;
       }
-      // Cancel the selected job if it's still active
-      if (input === "x" && selectedJob) {
-        const job = backgroundJobService.getJob(selectedJob.id);
-        if (job && (job.status === "running" || job.status === "pending")) {
-          backgroundJobService.cancelJob(selectedJob.id);
-        }
+      if (input === "x" && selectedJob && onCancelJob) {
+        onCancelJob(selectedJob.id);
         return;
       }
       return;
@@ -154,8 +150,8 @@ export function JobsSelector({
       return;
     }
 
-    if (input === "a") {
-      stopSubagentsForUser();
+    if (input === "a" && subagents.length > 0) {
+      onStopAllSubagents();
       return;
     }
 
@@ -164,7 +160,7 @@ export function JobsSelector({
       if (subagents[cursor]) {
         setSelectedSubagentId(subagents[cursor].id);
       } else {
-        setSelectedJob(jobs[cursor - subagents.length]);
+        setSelectedJobId(jobs[cursor - subagents.length].id);
       }
       setViewMode("detail");
       return;
@@ -300,5 +296,38 @@ export function JobsSelector({
         );
       })}
     </Box>
+  );
+}
+
+export function JobsSelector({
+  onCancel,
+  approvalsWaiting = 0,
+}: JobsSelectorProps) {
+  const [jobs, setJobs] = useState(() => backgroundJobService.getAllJobs());
+  const subagents = useBackgroundSubagents();
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setJobs(backgroundJobService.getAllJobs());
+    }, 1000);
+    return () => clearInterval(interval);
+  }, []);
+
+  return (
+    <JobsSelectorView
+      onCancel={onCancel}
+      approvalsWaiting={approvalsWaiting}
+      subagents={subagents}
+      jobs={jobs}
+      onStopSubagent={(id) => stopSubagentsForUser(id)}
+      onStopAllSubagents={() => stopSubagentsForUser()}
+      onCancelJob={(id) => {
+        const job = backgroundJobService.getJob(id);
+        if (job && (job.status === "running" || job.status === "pending")) {
+          backgroundJobService.cancelJob(id);
+          setJobs(backgroundJobService.getAllJobs());
+        }
+      }}
+    />
   );
 }

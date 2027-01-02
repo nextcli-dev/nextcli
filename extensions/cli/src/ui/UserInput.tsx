@@ -42,12 +42,20 @@ const InterruptedBanner: React.FC<{ wasInterrupted: boolean }> = ({
   );
 };
 
+const FileIndexInitializer: React.FC = () => {
+  useServices<{
+    fileIndex: FileIndexServiceState;
+  }>(["fileIndex"]);
+  return null;
+};
+
 const SlashCommandsMaybe: React.FC<{
   show: boolean;
   inputMode: boolean;
   hideNormalUI: boolean;
   isRemoteMode: boolean;
   assistant?: AssistantConfig;
+  commands?: SlashCommand[];
   filter: string;
   selectedIndex: number;
 }> = ({
@@ -56,13 +64,17 @@ const SlashCommandsMaybe: React.FC<{
   hideNormalUI,
   isRemoteMode: _isRemoteMode,
   assistant,
+  commands,
   filter,
   selectedIndex,
 }) => {
-  if (!show || !inputMode || hideNormalUI || !assistant) return null;
+  if (!show || !inputMode || hideNormalUI || (!assistant && !commands)) {
+    return null;
+  }
   return (
     <SlashCommandUI
       assistant={assistant}
+      commands={commands}
       filter={filter}
       selectedIndex={selectedIndex}
     />
@@ -112,6 +124,10 @@ interface UserInputProps {
   placeholder?: string;
   hideNormalUI?: boolean;
   isRemoteMode?: boolean;
+  /** Disable local-only input features (file index, shell mode, clipboard images, mode cycling) */
+  localFeatures?: boolean;
+  /** Custom slash command list for autocomplete (overrides assistant commands) */
+  slashCommands?: SlashCommand[];
   onImageInClipboardChange?: (hasImage: boolean) => void;
   onShowEditSelector?: () => void;
   onRefreshScreen?: () => void;
@@ -134,6 +150,8 @@ const UserInput: React.FC<UserInputProps> = ({
   placeholder,
   hideNormalUI = false,
   isRemoteMode = false,
+  localFeatures = true,
+  slashCommands: customSlashCommands,
   onImageInClipboardChange,
   onShowEditSelector,
   onRefreshScreen,
@@ -185,12 +203,9 @@ const UserInput: React.FC<UserInputProps> = ({
   >([]);
   const { exit } = useApp();
 
-  // Get file index service state for reactive updates (unused but needed for service initialization)
-  useServices<{
-    fileIndex: FileIndexServiceState;
-  }>(["fileIndex"]);
-
-  const [slashCommands, setSlashCommands] = useState<SlashCommand[]>([
+  const [loadedSlashCommands, setLoadedSlashCommands] = useState<
+    SlashCommand[]
+  >([
     { name: "help", description: "Show help message", category: "system" },
     {
       name: "clear",
@@ -201,15 +216,18 @@ const UserInput: React.FC<UserInputProps> = ({
   ]);
 
   useEffect(() => {
+    if (customSlashCommands) return;
     const loadCommands = async () => {
       if (assistant) {
         const commands = await getAllSlashCommands(assistant);
-        setSlashCommands(commands);
+        setLoadedSlashCommands(commands);
       }
     };
 
     void loadCommands();
-  }, [assistant?.prompts, assistant?.rules]);
+  }, [customSlashCommands, assistant?.prompts, assistant?.rules]);
+
+  const slashCommands = customSlashCommands ?? loadedSlashCommands;
 
   // Cycle through permission modes
   const cycleModes = async () => {
@@ -234,6 +252,10 @@ const UserInput: React.FC<UserInputProps> = ({
 
   // Update shell mode state based on input
   const updateBashModeState = (text: string) => {
+    if (!localFeatures) {
+      setShowBashMode(false);
+      return;
+    }
     const trimmed = text.trimStart();
     const isBash = trimmed.startsWith("!");
     setShowBashMode(isBash);
@@ -309,8 +331,8 @@ const UserInput: React.FC<UserInputProps> = ({
 
   // Update file search UI state based on input
   const updateFileSearchState = (text: string, cursor: number) => {
-    // Don't show file search in remote mode
-    if (isRemoteMode) {
+    // Don't show file search in remote mode or when local features are disabled
+    if (isRemoteMode || !localFeatures) {
       setShowFileSearch(false);
       return;
     }
@@ -460,8 +482,9 @@ const UserInput: React.FC<UserInputProps> = ({
     }
   };
 
-  // We don't queue, we just send in remote mode because the server handles queueing
+  // We don't queue locally when the server handles queueing
   const queuesMessage = (message: string) =>
+    localFeatures &&
     !isRemoteMode &&
     (isWaitingForResponse || isCompacting) &&
     message !== JOBS_COMMAND;
@@ -733,7 +756,7 @@ const UserInput: React.FC<UserInputProps> = ({
         onImageInClipboardChange(hasImage);
       }
     },
-    enabled: !disabled && inputMode,
+    enabled: localFeatures && !disabled && inputMode,
     pollInterval: 2000,
   });
 
@@ -751,11 +774,13 @@ const UserInput: React.FC<UserInputProps> = ({
         exit,
         showSlashCommands,
         showFileSearch,
-        cycleModes,
+        cycleModes: localFeatures ? cycleModes : undefined,
         clearInput,
         textBuffer,
         onTextBufferUpdate: handleTextBufferUpdate,
         onRefreshScreen,
+        enableClipboardPaste: localFeatures,
+        enableBackgroundSignal: localFeatures,
       })
     ) {
       return;
@@ -898,6 +923,7 @@ const UserInput: React.FC<UserInputProps> = ({
 
   return (
     <Box flexDirection="column">
+      {localFeatures && <FileIndexInitializer />}
       <InterruptedBanner wasInterrupted={!!wasInterrupted} />
 
       {/* Input box */}
@@ -922,6 +948,7 @@ const UserInput: React.FC<UserInputProps> = ({
         hideNormalUI={!!hideNormalUI}
         isRemoteMode={!!isRemoteMode}
         assistant={assistant}
+        commands={customSlashCommands}
         filter={slashCommandFilter}
         selectedIndex={selectedCommandIndex}
       />
@@ -930,7 +957,7 @@ const UserInput: React.FC<UserInputProps> = ({
         show={showFileSearch}
         inputMode={inputMode}
         hideNormalUI={!!hideNormalUI}
-        isRemoteMode={!!isRemoteMode}
+        isRemoteMode={!!isRemoteMode || !localFeatures}
         filter={fileSearchFilter}
         selectedIndex={selectedFileIndex}
         onSelect={selectFile}

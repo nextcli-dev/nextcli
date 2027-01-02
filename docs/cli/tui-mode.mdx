@@ -89,6 +89,28 @@ Next to each session's file, `~/.continue/sessions/<id>.jsonl` keeps a transcrip
 
 The agent can search the transcripts with `SearchHistory` and read turns back with `ReadHistory`, so a requirement or an error from before a compaction isn't lost to it. Results with every word of the search come first, then results with some of the words, marked with the words they lack; common words such as "the" or "how" are skipped, and words match whole, with common endings and inside identifiers ("fix" finds "fixed", not "prefix"; "config" finds "loadConfig"). `ReadHistory` can also list a session's outline: your messages and the compaction summaries, with their positions, so the agent can find the part of a long session to read. It searches this session by default; it can also search the sessions in this folder (VS Code's included), or every session after you approve. Undone turns are neither searched nor read back. Secrets are redacted in what these tools return, and in the search index (`~/.continue/index/history.sqlite`). Without FTS5 (Node.js 22.15), words match the same way, but results aren't ranked by relevance and say "basic search", and the index is `history-basic.sqlite`.
 
+## Attach to a running server
+
+`cn serve` runs a session without a terminal UI. `cn attach` opens one for it:
+
+```bash
+# Attach to http://127.0.0.1:8000
+cn attach
+
+# Another address, with a first message
+cn attach "Fix the failing tests" --url http://127.0.0.1:9000
+```
+
+You see the server's chat, send it messages, and answer its [tool permission](#tool-permissions) requests. The agent, its tools and its files stay on the server.
+
+| Command | What it does |
+|---------|-------------|
+| `/jobs` | List the server's [background subagents](/cli/subagents#in-the-background), and stop them |
+| `/diff` | Show the server's git diff against its main branch |
+| `/exit` | Shut down the server and leave |
+
+To leave without stopping the server, press <kbd>Ctrl</kbd>+<kbd>C</kbd> twice or <kbd>Ctrl</kbd>+<kbd>D</kbd>. `@` file search, `!` shell mode, pasted images and switching the permission mode aren't available while attached. Messages you send while the agent works are queued on the server.
+
 ## Undo a turn
 
 Before each turn, `cn` records the state of your git work tree, so you can take back what the agent changed: edits, new files, and files that shell commands deleted or wrote.

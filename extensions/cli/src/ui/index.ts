@@ -1,18 +1,51 @@
 import { render, RenderOptions } from "ink";
 import React from "react";
 
+import type { ServeClient } from "../attach/serveClient.js";
 import { keepPreparationsAcrossTurns } from "../checkpoint/preparation.js";
 import { enableSigintHandler, setTUIUnmount } from "../index.js";
 import { PermissionMode } from "../permissions/types.js";
 import { initializeServices } from "../services/index.js";
 import { ServiceContainerProvider } from "../services/ServiceContainerContext.js";
+import type { ServeSnapshot } from "../session.js";
 import { keepSubagentsAcrossRuns } from "../subagent/background.js";
 import { isHeadlessMode, isTTYless } from "../util/cli.js";
+import { gracefulExit } from "../util/exit.js";
 import { logger } from "../util/logger.js";
 
 import { AppRoot } from "./AppRoot.js";
+import { AttachChat } from "./attach/AttachChat.js";
 
 export { MarkdownRenderer } from "./MarkdownRenderer.js";
+
+/** Ink's options for this stdin, which must support the raw mode Ink needs */
+function inkRenderOptions(
+  customStdin: NodeJS.ReadStream | undefined,
+  rawModeHint = "",
+): RenderOptions {
+  const stdin = customStdin || process.stdin;
+
+  if (stdin.isTTY && typeof stdin.setRawMode === "function") {
+    try {
+      stdin.setRawMode(true);
+      stdin.setRawMode(false);
+      logger.debug("Raw mode test passed - TTY is suitable for Ink");
+    } catch {
+      throw new Error(
+        `Terminal does not support raw mode required for interactive UI.${rawModeHint}`,
+      );
+    }
+  } else if (!customStdin) {
+    logger.warn("stdin is not a TTY or does not support setRawMode");
+  }
+
+  return {
+    exitOnCtrlC: false, // Disable Ink's default Ctrl+C handling so we can implement two-stage exit
+    stdin,
+    stdout: process.stdout,
+    stderr: process.stderr,
+  };
+}
 
 interface StartTUIChatOptions {
   initialPrompt?: string;
@@ -76,37 +109,12 @@ export async function startTUIChat(
     });
   }
 
-  // Validate stdin is available and suitable for Ink
-  const stdinToUse = customStdin || process.stdin;
-
-  // Test raw mode capability (required by Ink)
-  if (
-    stdinToUse.isTTY &&
-    typeof (stdinToUse as any).setRawMode === "function"
-  ) {
-    try {
-      // Test that we can enter raw mode (Ink requirement)
-      (stdinToUse as any).setRawMode(true);
-      (stdinToUse as any).setRawMode(false);
-      logger.debug("Raw mode test passed - TTY is suitable for Ink");
-    } catch {
-      throw new Error(
-        "Terminal does not support raw mode required for interactive UI.\n" +
-          'Use -p flag for headless mode: cn -p "your prompt"',
-      );
-    }
-  } else if (!customStdin) {
-    logger.warn("stdin is not a TTY or does not support setRawMode");
-  }
+  const renderOptions = inkRenderOptions(
+    customStdin,
+    '\nUse -p flag for headless mode: cn -p "your prompt"',
+  );
 
   // Start the TUI immediately - it will handle loading states
-  const renderOptions: RenderOptions = {
-    exitOnCtrlC: false, // Disable Ink's default Ctrl+C handling so we can implement two-stage exit
-    stdin: stdinToUse,
-    stdout: process.stdout,
-    stderr: process.stderr,
-  };
-
   const { unmount } = render(
     React.createElement(ServiceContainerProvider, {
       children: React.createElement(AppRoot, {
@@ -125,6 +133,45 @@ export async function startTUIChat(
   setTUIUnmount(unmount);
 
   // Enable the two-stage SIGINT handler for TUI mode
+  enableSigintHandler();
+
+  return { unmount };
+}
+
+export interface StartAttachTUIChatOptions {
+  client: ServeClient;
+  initialState?: ServeSnapshot;
+  initialPrompt?: string;
+  customStdin?: NodeJS.ReadStream;
+}
+
+export async function startAttachTUIChat(options: StartAttachTUIChatOptions) {
+  const { client, initialState, initialPrompt, customStdin } = options;
+
+  if (isTTYless() && !customStdin) {
+    throw new Error(
+      "Cannot start cn attach in a TTY-less environment. No TTY available for interactive mode.",
+    );
+  }
+
+  const renderOptions = inkRenderOptions(customStdin);
+
+  const unmountRef: { current?: () => void } = {};
+  const { unmount } = render(
+    React.createElement(AttachChat, {
+      client,
+      initialState,
+      initialPrompt,
+      onExit: () => {
+        unmountRef.current?.();
+        void gracefulExit(0);
+      },
+    }),
+    renderOptions,
+  );
+  unmountRef.current = unmount;
+
+  setTUIUnmount(unmount);
   enableSigintHandler();
 
   return { unmount };
