@@ -85,6 +85,31 @@ describe("E2E: cn attach", () => {
     }
   });
 
+  it.each(["--no-snapshots", "--readonly"])(
+    "takes no snapshots with %s, and refuses a restore",
+    async (flag) => {
+      mockServer = await setupMockLLMTest(context, { response: "DONE" });
+      execFileSync("git", ["init", "-q"], { cwd: context.testDir });
+      server = await startServe(context, [flag]);
+      const client = createServeClient(server.base);
+      await client.sendMessage("Hello");
+      await server.waitForState(
+        "the answer",
+        ({ isProcessing, session }) =>
+          !isProcessing && session.history.at(-1)?.message.content === "DONE",
+      );
+
+      expect((await client.getState()).undo).toMatchObject({
+        choices: [],
+        message: expect.stringContaining("Undo is off: snapshots are turned"),
+      });
+      await expect(client.previewUndo("any")).rejects.toThrow("Undo is off");
+      expect(
+        fs.existsSync(path.join(context.testDir, ".continue", "snapshots")),
+      ).toBe(false);
+    },
+  );
+
   it("runs commands on serve, switches the next turn's model and resumes saved history", async () => {
     mockServer = await setupMockLLMTest(context, { response: "COMMAND-DONE" });
     fs.appendFileSync(
