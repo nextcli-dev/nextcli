@@ -989,7 +989,7 @@ describe("the checkpoint trigger", () => {
     ];
 
     it.each([
-      ["leaves too little of the answer's room", 16_500],
+      ["leaves the summary less than its own size", 16_500],
       ["is larger than the window", 25_000],
     ])(
       "folds the older one and keeps the newest whole when it %s",
@@ -1009,6 +1009,34 @@ describe("the checkpoint trigger", () => {
         expect(request.max_tokens).toBe(2_000);
       },
     );
+
+    it("commits when the next request has to give up answer room for what it keeps: the model's own text can't be cut", async () => {
+      // The model writes to the cap it is sent
+      vi.mocked(llmApi.chatCompletionStream).mockImplementation(
+        async function* (body) {
+          yield chunk(words("note", body.max_tokens ?? 0));
+        },
+      );
+      const items = [
+        ...logs(100).slice(0, 2),
+        assistant(words("reasoning", 16_500)),
+      ];
+
+      const result = await compact(items);
+
+      expect(result.error).toBeUndefined();
+      expect(result.wasCompacted).toBe(true);
+      expect(result.chatHistory.at(-1)).toBe(items.at(-1));
+      const [request] = sent(llmApi);
+      expect(request.max_tokens).toBe(2_000);
+      // Over the window with the whole 2,000 kept for the answer, not with half
+      const input = countTotalInputTokens({
+        ...shape,
+        chatHistory: result.chatHistory,
+      });
+      expect(input + 2_000).toBeGreaterThan(20_000 - 100);
+      expect(input + 1_000).toBeLessThanOrEqual(20_000 - 100);
+    });
 
     it("still fails when what it keeps can't be cut: a person's message", async () => {
       const items = [
