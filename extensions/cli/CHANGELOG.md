@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.25.0](https://github.com/nextcli-dev/nextcli/compare/cli-v0.24.0...cli-v0.25.0) (2027-01-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cli:** clients on other machines need cn serve --host <address>
+
+### Features
+
+* **cli,vscode:** make checkpoint compaction the default ([#329](https://github.com/nextcli-dev/nextcli/issues/329)) ([d235fc8](https://github.com/nextcli-dev/nextcli/commit/d235fc8698ba524a1fcfbabd9d426b2663c9af75))
+* **cli:** add cn attach TUI for cn serve ([#327](https://github.com/nextcli-dev/nextcli/issues/327)) ([11582b7](https://github.com/nextcli-dev/nextcli/commit/11582b75def9cd93d25fe89535c8ef14f42860ce))
+* **cli:** background subagents in cn serve ([#323](https://github.com/nextcli-dev/nextcli/issues/323)) ([1fddaf6](https://github.com/nextcli-dev/nextcli/commit/1fddaf6145fefc5302f35c27bd4dcec79a3b68c9))
+* **cli:** background subagents in the terminal UI ([#321](https://github.com/nextcli-dev/nextcli/issues/321)) ([8d3b04c](https://github.com/nextcli-dev/nextcli/commit/8d3b04cd6670cefea3788fc8451e5849195faaa8))
+* **cli:** expose interactive status and permission decisions in cn serve ([#326](https://github.com/nextcli-dev/nextcli/issues/326)) ([f89d7fb](https://github.com/nextcli-dev/nextcli/commit/f89d7fb3971ee0fd7ca92007098ab6ca7744de39))
+* **cli:** run attach @ files, images, bash and edits on cn serve ([#330](https://github.com/nextcli-dev/nextcli/issues/330)) ([22e8386](https://github.com/nextcli-dev/nextcli/commit/22e8386f3aafb9f2c7562718d7d3e3b847a823eb))
+* **cli:** run attach session commands, questions and restores on cn serve ([#328](https://github.com/nextcli-dev/nextcli/issues/328)) ([86e8c35](https://github.com/nextcli-dev/nextcli/commit/86e8c35a653a6c58a31c6f3e1e6d8984e7a5cd2b))
+* **cli:** run subagents in the background in cn -p ([#318](https://github.com/nextcli-dev/nextcli/issues/318)) ([3aeb57b](https://github.com/nextcli-dev/nextcli/commit/3aeb57baf8d8e410d1289fcc12884432f5107205))
+
+
+### Bug Fixes
+
+* **cli:** let only this machine connect to cn serve by default ([#325](https://github.com/nextcli-dev/nextcli/issues/325)) ([d881bd3](https://github.com/nextcli-dev/nextcli/commit/d881bd36849f159810c947c0419c706032d4e3b7))
+* **cli:** send the messages queued after a command ([#322](https://github.com/nextcli-dev/nextcli/issues/322)) ([2bb9dca](https://github.com/nextcli-dev/nextcli/commit/2bb9dca71bee9c647d85aae8234f0f2d120ce613))
+
 ## [0.24.0](https://github.com/nextcli-dev/nextcli/compare/cli-v0.23.3...cli-v0.24.0) (2026-12-31)
 
 
