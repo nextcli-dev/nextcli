@@ -21,16 +21,18 @@ const truncateDescription = (description: string): string => {
 
 interface SlashCommandUIProps {
   assistant?: AssistantConfig;
+  commands?: SlashCommand[];
   filter: string;
   selectedIndex: number;
 }
 
 const SlashCommandUI: React.FC<SlashCommandUIProps> = ({
   assistant,
+  commands,
   filter,
   selectedIndex,
 }) => {
-  const [allCommands, setAllCommands] = useState<SlashCommand[]>(
+  const [loadedCommands, setLoadedCommands] = useState<SlashCommand[]>(
     // Fallback - basic commands without assistant
     [
       { name: "help", description: "Show help message", category: "system" },
@@ -44,13 +46,14 @@ const SlashCommandUI: React.FC<SlashCommandUIProps> = ({
   );
 
   useEffect(() => {
+    if (commands) return;
     let stale = false;
 
     const loadCommands = async () => {
       if (assistant) {
-        const commands = await getAllSlashCommands(assistant);
+        const fetched = await getAllSlashCommands(assistant);
         if (!stale) {
-          setAllCommands(commands);
+          setLoadedCommands(fetched);
         }
       }
     };
@@ -60,7 +63,9 @@ const SlashCommandUI: React.FC<SlashCommandUIProps> = ({
     return () => {
       stale = true;
     };
-  }, [assistant?.prompts, assistant?.rules]);
+  }, [commands, assistant?.prompts, assistant?.rules]);
+
+  const allCommands = commands ?? loadedCommands;
 
   // Filter commands based on the current filter
   const filteredCommands = allCommands

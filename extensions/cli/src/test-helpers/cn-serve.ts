@@ -94,6 +94,7 @@ export async function startServe(context: CLITestContext, args: string[] = []) {
   };
 
   return {
+    base,
     post,
     getState,
     waitForState,

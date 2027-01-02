@@ -17,12 +17,14 @@ interface ControlKeysOptions {
   exit: () => void;
   showSlashCommands: boolean;
   showFileSearch: boolean;
-  cycleModes: () => Promise<PermissionMode>;
+  cycleModes?: () => Promise<PermissionMode>;
   clearInput?: () => void;
   textBuffer?: TextBuffer;
   onTextBufferUpdate?: () => void;
   /** Ctrl+L: clear the screen and print the history again */
   onRefreshScreen?: () => void;
+  enableClipboardPaste?: boolean;
+  enableBackgroundSignal?: boolean;
 }
 
 export function handleControlKeys(options: ControlKeysOptions): boolean {
@@ -37,6 +39,8 @@ export function handleControlKeys(options: ControlKeysOptions): boolean {
     textBuffer,
     onRefreshScreen,
     onTextBufferUpdate,
+    enableClipboardPaste = true,
+    enableBackgroundSignal = true,
   } = options;
 
   // Handle Ctrl+C with two-stage exit, Ctrl+D immediately exits
@@ -52,7 +56,7 @@ export function handleControlKeys(options: ControlKeysOptions): boolean {
 
   // Handle Ctrl+V for clipboard paste (including images)
   // Note: Cmd+V often doesn't work for image pasting as terminals don't send the key event
-  if (key.ctrl && input === "v" && textBuffer) {
+  if (enableClipboardPaste && key.ctrl && input === "v" && textBuffer) {
     logger.debug("Handling Ctrl+V clipboard paste");
 
     // Check clipboard for images immediately on paste event
@@ -94,13 +98,19 @@ export function handleControlKeys(options: ControlKeysOptions): boolean {
   }
 
   // Handle Ctrl+B to send current tool execution to background
-  if (key.ctrl && input === "b") {
+  if (enableBackgroundSignal && key.ctrl && input === "b") {
     backgroundSignalManager.signalBackground();
     return true;
   }
 
   // Handle Shift+Tab to cycle through modes
-  if (key.tab && key.shift && !showSlashCommands && !showFileSearch) {
+  if (
+    cycleModes &&
+    key.tab &&
+    key.shift &&
+    !showSlashCommands &&
+    !showFileSearch
+  ) {
     cycleModes().catch((error) => {
       logger.error("Failed to cycle modes:", error);
     });

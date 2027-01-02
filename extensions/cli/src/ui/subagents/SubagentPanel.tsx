@@ -59,12 +59,18 @@ function SubagentRow({ subagent, request }: Row) {
   );
 }
 
+interface SubagentPanelViewProps extends SubagentPanelProps {
+  subagents: readonly BackgroundSubagentView[];
+}
+
 /**
  * The background subagents above the input, while any runs or its report
  * waits. The ones that need an approval come first.
  */
-export function SubagentPanel({ permissionRequests }: SubagentPanelProps) {
-  const subagents = useBackgroundSubagents();
+export function SubagentPanelView({
+  subagents,
+  permissionRequests,
+}: SubagentPanelViewProps) {
   if (subagents.length === 0) {
     return null;
   }
@@ -101,5 +107,15 @@ export function SubagentPanel({ permissionRequests }: SubagentPanelProps) {
       ))}
       {hidden > 0 && <Text color="dim"> +{hidden} more in /jobs</Text>}
     </Box>
+  );
+}
+
+export function SubagentPanel({ permissionRequests }: SubagentPanelProps) {
+  const subagents = useBackgroundSubagents();
+  return (
+    <SubagentPanelView
+      subagents={subagents}
+      permissionRequests={permissionRequests}
+    />
   );
 }

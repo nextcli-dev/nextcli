@@ -268,6 +268,8 @@ Entries in `session.history` are `ChatHistoryItem` objects identified by `messag
 
 ### Client Implementation
 
+- **Attach HTTP client**: [`src/attach/serveClient.ts`](../src/attach/serveClient.ts) — URL validation and typed wrappers for all serve endpoints
+- **Attach TUI**: [`src/ui/attach/AttachChat.tsx`](../src/ui/attach/AttachChat.tsx), [`src/ui/attach/useAttachChat.ts`](../src/ui/attach/useAttachChat.ts) — polling interactive client for `cn attach`
 - **Legacy remote chat helpers**: [`src/ui/hooks/useChat.remote.helpers.ts`](../src/ui/hooks/useChat.remote.helpers.ts) — state polling and history refresh
 
 ### Type Definitions

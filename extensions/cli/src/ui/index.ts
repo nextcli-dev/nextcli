@@ -1,16 +1,20 @@
 import { render, RenderOptions } from "ink";
 import React from "react";
 
+import type { ServeClient } from "../attach/serveClient.js";
 import { keepPreparationsAcrossTurns } from "../checkpoint/preparation.js";
 import { enableSigintHandler, setTUIUnmount } from "../index.js";
 import { PermissionMode } from "../permissions/types.js";
 import { initializeServices } from "../services/index.js";
 import { ServiceContainerProvider } from "../services/ServiceContainerContext.js";
+import type { ServeSnapshot } from "../session.js";
 import { keepSubagentsAcrossRuns } from "../subagent/background.js";
 import { isHeadlessMode, isTTYless } from "../util/cli.js";
+import { gracefulExit } from "../util/exit.js";
 import { logger } from "../util/logger.js";
 
 import { AppRoot } from "./AppRoot.js";
+import { AttachChat } from "./attach/AttachChat.js";
 
 export { MarkdownRenderer } from "./MarkdownRenderer.js";
 
@@ -125,6 +129,69 @@ export async function startTUIChat(
   setTUIUnmount(unmount);
 
   // Enable the two-stage SIGINT handler for TUI mode
+  enableSigintHandler();
+
+  return { unmount };
+}
+
+export interface StartAttachTUIChatOptions {
+  client: ServeClient;
+  initialState?: ServeSnapshot;
+  initialPrompt?: string;
+  customStdin?: NodeJS.ReadStream;
+}
+
+export async function startAttachTUIChat(options: StartAttachTUIChatOptions) {
+  const { client, initialState, initialPrompt, customStdin } = options;
+
+  if (isTTYless() && !customStdin) {
+    throw new Error(
+      "Cannot start cn attach in a TTY-less environment. No TTY available for interactive mode.",
+    );
+  }
+
+  const stdinToUse = customStdin || process.stdin;
+
+  if (
+    stdinToUse.isTTY &&
+    typeof (stdinToUse as any).setRawMode === "function"
+  ) {
+    try {
+      (stdinToUse as any).setRawMode(true);
+      (stdinToUse as any).setRawMode(false);
+      logger.debug("Raw mode test passed for cn attach");
+    } catch {
+      throw new Error(
+        "Terminal does not support raw mode required for interactive UI.",
+      );
+    }
+  } else if (!customStdin) {
+    logger.warn("stdin is not a TTY or does not support setRawMode");
+  }
+
+  const renderOptions: RenderOptions = {
+    exitOnCtrlC: false,
+    stdin: stdinToUse,
+    stdout: process.stdout,
+    stderr: process.stderr,
+  };
+
+  const unmountRef: { current?: () => void } = {};
+  const { unmount } = render(
+    React.createElement(AttachChat, {
+      client,
+      initialState,
+      initialPrompt,
+      onExit: () => {
+        unmountRef.current?.();
+        void gracefulExit(0);
+      },
+    }),
+    renderOptions,
+  );
+  unmountRef.current = unmount;
+
+  setTUIUnmount(unmount);
   enableSigintHandler();
 
   return { unmount };

@@ -5,6 +5,8 @@ import "./init.js";
 
 import { Command } from "commander";
 
+import { DEFAULT_SERVE_URL } from "./attach/serveClient.js";
+import { attach } from "./commands/attach.js";
 import { chat } from "./commands/chat.js";
 import { checks } from "./commands/checks.js";
 import { cleanupCommand } from "./commands/cleanup.js";
@@ -474,6 +476,19 @@ program
     // Merge parent options with subcommand options
     const mergedOptions = mergeParentOptions(program, options);
     await serve(prompt, mergedOptions);
+  });
+
+// Attach subcommand
+program
+  .command("attach [prompt]")
+  .description("Attach interactive terminal UI to a running cn serve session")
+  .option(
+    "--url <url>",
+    `URL of the running cn serve server (default: ${DEFAULT_SERVE_URL})`,
+    DEFAULT_SERVE_URL,
+  )
+  .action(async (prompt, options) => {
+    await attach(prompt, options);
   });
 
 // Checks subcommand
