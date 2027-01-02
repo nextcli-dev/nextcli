@@ -182,14 +182,15 @@ describe("a VS Code turn over the threshold", () => {
   });
 
   it("counts the next message from the provider's count of the last request", async () => {
-    // The first request measures 6,000 and the provider counts 11,000, over
-    // 1.5 times as many, so a scaled estimate under-counts. The next one
-    // measures 9,500: 11,000 + 3,500 x 1.5 = 16,250 from the anchor, past
-    // waitAt (16,200); 9,500 x 1.5 = 14,250 without it, under the threshold.
+    // The first request measures 4,500 and the provider counts 10,000, over
+    // twice as many (the most an estimate is scaled by), and under prepareAt
+    // (10,080). The next one measures 7,700: 10,000 + 3,200 x 2 = 16,400 from
+    // the anchor, past waitAt (16,200); 7,700 x 2 = 15,400 without it, which
+    // goes out as it is.
     const turn = setup({
       compaction: "checkpoint",
-      sizes: [6_000, 9_500, 4_000],
-      promptTokens: 11_000,
+      sizes: [4_500, 7_700, 4_000],
+      promptTokens: 10_000,
     });
     // The answer streams into the empty assistant message the turn added
     await turn.send();
