@@ -391,13 +391,13 @@ export function useAttachChat({
       if (!trimmed) return false;
       if (trimmed === "/jobs") {
         onShowJobs();
-        return true;
+        return "keep";
       }
       if (trimmed === "/diff") {
         try {
           const { diff } = await client.getDiff();
           if (mountedRef.current) onShowDiff(diff);
-          return true;
+          return "keep";
         } catch (error) {
           if (mountedRef.current) onShowStatusMessage(formatError(error));
           return false;
@@ -405,7 +405,7 @@ export function useAttachChat({
       }
       if (trimmed === "/exit") {
         await handleUserMessage(trimmed);
-        return true;
+        return "keep";
       }
       const command = /^\/(\S+)/.exec(trimmed)?.[1];
       if (command && Object.hasOwn(attachCommands, command)) {
@@ -413,7 +413,7 @@ export function useAttachChat({
           command,
           trimmed.slice(command.length + 1).trim() || undefined,
         );
-        return true;
+        return "close";
       }
       try {
         await client.editMessage(
@@ -423,7 +423,7 @@ export function useAttachChat({
           trimmed.startsWith("!") && !!trimmed.slice(1).trim(),
         );
         await pollNow();
-        return true;
+        return "close";
       } catch (error) {
         if (mountedRef.current) {
           onShowStatusMessage(`Failed to edit message: ${formatError(error)}`);

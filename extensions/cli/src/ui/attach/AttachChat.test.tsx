@@ -219,8 +219,14 @@ async function startMockServe(
         return;
       }
       if (req.method === "GET" && req.url?.startsWith("/files")) {
+        const query = new URL(req.url, "http://attach.test").searchParams.get(
+          "q",
+        );
         send(200, {
-          files: [{ path: "src/app.ts", displayName: "src/app.ts" }],
+          files:
+            query && "my notes.txt".includes(query)
+              ? [{ path: "my notes.txt", displayName: "my notes.txt" }]
+              : [{ path: "src/app.ts", displayName: "src/app.ts" }],
         });
         return;
       }
@@ -902,6 +908,18 @@ describe("AttachChat", () => {
     await until(() =>
       expect(mock.messages).toEqual(["shell:!ls", "@src/app.ts"]),
     );
+
+    await press("@my");
+    await shows("my notes.txt");
+    await press(ENTER);
+    await press(ENTER);
+    await until(() =>
+      expect(mock.messages).toEqual([
+        "shell:!ls",
+        "@src/app.ts",
+        '@"my notes.txt"',
+      ]),
+    );
   });
 
   it("edits an earlier message on the server", async () => {
@@ -934,6 +952,37 @@ describe("AttachChat", () => {
     await until(() =>
       expect(mock.messages).toEqual(["edit:0:Original question edited"]),
     );
+  });
+
+  it("opens /diff from the edit box", async () => {
+    mock.state = makeSnapshot({
+      session: {
+        ...makeSnapshot().session,
+        history: [
+          {
+            message: { role: "user", content: "Original question" },
+            contextItems: [],
+          },
+        ],
+      },
+    });
+    app = render(
+      <AttachChat client={createServeClient(mock.url)} pollIntervalMs={20} />,
+    );
+    await shows("Original question");
+    await settled();
+    const firstEscape = once(escapeEvents, "user-escape");
+    app!.stdin.write(ESCAPE);
+    await firstEscape;
+    const secondEscape = once(escapeEvents, "user-escape");
+    app!.stdin.write(ESCAPE);
+    await secondEscape;
+    await shows("Edit Message (Rewind Conversation)");
+    await press(ENTER);
+    await press("\u0015");
+    await press("/diff");
+    await press(ENTER);
+    await shows("Git Diff");
   });
 
   it("keeps the editor open when the server rejects an edit", async () => {

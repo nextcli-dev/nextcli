@@ -131,9 +131,11 @@ const AttachActiveScreen: React.FC<AttachActiveScreenProps> = ({
       <EditMessageSelector
         chatHistory={history}
         onEdit={(messageIndex, newContent) => {
-          void chat.handleEditMessage(messageIndex, newContent).then((ok) => {
-            if (ok) onCloseScreen();
-          });
+          void chat
+            .handleEditMessage(messageIndex, newContent)
+            .then((result) => {
+              if (result === "close") onCloseScreen();
+            });
         }}
         onExit={onCloseScreen}
         canRestore={(index) =>

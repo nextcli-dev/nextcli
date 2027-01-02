@@ -481,7 +481,7 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
     if (!isLoopback(server.address() as AddressInfo)) {
       console.log(
         chalk.yellow(
-          "Warning: there is no authentication. Anyone who can reach this address can give the agent tasks, approve its tool calls and save allow rules in ~/.continue/permissions.yaml for future sessions. They can also switch modes and configurations, resume chats and restore files.",
+          "Warning: there is no authentication. Anyone who can reach this address can give the agent tasks, approve its tool calls and save allow rules in ~/.continue/permissions.yaml for future sessions. They can also switch modes and configurations, resume chats, restore files, read workspace files named in @ mentions, and run ! shell commands on the host.",
         ),
       );
     }

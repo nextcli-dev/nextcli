@@ -75,7 +75,8 @@ export function serverTurns(state: ServerState) {
         break;
       }
 
-      reportsHeld = false;
+      // A shell line is not a model turn, so a pause still holds reports.
+      if (!queuedMessage?.shell) reportsHeld = false;
       state.isProcessing = true;
       state.lastActivity = Date.now();
       processedMessage = true;

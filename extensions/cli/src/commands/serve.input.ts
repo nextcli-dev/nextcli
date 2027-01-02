@@ -4,6 +4,7 @@ import path from "node:path";
 import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import type { Express, Request, Response } from "express";
 
+import { attachCommands } from "../attach/commands.js";
 import { checkToolPermission } from "../permissions/permissionChecker.js";
 import { services } from "../services/index.js";
 import { isPersonsMessage } from "../stream/hostMessages.js";
@@ -197,9 +198,8 @@ export function shellRefusal(
   if (state.readonly || permissions.readonly) {
     return "Shell mode is off on a read-only server.";
   }
-  const command = message.trimStart().slice(1).trim();
   if (
-    checkToolPermission({ name: "Bash", arguments: { command } }, permissions)
+    checkToolPermission({ name: "Bash", arguments: {} }, permissions)
       .permission === "exclude"
   ) {
     return "Shell mode is off: Bash is excluded.";
@@ -261,7 +261,8 @@ export async function editServeMessage(
     shell?: unknown;
   };
   const trimmed = message.trim();
-  if (trimmed.startsWith("/")) {
+  const slash = /^\/(\S+)/.exec(trimmed)?.[1];
+  if (slash && Object.hasOwn(attachCommands, slash)) {
     throw new Error("Slash commands cannot replace an edited message.");
   }
   const wantsShell = parseShellFlag(shell, trimmed);

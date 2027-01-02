@@ -79,7 +79,9 @@ const HostFileSearchUI: React.FC<
         if (cancelled) return;
         const message =
           caught instanceof Error ? caught.message : String(caught);
-        console.error("Error filtering files:", caught);
+        if (message !== "directory-too-large") {
+          console.error("Error filtering files:", caught);
+        }
         setError(message);
         setFiles([]);
         onFilesUpdated?.([]);

@@ -138,6 +138,22 @@ describe("serve input", () => {
       services.chatHistory.getHistory().map((item) => item.message.content),
     ).toEqual(["sys", "first", "ok"]);
     expect(messageQueue.getNextMessage()?.message).toBe("edited");
+
+    await services.chatHistory.initialize(createSession(history), false);
+    await expect(
+      editServeMessage(
+        { fromIndex: 2, message: "/var/log/app.log shows errors" },
+        { readonly: false } as never,
+      ),
+    ).resolves.toEqual({ queued: true, position: 1 });
+    expect(messageQueue.getNextMessage()?.message).toBe(
+      "/var/log/app.log shows errors",
+    );
+    await expect(
+      editServeMessage({ fromIndex: 2, message: "/clear" }, {
+        readonly: false,
+      } as never),
+    ).rejects.toThrow(/Slash commands/);
   });
 
   it("refuses a read-only ! edit before rewinding history", async () => {

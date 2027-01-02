@@ -477,7 +477,7 @@ const UserInput: React.FC<UserInputProps> = ({
 
       // Replace the partial file reference with the full file path
       const mention = /\s/.test(filePath)
-        ? `@"${filePath.replaceAll('"', '\\"')}"`
+        ? `"${filePath.replaceAll('"', '\\"')}"`
         : filePath;
       const newText = beforeAt + "@" + mention + " " + afterCursor;
       const newCursorPos = firstAtIndex + 1 + mention.length + 1;
