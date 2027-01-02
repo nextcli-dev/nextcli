@@ -4,12 +4,21 @@ import type { AddressInfo } from "net";
 import { normalizeQuestionArgs } from "@nextcli/ask-question";
 import { render } from "ink-testing-library";
 import React from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 
 import { createServeClient } from "../../attach/serveClient.js";
 import type { ServeSnapshot } from "../../session.js";
 import { BackgroundSubagentState } from "../../subagent/background.js";
 import { settled } from "../../test-helpers/settled.js";
+import { renderInTty } from "../../test-helpers/ttyRender.js";
 
 import { AttachChat } from "./AttachChat.js";
 
@@ -47,6 +56,8 @@ interface MockServe {
   answers: unknown[];
   restores: unknown[];
   acceptsQuestions: boolean;
+  /** Refuses the answers, and keeps the question pending */
+  questionError?: ErrorResponse;
   permissions: Array<Record<string, unknown>>;
   pauses: number;
   stoppedSubagents: string[];
@@ -150,6 +161,10 @@ async function startMockServe(
       }
       if (req.method === "POST" && req.url === "/question") {
         mock.answers.push(body);
+        if (mock.questionError) {
+          refuse(mock.questionError);
+          return;
+        }
         mock.state.pendingQuestion = null;
         send(200, { success: true });
         return;
@@ -744,6 +759,75 @@ describe("AttachChat", () => {
     ]);
     expect(mock.messages).toEqual([]);
   });
+
+  it("asks the question again when the answer didn't reach the server", async () => {
+    mock.questionError = { status: 503, error: "server restarting" };
+    mock.state.pendingQuestion = {
+      requestId: "quiz-1",
+      set: normalizeQuestionArgs({
+        questions: [{ question: "Pick a color", options: ["Blue", "Red"] }],
+      }),
+    };
+    app = render(
+      <AttachChat client={createServeClient(mock.url)} pollIntervalMs={20} />,
+    );
+    await shows("Pick a color");
+    await press(ENTER);
+    await shows("server restarting", "Pick a color", "Blue", "Red");
+    expect(mock.answers).toHaveLength(1);
+
+    mock.questionError = undefined;
+    await press(ENTER);
+    await shows("Ask anything");
+    expect(mock.answers).toHaveLength(2);
+    expect(mock.answers[1]).toEqual(mock.answers[0]);
+  });
+
+  it.each([
+    { change: "an undone turn", sessionId: "sess-1", left: 2 },
+    { change: "another session", sessionId: "sess-2", left: 4 },
+  ])(
+    "clears the screen and prints the chat again after $change",
+    async (to) => {
+      const chat = (...texts: string[]) =>
+        texts.map((content) => ({
+          message: { role: "user" as const, content },
+          contextItems: [],
+        }));
+      const history = chat(
+        "first ask",
+        "second ask",
+        "third ask",
+        "fourth ask",
+      );
+      mock.state.session.history = history;
+      const { stdout, unmount } = renderInTty(
+        <AttachChat client={createServeClient(mock.url)} pollIntervalMs={20} />,
+      );
+      onTestFinished(() => unmount());
+      await until(() => expect(stdout.outputSince()).toContain("fourth ask"));
+      const mark = stdout.writes.length;
+
+      mock.state = {
+        ...mock.state,
+        session: {
+          ...mock.state.session,
+          sessionId: to.sessionId,
+          history: history.slice(0, to.left),
+        },
+      };
+
+      // The old chat goes from the scrollback too
+      await until(() => {
+        const after = stdout.outputSince(mark);
+        const cleared = after.split("\u001b[3J").at(1);
+        expect(cleared).toContain("first ask");
+      });
+      expect(stdout.outputSince(mark).includes("fourth ask")).toBe(
+        to.left === 4,
+      );
+    },
+  );
 
   it("shows serve's restore preview, supports cancel, then sends only its confirmation ID and mode", async () => {
     mock.state.undo = { choices: [{ id: "choice-1", fromIndex: 0 }] };
