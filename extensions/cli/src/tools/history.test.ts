@@ -6,7 +6,7 @@ import { syncJournal } from "@nextcli/context/archive";
 import { SqliteDatabase, sqliteHasFts5 } from "@nextcli/context/sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { resetCompactionMode } from "../checkpoint/mode.js";
+import { CompactionMode, resetCompactionMode } from "../checkpoint/mode.js";
 import {
   getAutoModePolicies,
   getDefaultToolPolicies,
@@ -20,6 +20,7 @@ import {
   startNewSession,
   updateSessionHistory,
 } from "../session.js";
+import { useCompactionMode } from "../test-helpers/compaction-mode.js";
 
 import { readHistoryTool, searchHistoryTool } from "./history.js";
 import { Tool } from "./types.js";
@@ -364,13 +365,25 @@ describe("SearchHistory and ReadHistory permissions", () => {
     ).toBe("ask");
   });
 
-  it("are not offered where nobody is present", () => {
-    expect(
-      permission("SearchHistory", { query: "x" }, getDefaultToolPolicies(true)),
-    ).toBe("exclude");
-    expect(
-      permission("ReadHistory", { from: 0, to: 1 }, getPlanModePolicies(true)),
-    ).toBe("exclude");
+  describe("with legacy compaction", () => {
+    useCompactionMode(CompactionMode.Legacy);
+
+    it("are not offered where nobody is present", () => {
+      expect(
+        permission(
+          "SearchHistory",
+          { query: "x" },
+          getDefaultToolPolicies(true),
+        ),
+      ).toBe("exclude");
+      expect(
+        permission(
+          "ReadHistory",
+          { from: 0, to: 1 },
+          getPlanModePolicies(true),
+        ),
+      ).toBe("exclude");
+    });
   });
 });
 
@@ -526,6 +539,8 @@ describe("SearchHistory and ReadHistory with checkpoint compaction", () => {
   });
 
   it("stay closed to headless runs in legacy mode", () => {
+    process.env.NEXTCLI_COMPACTION = "legacy";
+    resetCompactionMode();
     expect(
       permission("SearchHistory", { query: "x" }, getDefaultToolPolicies(true)),
     ).toBe("exclude");

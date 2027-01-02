@@ -3,13 +3,14 @@ import { ModelConfig } from "@nextcli/config-yaml";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { resetCompactionMode } from "../checkpoint/mode.js";
+import { CompactionMode, resetCompactionMode } from "../checkpoint/mode.js";
 import { compactChatHistory } from "../compaction.js";
 import { convertToUnifiedHistory } from "../conversion/messageConversion.js";
 import { ChatHistoryService } from "../services/ChatHistoryService.js";
 import { updateSessionHistory } from "../session.js";
 import { stopSubagents, takeReports } from "../subagent/background.js";
 import { startTestSubagent } from "../test-helpers/backgroundSubagent.js";
+import { useCompactionMode } from "../test-helpers/compaction-mode.js";
 import { ToolCall } from "../tools/index.js";
 
 import {
@@ -93,6 +94,8 @@ vi.mock("../util/logger.js", () => ({
 }));
 
 describe("compaction helpers", () => {
+  useCompactionMode(CompactionMode.Legacy);
+
   const longHistory = convertToUnifiedHistory([
     { role: "user", content: "Review the change" },
     { role: "user", content: LONG },

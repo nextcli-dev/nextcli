@@ -102,7 +102,10 @@ describe("E2E: checkpoint compaction", () => {
     }
   }
 
-  async function run(extraArgs: string[] = []) {
+  async function run(
+    extraArgs: string[] = [],
+    env: Record<string, string> = {},
+  ) {
     const traceDir = path.join(context.testDir, "traces");
     const result = await runCLI(context, {
       args: [
@@ -115,9 +118,9 @@ describe("E2E: checkpoint compaction", () => {
       ],
       timeout: 60000,
       env: {
-        NEXTCLI_COMPACTION: "checkpoint",
         NEXTCLI_TRACE: "basic",
         NEXTCLI_TRACE_DIR: traceDir,
+        ...env,
       },
     });
     const [file] = (await fs.readdir(traceDir)).filter((name) =>
@@ -424,6 +427,39 @@ describe("E2E: checkpoint compaction", () => {
     70000,
   );
 
+  it("replaces the whole conversation with one summary when NEXTCLI_COMPACTION is legacy", async () => {
+    mockServer = await setupMockLLMTest(context, {
+      customHandler: (req, res) => {
+        let body = "";
+        req.on("data", (data) => (body += data));
+        req.on("end", () => {
+          const { messages } = JSON.parse(body) as { messages: Message[] };
+          requests.push(messages);
+          const reads = messages.filter((m) => m.role === "tool").length;
+          if (/concise summary/.test(String(messages.at(-1)?.content))) {
+            sse(res, { content: "LEGACY_SUMMARY" }, 0);
+          } else if (text(messages).includes("LEGACY_SUMMARY")) {
+            sse(res, { content: "All logs read. DONE" }, 0);
+          } else {
+            sse(res, readCall(reads + 1, `${"abc"[reads]}.log`), 0);
+          }
+        });
+      },
+    });
+    await smallWindow();
+
+    const { result, events } = await run([], { NEXTCLI_COMPACTION: "legacy" });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("DONE");
+    const compactions = events.filter((e) => e.name === "context.compaction");
+    expect(compactions.map((e) => [e.attrs.mode, e.attrs.outcome])).toEqual([
+      ["legacy", "compacted"],
+    ]);
+    // Nothing is kept as it was beside the summary
+    expect(text(requests.at(-1)!)).not.toContain("_LOG_START");
+  }, 70000);
+
   it("folds a large last answer once the next message of a resumed headless run is sent", async () => {
     let step = 0;
     mockServer = await setupMockLLMTest(context, {
@@ -460,7 +496,6 @@ describe("E2E: checkpoint compaction", () => {
         args: ["-p", "--auto", "--config", context.configPath, ...args],
         timeout: 60000,
         env: {
-          NEXTCLI_COMPACTION: "checkpoint",
           NEXTCLI_TRACE: "basic",
           NEXTCLI_TRACE_DIR: traceDir,
         },

@@ -286,7 +286,7 @@ describe("checkpoint compaction in the agent loop", () => {
     });
 
     it("never compacts in legacy mode: the provider's error ends the run", async () => {
-      delete process.env.NEXTCLI_COMPACTION;
+      process.env.NEXTCLI_COMPACTION = "legacy";
       resetCompactionMode();
       tooLong();
 

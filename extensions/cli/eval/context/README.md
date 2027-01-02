@@ -1,6 +1,6 @@
 # Context eval
 
-A hand-run harness that measures how `cn` copes with long agent tasks when its context fills up and compaction runs. It exists to give the current compaction ("legacy") a baseline, and to compare it with a new strategy later.
+A hand-run harness that measures how `cn` copes with long agent tasks when its context fills up and compaction runs. It compares the two compactions: "legacy", one summary of everything, and "checkpoint", the default since it was measured against legacy here.
 
 It is not part of CI and not in the npm package (`package.json` `files` lists only `dist`). Nothing here runs unless you start it.
 

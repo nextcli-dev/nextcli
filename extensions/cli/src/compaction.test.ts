@@ -3,6 +3,7 @@ import { ModelConfig } from "@nextcli/config-yaml";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { CompactionMode } from "./checkpoint/mode.js";
 import {
   compactChatHistory,
   findCompactionIndex,
@@ -14,6 +15,7 @@ import { convertToUnifiedHistory } from "./conversion/messageConversion.js";
 import { PRUNED_HISTORY_NOTE_PREFIX } from "./fitHistory.js";
 import { AgentLoopBudget } from "./stream/agentLoopLimits.js";
 import { streamChatResponse } from "./stream/streamChatResponse.js";
+import { useCompactionMode } from "./test-helpers/compaction-mode.js";
 
 // Mock the streamChatResponse function
 vi.mock("./stream/streamChatResponse.js", () => ({
@@ -37,6 +39,8 @@ vi.mock("./services/index.js", () => ({
 }));
 
 describe("compaction", () => {
+  useCompactionMode(CompactionMode.Legacy);
+
   const mockModel: ModelConfig = {
     name: "test-model",
     provider: "test",

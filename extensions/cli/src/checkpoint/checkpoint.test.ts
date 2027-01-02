@@ -189,13 +189,14 @@ function sent(llmApi: BaseLlmApi): StreamBody[] {
 const text = (body: StreamBody) => JSON.stringify(body.messages);
 
 describe("parseCompactionMode", () => {
-  it("reads checkpoint and legacy, in any case, and takes anything else as legacy", () => {
+  it("reads checkpoint and legacy, in any case, and takes anything else as checkpoint, the default", () => {
     expect(parseCompactionMode("checkpoint")).toBe(CompactionMode.Checkpoint);
     expect(parseCompactionMode(" Checkpoint ")).toBe(CompactionMode.Checkpoint);
     expect(parseCompactionMode("legacy")).toBe(CompactionMode.Legacy);
-    expect(parseCompactionMode(undefined)).toBe(CompactionMode.Legacy);
-    expect(parseCompactionMode("")).toBe(CompactionMode.Legacy);
-    expect(parseCompactionMode("checkpoints")).toBe(CompactionMode.Legacy);
+    expect(parseCompactionMode(" Legacy ")).toBe(CompactionMode.Legacy);
+    expect(parseCompactionMode(undefined)).toBe(CompactionMode.Checkpoint);
+    expect(parseCompactionMode("")).toBe(CompactionMode.Checkpoint);
+    expect(parseCompactionMode("checkpoints")).toBe(CompactionMode.Checkpoint);
   });
 });
 

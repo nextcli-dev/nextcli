@@ -1,7 +1,9 @@
 import type { ChatHistoryItem } from "@nextcli/chat-contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { CompactionMode } from "../checkpoint/mode.js";
 import { convertToUnifiedHistory } from "../conversion/messageConversion.js";
+import { useCompactionMode } from "../test-helpers/compaction-mode.js";
 
 import { handleAutoCompaction } from "./streamChatResponse.autoCompaction.js";
 
@@ -72,6 +74,8 @@ vi.mock("os", async (importOriginal) => {
 });
 
 describe("handleAutoCompaction", () => {
+  useCompactionMode(CompactionMode.Legacy);
+
   const mockModel = {
     provider: "openai",
     name: "gpt-4",

@@ -118,9 +118,7 @@ For a remote MCP server that requires OAuth, `cn` opens your browser to sign in 
 
 ## Compaction
 
-When the conversation nears the model's context window, `cn` compacts it. By default one summary replaces the whole conversation.
-
-Set `NEXTCLI_COMPACTION=checkpoint` to try checkpoint compaction instead. It is experimental:
+When the conversation nears the model's context window, `cn` compacts it: a summary, called a checkpoint, replaces the older messages.
 
 - It counts in the provider's tokens: the last request's measured prompt tokens plus an estimate of what was added since. `cn`'s own estimate can run well under the provider's count (Claude counts some data files at nearly twice it), so the added part is scaled by the highest ratio between the two that the conversation has measured with the same model, system prompt and tools, at most 2×. A request, and a summary request, is also fit to the window by the provider's count, not `cn`'s.
 - It summarizes only the older messages and keeps the newest ones, about a fifth of the threshold, exactly as they were. The summary request is the conversation's own earlier request plus an instruction, so the provider reads it from its prompt cache.
@@ -134,7 +132,7 @@ Set `NEXTCLI_COMPACTION=checkpoint` to try checkpoint compaction instead. It is 
 - If the provider still rejects a request as too long, `cn` compacts once and sends the request again.
 - `cn -p` runs also get `SearchHistory` and `ReadHistory`, so the agent can read folded messages back. With nobody present they read only this session.
 
-`NEXTCLI_COMPACTION` is read when `cn` starts. `legacy`, or no value, keeps the default.
+Set `NEXTCLI_COMPACTION=legacy` to go back to the earlier compaction, where one summary replaces the whole conversation and you wait for it each time. `cn -p` runs then get no `SearchHistory` or `ReadHistory`. The variable is read when `cn` starts; `checkpoint`, or no value, keeps the default.
 
 ## Logs and traces
 

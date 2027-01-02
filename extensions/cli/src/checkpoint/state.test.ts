@@ -90,6 +90,8 @@ describe("a run's checkpoint state", () => {
   };
 
   it("is none in legacy mode", () => {
+    process.env.NEXTCLI_COMPACTION = "legacy";
+    resetCompactionMode();
     expect(startCheckpointRun(true)).toBeUndefined();
     expect(startCheckpointRun(false)).toBeUndefined();
   });

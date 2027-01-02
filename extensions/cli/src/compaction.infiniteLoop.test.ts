@@ -2,9 +2,11 @@ import { ModelConfig } from "@nextcli/config-yaml";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { CompactionMode } from "./checkpoint/mode.js";
 import { compactChatHistory } from "./compaction.js";
 import { convertToUnifiedHistory } from "./conversion/messageConversion.js";
 import { streamChatResponse } from "./stream/streamChatResponse.js";
+import { useCompactionMode } from "./test-helpers/compaction-mode.js";
 
 // Mock the dependencies
 vi.mock("./stream/streamChatResponse.js", () => ({
@@ -46,6 +48,8 @@ vi.mock("./util/tokenizer.js", () => {
 });
 
 describe("compaction infinite loop prevention", () => {
+  useCompactionMode(CompactionMode.Legacy);
+
   const mockModel: ModelConfig = {
     name: "test-model",
     provider: "test",
