@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as compaction from "../compaction.js";
+import { historyManager } from "../historyManager.js";
 import { services } from "../services/index.js";
 import { createSession } from "../session.js";
 import { messageQueue } from "../stream/messageQueue.js";
@@ -247,6 +248,34 @@ describe("serve restore choices", () => {
     expect(await previewUndo(latest())).toMatchObject({
       plan: { delete: ["late.txt"] },
     });
+  });
+
+  it.each([
+    { command: "clear", arg: "" },
+    { command: "resume", arg: "another-chat" },
+  ])("has nothing to redo in the chat after /$command", async (next) => {
+    historyManager.save({
+      sessionId: "another-chat",
+      title: "Another chat",
+      workspaceDirectory: process.cwd(),
+      history: [
+        { message: { role: "user", content: "Another" }, contextItems: [] },
+      ],
+    });
+    await edit();
+    const preview = await previewUndo(latest());
+    await undo({ id: preview.id, mode: "code-and-conversation" });
+    const { redoId } = getUndoState();
+    expect(redoId).toBeTruthy();
+
+    await runServeCommand(
+      { session: createSession() } as helpers.ServerState,
+      next,
+    );
+
+    expect(getUndoState().redoId).toBeUndefined();
+    await expect(redo({ id: redoId })).rejects.toThrow(/Nothing to redo/);
+    expect(contents()).toBe("original");
   });
 
   it("clears redo after compact so undone turns cannot be spliced onto the summary", async () => {

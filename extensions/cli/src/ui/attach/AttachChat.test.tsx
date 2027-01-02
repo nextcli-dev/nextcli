@@ -36,6 +36,8 @@ interface MockServe {
   failState: boolean;
   /** Leaves GET /state without an answer */
   hangState: boolean;
+  /** Answers the request hangState left, and those after it */
+  releaseState: () => void;
   currentModel: string;
   /** GET /state requests without an answer, and how many the client dropped */
   hungStates: number;
@@ -96,6 +98,7 @@ async function startMockServe(
     failState: false,
     hangState: false,
     hungStates: 0,
+    releaseState: () => {},
     currentModel: "first",
     droppedStates: 0,
     messages: [],
@@ -129,6 +132,10 @@ async function startMockServe(
         mock.acceptsQuestions = req.headers["x-nextcli-questions"] === "1";
         if (mock.hangState) {
           mock.hungStates += 1;
+          mock.releaseState = () => {
+            mock.hangState = false;
+            send(200, mock.state);
+          };
           res.on("close", () => {
             mock.droppedStates += 1;
           });
@@ -646,6 +653,24 @@ describe("AttachChat", () => {
     await press(TAB);
     await press("now");
     await shows("● /diff now");
+  });
+
+  it("sends the first message only after a poll that offers to answer questions", async () => {
+    mock.hangState = true;
+    app = render(
+      <AttachChat
+        client={createServeClient(mock.url)}
+        pollIntervalMs={20}
+        initialPrompt="Fix the tests"
+      />,
+    );
+    await until(() => expect(mock.hungStates).toBe(1));
+    expect(mock.acceptsQuestions).toBe(true);
+    await settled();
+    expect(mock.messages).toEqual([]);
+
+    mock.releaseState();
+    await until(() => expect(mock.messages).toEqual(["Fix the tests"]));
   });
 
   it("opens a menu on the server's current choice", async () => {
