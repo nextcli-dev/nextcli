@@ -546,7 +546,7 @@ export function loadSessionById(sessionId: string): Session | null {
 }
 
 /** A serve session must not change workspaces or silently create a missing chat. */
-export function resumeWorkspaceSession(sessionId: string): Session {
+export function findWorkspaceSession(sessionId: string): Session {
   const session = isValidSessionId(sessionId) && loadSessionById(sessionId);
   if (
     !session ||
@@ -556,6 +556,11 @@ export function resumeWorkspaceSession(sessionId: string): Session {
   ) {
     throw new Error("Session not found in this workspace.");
   }
+  return session;
+}
+
+export function resumeWorkspaceSession(sessionId: string): Session {
+  const session = findWorkspaceSession(sessionId);
   SessionManager.getInstance().setSession(session);
   return session;
 }

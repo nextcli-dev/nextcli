@@ -9,6 +9,7 @@ import { historyManager } from "../historyManager.js";
 import { serveInfoReport } from "../infoScreen.js";
 import { services } from "../services/index.js";
 import {
+  findWorkspaceSession,
   resumeWorkspaceSession,
   startNewSession,
   updateSessionTitle,
@@ -32,6 +33,8 @@ function workspaceSessions() {
 }
 
 async function switchSession(state: ServerState, id?: string) {
+  // Throws for a chat that can't be resumed, before any work is stopped
+  if (id) findWorkspaceSession(id);
   // Stopped work still charges the old session. clearLastResponseUsage also
   // drops its prepared checkpoint summary and resets the token anchor.
   dropSubagents();

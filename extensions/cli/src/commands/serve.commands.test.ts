@@ -1,12 +1,17 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type { CommandMenu } from "../attach/commands.js";
 import { sessionCheckpointState } from "../checkpoint/state.js";
 import * as compaction from "../compaction.js";
 import { historyManager } from "../historyManager.js";
 import { services } from "../services/index.js";
 import { createSession, getSessionFilePath } from "../session.js";
 import { messageQueue } from "../stream/messageQueue.js";
-import { dropSubagents, subagentsEnded } from "../subagent/background.js";
+import {
+  backgroundSubagents,
+  dropSubagents,
+  subagentsEnded,
+} from "../subagent/background.js";
 import { startTestSubagent } from "../test-helpers/backgroundSubagent.js";
 import * as exit from "../util/exit.js";
 
@@ -170,6 +175,42 @@ describe("serve session commands", () => {
     await expect(
       runServeCommand(state, { command: "resume", arg: "missing-session" }),
     ).rejects.toThrow(/Session not found in this workspace/);
+  });
+
+  it("refuses a chat of another workspace or without messages, and stops no subagent for it", async () => {
+    const state = await setup();
+    const { sessionId } = state.session;
+    const message = { role: "user" as const, content: "Saved" };
+    historyManager.save({
+      sessionId: "other-workspace",
+      title: "Other workspace",
+      workspaceDirectory: "/other/project",
+      history: [{ message, contextItems: [] }],
+    });
+    historyManager.save({
+      sessionId: "no-messages",
+      title: "No messages",
+      workspaceDirectory: process.cwd(),
+      history: [],
+    });
+    const subagent = startTestSubagent();
+
+    const menu = await runServeCommand(state, { command: "resume" });
+    const offered = (menu as CommandMenu).choices.map(({ value }) => value);
+    expect(offered).toContain(sessionId);
+    expect(offered).not.toContain("other-workspace");
+    for (const arg of ["other-workspace", "no-messages"]) {
+      await expect(
+        runServeCommand(state, { command: "resume", arg }),
+      ).rejects.toThrow("Session not found in this workspace.");
+    }
+
+    expect(state.session.sessionId).toBe(sessionId);
+    expect(services.chatHistory.getSessionId()).toBe(sessionId);
+    expect(subagent.controller.signal.aborted).toBe(false);
+    subagent.report("STILL-HERE");
+    await subagentsEnded();
+    expect(backgroundSubagents()).toHaveLength(1);
   });
 
   it("reports on the session without the host's paths, except the working directory", async () => {
