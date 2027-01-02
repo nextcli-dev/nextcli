@@ -102,10 +102,12 @@ export async function runServeCommand(
     case "context":
       return { report: await interactiveContextReport() };
     case "title":
-    case "rename":
-      if (!arg.trim()) throw new Error(`Usage: /${command} <title>`);
-      updateSessionTitle(arg.trim());
-      return { message: `Session title updated to: "${arg.trim()}"` };
+    case "rename": {
+      const title = arg.trim();
+      if (!title) throw new Error(`Usage: /${command} <title>`);
+      updateSessionTitle(title);
+      return { message: `Session title updated to: "${title}"` };
+    }
     case "fork":
       // Like local /fork, but leave the server's clipboard alone.
       return {

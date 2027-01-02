@@ -163,12 +163,8 @@ export async function undo(body: unknown): Promise<string> {
   const state = getUndoState();
   if (state.message) throw new Error(state.message);
   const id = choiceId(body, true);
-  if (
-    !body ||
-    typeof body !== "object" ||
-    !("mode" in body) ||
-    (body.mode !== "code" && body.mode !== "code-and-conversation")
-  ) {
+  const { mode } = body as { mode?: unknown };
+  if (mode !== "code" && mode !== "code-and-conversation") {
     throw new Error("Invalid restore mode.");
   }
   if (!preview || preview.state !== state || preview.id !== id) {
@@ -182,7 +178,7 @@ export async function undo(body: unknown): Promise<string> {
     throw new Error(stale);
   }
   const message = await restore(
-    applyUndo(services.chatHistory.getHistory(), current, body.mode),
+    applyUndo(services.chatHistory.getHistory(), current, mode),
   );
   const unread = backgroundSubagents().length;
   dropSubagents();

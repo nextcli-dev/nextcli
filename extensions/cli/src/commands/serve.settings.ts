@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 
+import type { CommandMenu } from "../attach/commands.js";
 import { env } from "../env.js";
 import type { PermissionMode } from "../permissions/types.js";
 import {
@@ -11,14 +12,8 @@ import {
 
 import type { ExtendedCommandOptions } from "./BaseCommandOptions.js";
 
-interface Choice {
-  label: string;
-  value: string;
-  description?: string;
-  selected?: boolean;
-}
-
-type Result = { message: string } | { title: string; choices: Choice[] };
+type Choice = CommandMenu["choices"][number];
+type Result = { message: string } | CommandMenu;
 
 // The permission service cannot distinguish --readonly from a temporary /plan.
 // Keep the startup options, never command arguments, for config reloads too.
