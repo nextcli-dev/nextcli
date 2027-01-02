@@ -59,6 +59,12 @@ export function getUndoState(): UndoState {
     };
   }
   const history = chatHistory.getState();
+  if (
+    snapshot.getState().canRedo &&
+    !snapshot.matchesRedoHistory(history.history)
+  ) {
+    snapshot.clearRedo();
+  }
   const { canRedo } = snapshot.getState();
   if (cached?.history === history && !!cached.state.redoId === canRedo) {
     return cached.state;
@@ -189,5 +195,11 @@ export async function redo(body: unknown): Promise<string> {
   const state = getUndoState();
   if (state.redoMessage) throw new Error(state.redoMessage);
   if (choiceId(body) !== state.redoId) throw new Error(stale);
+  if (
+    !services.snapshot.matchesRedoHistory(services.chatHistory.getHistory())
+  ) {
+    services.snapshot.clearRedo();
+    throw new Error("Nothing to redo.");
+  }
   return restore(applyRedo(services.chatHistory.getHistory()));
 }

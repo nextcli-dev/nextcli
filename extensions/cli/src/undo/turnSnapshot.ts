@@ -153,7 +153,7 @@ export async function applyUndo(
     mode === "code-and-conversation"
       ? history.slice(plan.fromIndex)
       : undefined;
-  const result = await services.snapshot.undo(plan, removed);
+  const result = await services.snapshot.undo(plan, removed, history);
   const parts = [
     `Restored ${plural(result.restored.length, "file")}`,
     `deleted ${plural(result.deleted.length, "file")}`,
@@ -184,6 +184,10 @@ export async function applyRedo(
 ): Promise<{ history?: ChatHistoryItem[]; message: string }> {
   if (!services.snapshot.isEnabled()) {
     return { message: services.snapshot.offMessage("Redo") };
+  }
+  if (!services.snapshot.matchesRedoHistory(history)) {
+    services.snapshot.clearRedo();
+    return { message: "Nothing to redo." };
   }
   const redone = await services.snapshot.redo();
   if (!redone) return { message: "Nothing to redo." };

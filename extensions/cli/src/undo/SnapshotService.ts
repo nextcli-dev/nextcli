@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import * as path from "path";
 
 import type { ChatHistoryItem } from "@nextcli/chat-contracts";
@@ -39,6 +40,8 @@ interface RedoEntry {
   targets: RestoreTarget[];
   /** Messages the undo removed. */
   removedHistory?: ChatHistoryItem[];
+  /** Conversation that must still be present for /redo. */
+  keptHistory?: ChatHistoryItem[];
 }
 
 export interface OpenTurn {
@@ -269,12 +272,20 @@ export class SnapshotService extends BaseService<SnapshotServiceState> {
   async undo(
     plan: UndoPlan,
     removedHistory?: ChatHistoryItem[],
+    historyAtUndo?: readonly ChatHistoryItem[],
   ): Promise<RestoreResult> {
     const snapshotter = this.requireSnapshotter();
+    const keptHistory = (removed?: ChatHistoryItem[]) => {
+      if (!historyAtUndo) return undefined;
+      return removed
+        ? historyAtUndo.slice(0, historyAtUndo.length - removed.length)
+        : [...historyAtUndo];
+    };
     const pushRedo = (redoTree: string, history?: ChatHistoryItem[]) => {
       this.redoStack.push({
         targets: plan.plan.targets.map((t) => ({ ...t, tree: redoTree })),
         removedHistory: history,
+        keptHistory: keptHistory(history),
       });
       this.setState({ canRedo: true });
     };
@@ -310,6 +321,25 @@ export class SnapshotService extends BaseService<SnapshotServiceState> {
     if (this.redoStack.length === 0) return;
     this.redoStack = [];
     this.setState({ canRedo: false });
+  }
+
+  /** Redo is only safe while the conversation is still the one undo left. */
+  matchesRedoHistory(history: readonly ChatHistoryItem[]): boolean {
+    const entry = this.redoStack.at(-1);
+    if (!entry) return false;
+    const kept = entry.keptHistory;
+    if (!kept) return true;
+    // The terminal UI appends a system notice after undo. Compact replaces
+    // the conversation, so extra non-system messages still refuse redo.
+    if (history.length < kept.length) return false;
+    return (
+      kept.every(
+        (item, i) =>
+          isDeepStrictEqual(item.message, history[i].message) &&
+          item.conversationSummary === history[i].conversationSummary,
+      ) &&
+      history.slice(kept.length).every((item) => item.message.role === "system")
+    );
   }
 
   private turnsFrom(

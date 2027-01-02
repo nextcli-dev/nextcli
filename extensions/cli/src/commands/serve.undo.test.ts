@@ -12,6 +12,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import * as compaction from "../compaction.js";
 import { services } from "../services/index.js";
 import { createSession } from "../session.js";
 import { messageQueue } from "../stream/messageQueue.js";
@@ -24,6 +25,7 @@ import { startTestSubagent } from "../test-helpers/backgroundSubagent.js";
 import { beginTurnSnapshot, finishTurnSnapshot } from "../undo/turnSnapshot.js";
 import * as exit from "../util/exit.js";
 
+import { runServeCommand } from "./serve.commands.js";
 import * as helpers from "./serve.helpers.js";
 import { serverTurns } from "./serve.turns.js";
 import { getUndoState, previewUndo, redo, undo } from "./serve.undo.js";
@@ -205,6 +207,86 @@ describe("serve restore choices", () => {
     );
     expect(existsSync(file("late.txt"))).toBe(false);
     expect(backgroundSubagents()).toEqual([]);
+  });
+
+  it("clears redo after compact so undone turns cannot be spliced onto the summary", async () => {
+    await edit("first");
+    await edit("second");
+    const preview = await previewUndo(latest());
+    await undo({ id: preview.id, mode: "code-and-conversation" });
+    expect(getUndoState().redoId).toBeTruthy();
+    expect(contents()).toBe("first");
+
+    const summary = {
+      message: { role: "user" as const, content: "summary" },
+      contextItems: [],
+      conversationSummary: "summary",
+    };
+    vi.spyOn(compaction, "compactChatHistory").mockResolvedValue({
+      compactedHistory: [summary],
+      compactionIndex: 0,
+      compactionContent: "summary",
+      omittedMessages: 0,
+      shortenedOutputs: 0,
+    });
+    const state = {
+      session: createSession(),
+      serverRunning: true,
+      model: {},
+      llmApi: {},
+    } as helpers.ServerState;
+    await expect(
+      runServeCommand(state, { command: "compact" }),
+    ).resolves.toEqual({ message: expect.stringMatching(/compacted/i) });
+    expect(getUndoState().redoId).toBeUndefined();
+    expect(getUndoState().redoMessage).toMatch(/Nothing to redo/);
+    await expect(redo({ id: "stale" })).rejects.toThrow(/Nothing to redo/);
+    expect(services.chatHistory.getHistory()).toEqual([summary]);
+    expect(contents()).toBe("first");
+  });
+
+  it("keeps redo when compaction is cancelled", async () => {
+    await edit();
+    const preview = await previewUndo(latest());
+    await undo({ id: preview.id, mode: "code-and-conversation" });
+    const redoId = getUndoState().redoId;
+    const pending = Promise.withResolvers<compaction.CompactionResult>();
+    vi.spyOn(compaction, "compactChatHistory").mockReturnValue(pending.promise);
+    const state = {
+      session: createSession(),
+      serverRunning: true,
+      model: {},
+      llmApi: {},
+      currentAbortController: null,
+      isCompacting: false,
+    } as helpers.ServerState;
+    const compact = runServeCommand(state, { command: "compact" });
+    await vi.waitFor(() => expect(state.isCompacting).toBe(true));
+    state.currentAbortController!.abort();
+    pending.reject(new Error("aborted"));
+    await expect(compact).resolves.toEqual({
+      message: "Compaction cancelled.",
+    });
+    expect(getUndoState().redoId).toBe(redoId);
+    await redo({ id: redoId });
+    expect(contents()).toBe("agent");
+  });
+
+  it("refuses redo when the conversation no longer matches the undo", async () => {
+    await edit("first");
+    await edit("second");
+    const preview = await previewUndo(latest());
+    await undo({ id: preview.id, mode: "code-and-conversation" });
+    const summary = {
+      message: { role: "user" as const, content: "summary" },
+      contextItems: [],
+      conversationSummary: "summary",
+    };
+    services.chatHistory.compact([summary], 0);
+    expect(getUndoState().redoId).toBeUndefined();
+    await expect(redo({ id: "stale" })).rejects.toThrow(/Nothing to redo/);
+    expect(services.chatHistory.getHistory()).toEqual([summary]);
+    expect(contents()).toBe("first");
   });
 
   it("explains empty history and disabled snapshots without offering a choice", async () => {

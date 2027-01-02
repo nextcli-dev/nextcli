@@ -65,6 +65,8 @@ async function compact(state: ServerState) {
         contextItems: [],
       });
     services.chatHistory.compact(history, result.compactionIndex);
+    // Redo appends the undone turns onto whatever history is current.
+    services.snapshot.clearRedo();
     return { message: compactionDoneMessage(result) };
   } catch (error) {
     if (controller.signal.aborted) return { message: "Compaction cancelled." };
@@ -112,8 +114,8 @@ export async function runServeCommand(
     case "clear":
       return switchSession(state);
     case "resume": {
-      const sessions = workspaceSessions();
       if (!arg) {
+        const sessions = workspaceSessions();
         return {
           title: "Resume session",
           choices: sessions.map(({ sessionId, title }) => ({
@@ -123,9 +125,6 @@ export async function runServeCommand(
             selected: sessionId === state.session.sessionId,
           })),
         };
-      }
-      if (!sessions.some((session) => session.sessionId === arg)) {
-        throw new Error("Session not found in this workspace.");
       }
       return switchSession(state, arg);
     }

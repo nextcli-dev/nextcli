@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { sessionCheckpointState } from "../checkpoint/state.js";
 import * as compaction from "../compaction.js";
+import { historyManager } from "../historyManager.js";
 import { services } from "../services/index.js";
 import { createSession } from "../session.js";
 import { messageQueue } from "../stream/messageQueue.js";
@@ -76,5 +77,49 @@ describe("serve session commands", () => {
     expect(state.session.history.map((entry) => entry.message.content)).toEqual(
       ["Keep this history", "After compaction"],
     );
+  });
+
+  it("resumes a saved chat that is older than the 100 most recent sessions", async () => {
+    const state = await setup();
+    const oldId = "older-than-the-list";
+    historyManager.save({
+      sessionId: oldId,
+      title: "Older chat",
+      workspaceDirectory: process.cwd(),
+      history: [
+        {
+          message: { role: "user", content: "Saved before the others" },
+          contextItems: [],
+        },
+      ],
+    });
+    for (let i = 0; i < 100; i++) {
+      historyManager.save({
+        sessionId: `recent-${i}`,
+        title: `Recent ${i}`,
+        workspaceDirectory: process.cwd(),
+        history: [
+          {
+            message: { role: "user", content: `Recent ${i}` },
+            contextItems: [],
+          },
+        ],
+      });
+    }
+    expect(
+      historyManager
+        .list({ workspaceDirectory: process.cwd(), limit: 100 })
+        .some((session) => session.sessionId === oldId),
+    ).toBe(false);
+    await expect(
+      runServeCommand(state, { command: "resume", arg: oldId }),
+    ).resolves.toEqual({ message: "Resumed Older chat" });
+    expect(state.session.sessionId).toBe(oldId);
+    expect(state.session.history[0].message.content).toBe(
+      "Saved before the others",
+    );
+    await expect(
+      runServeCommand(state, { command: "resume", arg: "missing-session" }),
+    ).rejects.toThrow(/Session not found in this workspace/);
   });
 });
