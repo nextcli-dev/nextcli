@@ -131,10 +131,7 @@ export async function handlePreApiCompaction(
     keptMessages,
   } = await handleAutoCompaction(chatHistory, model, llmApi, {
     isHeadless,
-    callbacks: {
-      onSystemMessage: callbacks?.onSystemMessage,
-      onContent: callbacks?.onContent,
-    },
+    callbacks,
     systemMessage,
     tools,
     abortController,
@@ -217,10 +214,7 @@ export async function handlePostToolValidation(
       keptMessages,
     } = await handleAutoCompaction(chatHistory, model, llmApi, {
       isHeadless,
-      callbacks: {
-        onSystemMessage: callbacks?.onSystemMessage,
-        onContent: callbacks?.onContent,
-      },
+      callbacks,
       systemMessage,
       tools,
       abortController,
@@ -295,10 +289,7 @@ export async function handleNormalAutoCompaction(
     keptMessages,
   } = await handleAutoCompaction(chatHistory, model, llmApi, {
     isHeadless,
-    callbacks: {
-      onSystemMessage: callbacks?.onSystemMessage,
-      onContent: callbacks?.onContent,
-    },
+    callbacks,
     systemMessage,
     tools,
     abortController,
@@ -345,10 +336,7 @@ export async function handleOverflowCompaction(
     options.llmApi,
     {
       isHeadless: options.isHeadless,
-      callbacks: {
-        onSystemMessage: options.callbacks?.onSystemMessage,
-        onContent: options.callbacks?.onContent,
-      },
+      callbacks: options.callbacks,
       systemMessage: options.systemMessage,
       tools: options.tools,
       abortController: options.abortController,

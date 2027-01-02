@@ -12,8 +12,11 @@ import type {
 import { isValidSessionId } from "@nextcli/context";
 import { v4 as uuidv4 } from "uuid";
 
+import type { PendingPermission } from "./commands/serve.helpers.js";
 import { DEFAULT_SESSION_TITLE } from "./constants/session.js";
+import type { ContextUsage } from "./context/usage.js";
 import { historyManager } from "./historyManager.js";
+import type { PermissionMode } from "./permissions/types.js";
 import type { BackgroundSubagentView } from "./subagent/background.js";
 import { logger } from "./util/logger.js";
 
@@ -244,18 +247,26 @@ export interface StateSnapshot {
   isProcessing: boolean;
   messageQueueLength: number;
   /** The first of pendingPermissions, or null */
-  pendingPermission: unknown;
+  pendingPermission: PendingPermission | null;
   /** The calls waiting for approval, oldest first */
-  pendingPermissions: readonly unknown[];
+  pendingPermissions: readonly PendingPermission[];
   /** Background subagents that run, or whose report isn't read yet */
   subagents: readonly BackgroundSubagentView[];
+}
+
+/** Live display fields belong to HTTP clients, not the stored session. */
+export interface ServeSnapshot extends StateSnapshot {
+  mode: PermissionMode;
+  modelTitle: string;
+  isCompacting: boolean;
+  context: ContextUsage | null;
 }
 
 export function getCompleteStateSnapshot(
   session: Session,
   isProcessing: boolean = false,
   messageQueueLength: number = 0,
-  pendingPermissions: readonly unknown[] = [],
+  pendingPermissions: readonly PendingPermission[] = [],
   subagents: readonly BackgroundSubagentView[] = [],
 ): StateSnapshot {
   return {

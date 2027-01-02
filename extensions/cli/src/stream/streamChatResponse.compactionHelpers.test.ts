@@ -143,6 +143,22 @@ describe("compaction helpers", () => {
     historyService.current = undefined;
   });
 
+  it("reports foreground compaction only while a summary runs, even on cancellation", async () => {
+    const onCompacting = vi.fn();
+    const run = { ...options(false), callbacks: { onCompacting } };
+    await handlePreApiCompaction(shortHistory, run);
+    expect(onCompacting).not.toHaveBeenCalled();
+    await handlePreApiCompaction(longHistory, run);
+    expect(onCompacting.mock.calls).toEqual([[true], [false]]);
+
+    onCompacting.mockClear();
+    vi.mocked(compactChatHistory).mockRejectedValueOnce(
+      new DOMException("Stopped", "AbortError"),
+    );
+    await handleNormalAutoCompaction(longHistory, true, run);
+    expect(onCompacting.mock.calls).toEqual([[true], [false]]);
+  });
+
   it("adds no continue prompt after a checkpoint that kept the newest messages", async () => {
     const kept = convertToUnifiedHistory([
       { role: "user", content: "Review the change" },

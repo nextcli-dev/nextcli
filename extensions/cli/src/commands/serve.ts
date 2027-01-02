@@ -27,7 +27,9 @@ import {
 import {
   createSession,
   getCompleteStateSnapshot,
+  getSessionUsage,
   loadOrCreateSessionById,
+  type ServeSnapshot,
 } from "../session.js";
 import { configureAgentLoopLimits } from "../stream/agentLoopLimits.js";
 import { messageQueue } from "../stream/messageQueue.js";
@@ -50,7 +52,9 @@ import { setSessionEffort } from "../util/modelSettings.js";
 import { readStdinSync } from "../util/stdin.js";
 
 import { ExtendedCommandOptions } from "./BaseCommandOptions.js";
+import { serveContext } from "./serve.context.js";
 import { type ServerState } from "./serve.helpers.js";
+import { permissionHandler } from "./serve.permission.js";
 import { serverTurns } from "./serve.turns.js";
 
 interface ServeOptions extends ExtendedCommandOptions {
@@ -203,6 +207,7 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
     config,
     model,
     isProcessing: false,
+    isCompacting: false,
     lastActivity: Date.now(),
     currentAbortController: null,
     serverRunning: true,
@@ -263,20 +268,29 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
 
   const app = express();
   app.use(express.json());
+  const context = serveContext();
 
   // GET /state - Return the current state
   app.get("/state", (_req: Request, res: Response) => {
     state.lastActivity = Date.now();
     syncSessionHistory();
-    res.json(stateSnapshot());
+    const snapshot = stateSnapshot();
+    snapshot.session.usage = getSessionUsage();
+    res.json({
+      ...snapshot,
+      mode: services.toolPermissions.getCurrentMode(),
+      modelTitle: state.model.name || state.model.model,
+      isCompacting: state.isCompacting,
+      context: context(state.model),
+    } satisfies ServeSnapshot);
   });
 
-  // POST /message - Queue a message and potentially interrupt
+  // POST /message - Queue a message without interrupting the current turn
   app.post("/message", async (req: Request, res: Response) => {
     state.lastActivity = Date.now();
 
-    const { message } = req.body;
-    if (!message) {
+    const { message } = req.body ?? {};
+    if (typeof message !== "string" || !message) {
       return res.status(400).json({ error: "Message field is required" });
     }
 
@@ -294,35 +308,13 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
     }
   });
 
-  // POST /permission - Approve or reject pending tool permission
-  app.post("/permission", async (req: Request, res: Response) => {
-    state.lastActivity = Date.now();
-
-    const { requestId, approved } = req.body;
-
-    if (state.pendingPermissions.length === 0) {
-      return res.status(400).json({ error: "No pending permission request" });
-    }
-
-    if (!state.pendingPermissions.some((p) => p.requestId === requestId)) {
-      return res.status(400).json({ error: "Invalid request ID" });
-    }
-
-    // Remove the permission request message if it exists
-    // Permission requests are handled separately in unified format
-
-    // Send the permission response to the toolPermissionManager
-    if (approved) {
-      toolPermissionManager.approveRequest(requestId);
-    } else {
-      toolPermissionManager.rejectRequest(requestId);
-    }
-
-    res.json({
-      success: true,
-      approved,
-    });
-  });
+  const pause = () => {
+    // Background subagents go on, and their reports wait for the next message.
+    turns.holdReports();
+    state.currentAbortController?.abort();
+    state.isProcessing = false;
+  };
+  app.post("/permission", permissionHandler(state, pause));
 
   // POST /pause - Pause the current agent run (like pressing escape in TUI)
   app.post("/pause", async (_req: Request, res: Response) => {
@@ -336,17 +328,7 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
       });
     }
 
-    // Background subagents go on, and their reports wait for the next message
-    turns.holdReports();
-
-    // Abort the current processing. That also takes back its pending
-    // permission requests, so they no longer wait for an answer
-    if (state.currentAbortController) {
-      state.currentAbortController.abort();
-    }
-
-    // Set isProcessing to false
-    state.isProcessing = false;
+    pause();
 
     res.json({
       success: true,
@@ -462,7 +444,7 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
     if (!isLoopback(server.address() as AddressInfo)) {
       console.log(
         chalk.yellow(
-          "Warning: other machines may be able to connect. Anyone who can reach this address can give the agent tasks and approve its tool calls: there is no authentication.",
+          "Warning: there is no authentication. Anyone who can reach this address can give the agent tasks, approve its tool calls and save allow rules in ~/.continue/permissions.yaml for future sessions.",
         ),
       );
     }
@@ -475,7 +457,7 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
     );
     console.log(
       chalk.dim(
-        "  POST /permission - Approve/reject tool (body: { requestId, approved })",
+        "  POST /permission - Approve/reject tool (body: { requestId, approved, remember?, stopStream? })",
       ),
     );
     console.log(chalk.dim("  POST /pause      - Pause the current agent run"));

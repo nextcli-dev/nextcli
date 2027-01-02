@@ -97,7 +97,28 @@ describe("E2E: cn serve /pause", () => {
         .find((call) => call.toolCallId === "call_1");
 
     await post("/message", { message: "WRITE-IT" });
-    await waitForState("the permission request", (s) => !!s.pendingPermission);
+    const waiting = await waitForState(
+      "the permission request and server context estimate",
+      (s) => !!s.pendingPermission && !!s.context,
+    );
+    expect(waiting).toMatchObject({
+      mode: "normal",
+      modelTitle: expect.any(String),
+      isCompacting: false,
+      pendingPermission: {
+        toolName: "Write",
+        hasDynamicEvaluation: expect.any(Boolean),
+      },
+      context: {
+        nearThreshold: expect.any(Boolean),
+        percentage: expect.any(Number),
+      },
+    });
+    expect(waiting.context!.used).toBeGreaterThan(0);
+    expect(waiting.context!.window).toBeGreaterThan(0);
+    expect(
+      waiting.session.history.some((entry) => entry.message.role === "system"),
+    ).toBe(false);
 
     expect(await post("/pause")).toMatchObject({ success: true });
     expect((await getState()).pendingPermission).toBeNull();
@@ -112,11 +133,13 @@ describe("E2E: cn serve /pause", () => {
 
     // The next message runs, and the model sees why the call didn't run
     await post("/message", { message: "GO-ON" });
-    await waitForState(
+    const done = await waitForState(
       "the answer",
       (s) =>
         !s.isProcessing && s.session.history.at(-1)?.message.content === "DONE",
     );
+    expect(done.session.usage.promptTokens).toBeGreaterThan(0);
+    expect(done.session.usage.completionTokens).toBeGreaterThan(0);
     expect(requests).toHaveLength(2);
     const toolResult = requests[1].find((m) => m.tool_call_id === "call_1");
     expect(String(toolResult?.content)).toContain("interrupted");

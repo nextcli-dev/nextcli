@@ -118,7 +118,12 @@ An allow matches one command, as written. A line the rules don't allow as a whol
 | `cn review` worker | nobody                                                | closed headless defaults plus `allow` `Edit`, `MultiEdit`, `Write`. The operator's flags aren't passed |
 | Subagent           | whoever answers the parent's asks; in `cn -p`, nobody | the parent's rules and limits, re-read each request, with its definition's ceilings (see Guarantees)   |
 
-Several calls can wait for approval at once. They are asked in the order they came, and one whose run is interrupted is taken back. The TUI shows the first, with the number waiting, and keeps it on screen until it is answered. A background subagent's call waits while the user types, and refusing it doesn't stop the turn (`ui/hooks/permissionQueue.ts`). `GET /state` lists them all in `pendingPermissions`, the first also as `pendingPermission`, and `POST /permission` answers any of them by `requestId`. `POST /pause` takes back those of the turn, not a background subagent's.
+Several calls can wait for approval at once. They are asked in the order they came, and one whose run is interrupted is taken back. The TUI shows the first, with the number waiting, and keeps it on screen until it is answered. A background subagent's call waits while the user types, and refusing it doesn't stop the turn (`ui/hooks/permissionQueue.ts`).
+
+In `cn serve`, `GET /state` lists all requests in `pendingPermissions`, the first also as `pendingPermission`. `POST /permission` answers any of them by `requestId` and `approved`:
+
+- With `approved: true`, `remember: true` asks the server to save allow rules for the pending call, just like "Continue + don't ask again". The response includes `remembered`; if saving or reloading fails, the call is still approved. Anyone who can connect can save rules in the server's `~/.continue/permissions.yaml` for future sessions.
+- With `approved: false`, `stopStream: true` also pauses the main turn and withdraws its pending calls, like `POST /pause`. Rejecting a background subagent's call never pauses the main turn, even with `stopStream: true`. Pausing the main turn leaves background requests pending.
 
 The review worker's rules are set in `reviewWorker.ts`, and a subagent's in `subagent/executor.ts`.
 

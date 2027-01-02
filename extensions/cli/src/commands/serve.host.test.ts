@@ -80,7 +80,7 @@ afterAll(() => {
 });
 
 describe("the address cn serve listens on", () => {
-  const WARNING = "can give the agent tasks and approve its tool calls";
+  const WARNING = "Warning: there is no authentication";
 
   it("is this machine's own by default", async () => {
     const port = await freePort();
@@ -101,6 +101,9 @@ describe("the address cn serve listens on", () => {
 
     expect(logged()).toContain(`Server started on http://0.0.0.0:${port}`);
     expect(logged()).toContain(WARNING);
+    expect(logged()).toContain(
+      "give the agent tasks, approve its tool calls and save allow rules in ~/.continue/permissions.yaml for future sessions",
+    );
   });
 
   it("gets no warning for another name of this machine's own", async () => {
