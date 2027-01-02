@@ -2,25 +2,27 @@ import { logger } from "../util/logger.js";
 
 /** How the context window is freed when it fills up */
 export enum CompactionMode {
-  /** One summary replaces the whole conversation (the default) */
+  /** One summary replaces the whole conversation */
   Legacy = "legacy",
-  /** The older part is summarized; the newest messages stay as they were */
+  /**
+   * The older part is summarized; the newest messages stay as they were (the
+   * default)
+   */
   Checkpoint = "checkpoint",
 }
 
-/** NEXTCLI_COMPACTION's value; anything unknown is legacy, with a warning */
+/** NEXTCLI_COMPACTION's value; anything unknown is checkpoint, with a warning */
 export function parseCompactionMode(value: string | undefined): CompactionMode {
   const mode = value?.trim().toLowerCase();
-  if (!mode || mode === CompactionMode.Legacy) {
+  if (mode === CompactionMode.Legacy) {
     return CompactionMode.Legacy;
   }
-  if (mode === CompactionMode.Checkpoint) {
-    return CompactionMode.Checkpoint;
+  if (mode && mode !== CompactionMode.Checkpoint) {
+    logger.warn(
+      `Unknown NEXTCLI_COMPACTION value "${value}": using checkpoint compaction (checkpoint or legacy)`,
+    );
   }
-  logger.warn(
-    `Unknown NEXTCLI_COMPACTION value "${value}": using legacy compaction (checkpoint or legacy)`,
-  );
-  return CompactionMode.Legacy;
+  return CompactionMode.Checkpoint;
 }
 
 let mode: CompactionMode | undefined;

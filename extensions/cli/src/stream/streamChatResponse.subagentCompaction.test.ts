@@ -6,8 +6,10 @@ import { ModelConfig } from "@nextcli/config-yaml";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
 import { describe, expect, it, vi } from "vitest";
 
+import { CompactionMode } from "../checkpoint/mode.js";
 import { ChatHistoryService } from "../services/ChatHistoryService.js";
 import { getCurrentSession, updateSessionHistory } from "../session.js";
+import { useCompactionMode } from "../test-helpers/compaction-mode.js";
 
 import { handlePreApiCompaction } from "./streamChatResponse.compactionHelpers.js";
 
@@ -53,72 +55,85 @@ vi.mock("../services/index.js", () => ({
 }));
 
 const options = {
-  model: { name: "m", model: "m", provider: "openai" } as ModelConfig,
+  // waitAt is 1,620: the long read below is past it
+  model: {
+    name: "m",
+    model: "m",
+    provider: "openai",
+    defaultCompletionOptions: { contextLength: 2_000, maxTokens: 200 },
+  } as ModelConfig,
   llmApi: {} as BaseLlmApi,
   isCompacting: false,
   isHeadless: false,
   systemMessage: "System message",
 };
 
+const longRead = [
+  item("assistant", " line".repeat(1_700)),
+  item("assistant", "read it"),
+];
+
 const sessionFile = (sessionId: string) =>
   path.join(process.env.CONTINUE_GLOBAL_DIR!, "sessions", `${sessionId}.json`);
 
-describe("auto-compaction during a turn", () => {
-  // The main session's history service stays ready while the child runs
-  it("in a subagent leaves the main session's file as it was", async () => {
-    const service = new ChatHistoryService();
-    await service.initialize();
-    historyService.current = service;
-    try {
-      // vitest.global-dir-setup.ts gives each test file its own
-      // CONTINUE_GLOBAL_DIR, where cn's HistoryManager saves sessions
-      const parent = getCurrentSession().sessionId;
-      const mainSession = [
-        item("user", "the main task"),
-        item("assistant", "delegating"),
-      ];
-      service.setHistory(mainSession);
-      updateSessionHistory(mainSession);
-      const file = sessionFile(parent);
-      const before = fs.readFileSync(file, "utf8");
+describe.each(Object.values(CompactionMode))(
+  "auto-compaction during a turn (%s)",
+  (mode) => {
+    useCompactionMode(mode);
 
-      const result = await handlePreApiCompaction(
-        [item("user", "the subagent's task"), item("assistant", "a long read")],
-        { ...options, ownHistory: true },
-      );
+    // The main session's history service stays ready while the child runs
+    it("in a subagent leaves the main session's file as it was", async () => {
+      const service = new ChatHistoryService();
+      await service.initialize();
+      historyService.current = service;
+      try {
+        // vitest.global-dir-setup.ts gives each test file its own
+        // CONTINUE_GLOBAL_DIR, where cn's HistoryManager saves sessions
+        const parent = getCurrentSession().sessionId;
+        const mainSession = [
+          item("user", "the main task"),
+          item("assistant", "delegating"),
+        ];
+        service.setHistory(mainSession);
+        updateSessionHistory(mainSession);
+        const file = sessionFile(parent);
+        const before = fs.readFileSync(file, "utf8");
 
-      // The subagent goes on from its own summary
-      expect(result.wasCompacted).toBe(true);
-      expect(result.chatHistory[0].conversationSummary).toBe("a summary");
-      expect(fs.readFileSync(file, "utf8")).toBe(before);
-      expect(service.getHistory()).toEqual(mainSession);
-      expect(getCurrentSession().history[0].message.content).toBe(
-        "the main task",
-      );
-    } finally {
-      historyService.current = undefined;
-    }
-  });
+        const result = await handlePreApiCompaction(
+          [item("user", "the subagent's task"), ...longRead],
+          { ...options, ownHistory: true },
+        );
 
-  it("in the main session writes the summary to its file", async () => {
-    const service = new ChatHistoryService();
-    await service.initialize();
-    historyService.current = service;
-    try {
-      const history = [
-        item("user", "the main task"),
-        item("assistant", "a read"),
-      ];
-      service.setHistory(history);
+        // The subagent goes on from its own summary
+        expect(result.wasCompacted).toBe(true);
+        expect(result.chatHistory[0].conversationSummary).toBe("a summary");
+        expect(fs.readFileSync(file, "utf8")).toBe(before);
+        expect(service.getHistory()).toEqual(mainSession);
+        expect(getCurrentSession().history[0].message.content).toBe(
+          "the main task",
+        );
+      } finally {
+        historyService.current = undefined;
+      }
+    });
 
-      await handlePreApiCompaction(service.getHistory(), options);
+    it("in the main session writes the summary to its file", async () => {
+      const service = new ChatHistoryService();
+      await service.initialize();
+      historyService.current = service;
+      try {
+        const history = [item("user", "the main task"), ...longRead];
+        service.setHistory(history);
 
-      const saved = JSON.parse(
-        fs.readFileSync(sessionFile(getCurrentSession().sessionId), "utf8"),
-      );
-      expect(saved.history[0].conversationSummary).toBe("a summary");
-    } finally {
-      historyService.current = undefined;
-    }
-  });
-});
+        await handlePreApiCompaction(service.getHistory(), options);
+
+        const saved = JSON.parse(
+          fs.readFileSync(sessionFile(getCurrentSession().sessionId), "utf8"),
+        );
+        expect(saved.history[0].conversationSummary).toBe("a summary");
+      } finally {
+        historyService.current = undefined;
+      }
+    });
+  },
+);

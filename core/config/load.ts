@@ -582,16 +582,21 @@ function llmToSerializedModelDescription(llm: ILLM): ModelDescription {
 }
 
 /**
- * NEXTCLI_COMPACTION (`legacy` or `checkpoint`) in the extension host's
- * environment wins over the `compaction` setting. Other values are ignored.
+ * The compaction the chat uses: NEXTCLI_COMPACTION (`legacy` or `checkpoint`)
+ * in the extension host's environment, where other values are ignored, then
+ * the `compaction` setting, then `checkpoint`.
  */
-export function withCompactionFromEnv(
+export function withCompaction(
   experimental: ExperimentalConfig | undefined,
-): ExperimentalConfig | undefined {
+): ExperimentalConfig {
   const env = process.env.NEXTCLI_COMPACTION?.trim().toLowerCase();
-  return env === "legacy" || env === "checkpoint"
-    ? { ...experimental, compaction: env }
-    : experimental;
+  return {
+    ...experimental,
+    compaction:
+      env === "legacy" || env === "checkpoint"
+        ? env
+        : (experimental?.compaction ?? "checkpoint"),
+  };
 }
 
 async function finalToBrowserConfig(
@@ -610,7 +615,7 @@ async function finalToBrowserConfig(
     disableSessionTitles: final.disableSessionTitles,
     userToken: final.userToken,
     ui: final.ui,
-    experimental: withCompactionFromEnv(final.experimental),
+    experimental: withCompaction(final.experimental),
     rules: final.rules,
     tools: final.tools.map(serializeTool),
     mcpServerStatuses: final.mcpServerStatuses,

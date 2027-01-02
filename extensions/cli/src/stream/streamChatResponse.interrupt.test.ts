@@ -27,6 +27,10 @@ vi.mock("../util/tokenizer.js", () => ({
   historySentToModel: (history: { message: { role: string } }[]) =>
     history.filter((item) => item.message.role !== "system"),
   countChatHistoryItemTokens: vi.fn(() => 100),
+  countChatHistoryTokens: vi.fn(() => 100),
+  countTotalInputTokens: vi.fn(() => 100),
+  getModelContextLimit: vi.fn(() => 128_000),
+  getModelMaxTokens: vi.fn(() => 16_000),
   validateContextLength: vi.fn(() => ({ isValid: true })),
   estimateOutputTokens: vi.fn(() => 0),
 }));

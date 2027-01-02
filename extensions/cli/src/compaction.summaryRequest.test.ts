@@ -4,9 +4,11 @@ import { BaseLlmApi } from "@nextcli/openai-adapters";
 import type { ChatCompletionCreateParamsStreaming } from "openai/resources/chat/completions.mjs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { CompactionMode } from "./checkpoint/mode.js";
 import { compactChatHistory } from "./compaction.js";
 import { convertToUnifiedHistory } from "./conversion/messageConversion.js";
 import { services } from "./services/index.js";
+import { useCompactionMode } from "./test-helpers/compaction-mode.js";
 
 // The summary request goes through the real agent loop to a fake provider,
 // so the test sees the messages that would be sent.
@@ -100,6 +102,8 @@ const toolCall = () => ({
 });
 
 describe("the summary request compaction sends", () => {
+  useCompactionMode(CompactionMode.Legacy);
+
   // 10K window, 1K output
   const model = {
     name: "small",

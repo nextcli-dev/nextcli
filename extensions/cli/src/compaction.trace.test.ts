@@ -3,8 +3,10 @@ import { ModelConfig } from "@nextcli/config-yaml";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { CompactionMode } from "./checkpoint/mode.js";
 import { compactChatHistory } from "./compaction.js";
 import { handleAutoCompaction } from "./stream/streamChatResponse.autoCompaction.js";
+import { useCompactionMode } from "./test-helpers/compaction-mode.js";
 
 const trace = vi.hoisted(() => ({
   on: true,
@@ -76,6 +78,8 @@ const assistant = (content: string): ChatHistoryItem => ({
 });
 
 describe("the context.compaction trace event", () => {
+  useCompactionMode(CompactionMode.Legacy);
+
   const model = {
     name: "small",
     provider: "openai",

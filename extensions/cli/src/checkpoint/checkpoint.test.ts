@@ -189,13 +189,14 @@ function sent(llmApi: BaseLlmApi): StreamBody[] {
 const text = (body: StreamBody) => JSON.stringify(body.messages);
 
 describe("parseCompactionMode", () => {
-  it("reads checkpoint and legacy, in any case, and takes anything else as legacy", () => {
+  it("reads checkpoint and legacy, in any case, and takes anything else as checkpoint, the default", () => {
     expect(parseCompactionMode("checkpoint")).toBe(CompactionMode.Checkpoint);
     expect(parseCompactionMode(" Checkpoint ")).toBe(CompactionMode.Checkpoint);
     expect(parseCompactionMode("legacy")).toBe(CompactionMode.Legacy);
-    expect(parseCompactionMode(undefined)).toBe(CompactionMode.Legacy);
-    expect(parseCompactionMode("")).toBe(CompactionMode.Legacy);
-    expect(parseCompactionMode("checkpoints")).toBe(CompactionMode.Legacy);
+    expect(parseCompactionMode(" Legacy ")).toBe(CompactionMode.Legacy);
+    expect(parseCompactionMode(undefined)).toBe(CompactionMode.Checkpoint);
+    expect(parseCompactionMode("")).toBe(CompactionMode.Checkpoint);
+    expect(parseCompactionMode("checkpoints")).toBe(CompactionMode.Checkpoint);
   });
 });
 
@@ -577,7 +578,7 @@ describe("checkpoint compaction", () => {
       return state;
     };
     // The user's message after the history, so big that the room it leaves,
-    // not the checkpoint's 1,800 output cap, sets the summary's max_tokens
+    // with half of the answer's 2,000 given up, sets the summary's max_tokens
     const followedBy = (tokens: number) => [
       user(`the NEXT_ASK${words("detail", tokens)}`),
     ];
@@ -592,18 +593,18 @@ describe("checkpoint compaction", () => {
 
       const result = await compactChatHistory(history, model, llmApi, {
         checkpoint: anchored(),
-        followedBy: followedBy(10_500),
+        followedBy: followedBy(11_000),
       });
 
       const [request] = sent(llmApi);
-      expect(request.max_tokens).toBeLessThan(1_800);
+      expect(request.max_tokens).toBeLessThan(1_500);
       expect(result.checkpoint?.foldedMessages).toBe(history.length);
     });
 
     it("refuses with sizes that add up to the window as cn's estimate counts it", async () => {
       const refusal = compactChatHistory(history, model, llmApi, {
         checkpoint: anchored(),
-        followedBy: followedBy(11_000),
+        followedBy: followedBy(11_700),
       });
 
       await expect(refusal).rejects.toThrow(
@@ -624,7 +625,7 @@ describe("checkpoint compaction", () => {
       );
       expect(message).toContain("the checkpoint's facts (");
       expect(message).toContain(
-        "the room kept for the answer (2,000 tokens, 1,333 by cn's estimate)",
+        "the room kept for the answer (1,000 tokens, 666 by cn's estimate)",
       );
       const room = Number(
         /leave ([\d,]+) tokens/.exec(message)![1].replace(/,/g, ""),
@@ -798,35 +799,6 @@ describe("the checkpoint trigger", () => {
     expect(result.chatHistory.at(-1)).toBe(history.at(-1));
   });
 
-  it("past the threshold, under waitAt, starts a summary and sends the request as it is, then commits it with no call of its own", async () => {
-    measured(state, policy.threshold);
-    const tokens = requestTokens(state, {
-      ...shape,
-      chatHistory: history,
-    }).tokens;
-    expect(tokens).toBeGreaterThanOrEqual(policy.threshold);
-    expect(tokens).toBeLessThan(policy.waitAt);
-
-    const sent = await compact();
-
-    expect(sent).toMatchObject({ wasCompacted: false, chatHistory: history });
-    expect(state.preparation).toBeDefined();
-    await state.preparation!.result;
-    expect(calls()).toBe(1);
-
-    const committed = await compact();
-
-    expect(committed.wasCompacted).toBe(true);
-    expect(calls()).toBe(1);
-    // The request it started beside went out while it was made
-    expect(trace.events.at(-1)?.attrs).toMatchObject({
-      trigger: "prepared",
-      outcome: "compacted",
-      ready: true,
-      requestsWhilePreparing: 1,
-    });
-  });
-
   it("counts the user's message sent after the history, so a large last item can be folded, and not cn's continue prompt", async () => {
     // A checkpoint, then one item larger than a fold keeps: nothing older
     const resumed = [
@@ -866,45 +838,119 @@ describe("the checkpoint trigger", () => {
     expect(JSON.stringify(result.chatHistory)).not.toContain("REPORT_START");
   });
 
-  it("starts a summary of everything before a user's message that takes the request past the threshold", async () => {
-    const before = history.slice(0, -1);
-    measured(state, policy.prepareAt - 500, history);
-    const message = user(`Also check this:${words("detail", 4_000)}`);
-    const tokens = requestTokens(state, {
-      ...shape,
-      chatHistory: [...before, message],
-    }).tokens;
-    expect(tokens).toBeGreaterThanOrEqual(policy.threshold);
-    expect(tokens).toBeLessThan(policy.waitAt);
-
-    const result = await handleAutoCompaction(before, model, llmApi, {
-      isHeadless: true,
-      ...shape,
-      checkpoint: state,
-      followedBy: [message],
-      beginsTurn: true,
-    });
-
-    expect(result.wasCompacted).toBe(false);
-    expect(state.preparation?.plan.folded).toHaveLength(before.length);
-    await state.preparation!.result;
-    expect(calls()).toBe(1);
-  });
-
-  it("below the threshold, leaves the summary to the response, which can fold what the model reads now", async () => {
-    measured(state, 12_000);
+  it("on a window too small for a head start, sends the request as it is under waitAt and starts no summary", async () => {
+    expect(policy.background).toBe(false);
+    measured(state, policy.threshold);
     const tokens = requestTokens(state, {
       ...shape,
       chatHistory: history,
     }).tokens;
-    expect(tokens).toBeGreaterThanOrEqual(policy.prepareAt);
-    expect(tokens).toBeLessThan(policy.threshold);
+    expect(tokens).toBeGreaterThanOrEqual(policy.threshold);
+    expect(tokens).toBeLessThan(policy.waitAt);
 
     const result = await compact();
 
-    expect(result.wasCompacted).toBe(false);
+    expect(result).toMatchObject({ wasCompacted: false, chatHistory: history });
     expect(state.preparation).toBeUndefined();
     expect(calls()).toBe(0);
+  });
+
+  describe("on a window that prepares in the background", () => {
+    // threshold 63,000, prepareAt 44,100, waitAt 70,500
+    const wide = {
+      ...model,
+      defaultCompletionOptions: { contextLength: 80_000, maxTokens: 2_000 },
+    } as ModelConfig;
+    const policy = policyFor(wide);
+    const shape = { model: wide, systemMessage: "System prompt", tools: [] };
+    const history = [
+      user("Fix the TASK_MARKER bug"),
+      assistant(words("reasoning", 39_000)),
+      user("the NEXT_ASK"),
+      assistant(words("done", 4_400)),
+      user("go on"),
+    ];
+    const compact = () =>
+      handleAutoCompaction(history, wide, llmApi, {
+        isHeadless: true,
+        ...shape,
+        checkpoint: state,
+      });
+    const measured = (target: CheckpointState, promptTokens: number) => {
+      const request = { ...shape, chatHistory: history.slice(0, -1) };
+      const estimate = countTotalInputTokens(request);
+      recordAnchor(target, { ...request, estimate, promptTokens });
+    };
+
+    it("past the threshold, under waitAt, starts a summary and sends the request as it is, then commits it with no call of its own", async () => {
+      measured(state, policy.threshold);
+      const tokens = requestTokens(state, {
+        ...shape,
+        chatHistory: history,
+      }).tokens;
+      expect(tokens).toBeGreaterThanOrEqual(policy.threshold);
+      expect(tokens).toBeLessThan(policy.waitAt);
+
+      const sent = await compact();
+
+      expect(sent).toMatchObject({ wasCompacted: false, chatHistory: history });
+      expect(state.preparation).toBeDefined();
+      await state.preparation!.result;
+      expect(calls()).toBe(1);
+
+      const committed = await compact();
+
+      expect(committed.wasCompacted).toBe(true);
+      expect(calls()).toBe(1);
+      // The request it started beside went out while it was made
+      expect(trace.events.at(-1)?.attrs).toMatchObject({
+        trigger: "prepared",
+        outcome: "compacted",
+        ready: true,
+        requestsWhilePreparing: 1,
+      });
+    });
+
+    it("starts a summary of everything before a user's message that takes the request past the threshold", async () => {
+      const before = history.slice(0, -1);
+      measured(state, policy.prepareAt - 2_000);
+      const message = user(`Also check this:${words("detail", 21_000)}`);
+      const tokens = requestTokens(state, {
+        ...shape,
+        chatHistory: [...before, message],
+      }).tokens;
+      expect(tokens).toBeGreaterThanOrEqual(policy.threshold);
+      expect(tokens).toBeLessThan(policy.waitAt);
+
+      const result = await handleAutoCompaction(before, wide, llmApi, {
+        isHeadless: true,
+        ...shape,
+        checkpoint: state,
+        followedBy: [message],
+        beginsTurn: true,
+      });
+
+      expect(result.wasCompacted).toBe(false);
+      expect(state.preparation?.plan.folded).toHaveLength(before.length);
+      await state.preparation!.result;
+      expect(calls()).toBe(1);
+    });
+
+    it("below the threshold, leaves the summary to the response, which can fold what the model reads now", async () => {
+      measured(state, 52_500);
+      const tokens = requestTokens(state, {
+        ...shape,
+        chatHistory: history,
+      }).tokens;
+      expect(tokens).toBeGreaterThanOrEqual(policy.prepareAt);
+      expect(tokens).toBeLessThan(policy.threshold);
+
+      const result = await compact();
+
+      expect(result.wasCompacted).toBe(false);
+      expect(state.preparation).toBeUndefined();
+      expect(calls()).toBe(0);
+    });
   });
 
   it("makes no summary that can't free enough, and compacts in the same turn once a newer message makes the large one foldable", async () => {
@@ -932,6 +978,79 @@ describe("the checkpoint trigger", () => {
 
     expect(result.wasCompacted).toBe(true);
     expect(result.chatHistory.at(-1)).toBe(grown.at(-1));
+  });
+
+  describe("when the newest output fills the window", () => {
+    const read = (output: string) =>
+      step("Read", { filepath: "app.log" }, output);
+    const logs = (newest: number) => [
+      user("Read the TASK_MARKER logs"),
+      read(`OLD_LOG${words("line", 6_000)}`),
+      read(`NEW_LOG${words("line", newest)}`),
+    ];
+
+    it.each([
+      ["leaves the summary less than its own size", 16_500],
+      ["is larger than the window", 25_000],
+    ])(
+      "folds the older one and keeps the newest whole when it %s",
+      async (_when, newest) => {
+        const items = logs(newest);
+
+        const result = await compact(items);
+
+        expect(result.error).toBeUndefined();
+        expect(result.wasCompacted).toBe(true);
+        expect(JSON.stringify(result.chatHistory)).not.toContain("OLD_LOG");
+        // The session keeps it whole: only the request may be cut
+        expect(result.chatHistory.at(-1)).toBe(items.at(-1));
+        expect(state.engine.turnFailures).toBe(0);
+        // The summary got its own size, not what the output left
+        const [request] = sent(llmApi);
+        expect(request.max_tokens).toBe(2_000);
+      },
+    );
+
+    it("commits when the next request has to give up answer room for what it keeps: the model's own text can't be cut", async () => {
+      // The model writes to the cap it is sent
+      vi.mocked(llmApi.chatCompletionStream).mockImplementation(
+        async function* (body) {
+          yield chunk(words("note", body.max_tokens ?? 0));
+        },
+      );
+      const items = [
+        ...logs(100).slice(0, 2),
+        assistant(words("reasoning", 16_500)),
+      ];
+
+      const result = await compact(items);
+
+      expect(result.error).toBeUndefined();
+      expect(result.wasCompacted).toBe(true);
+      expect(result.chatHistory.at(-1)).toBe(items.at(-1));
+      const [request] = sent(llmApi);
+      expect(request.max_tokens).toBe(2_000);
+      // Over the window with the whole 2,000 kept for the answer, not with half
+      const input = countTotalInputTokens({
+        ...shape,
+        chatHistory: result.chatHistory,
+      });
+      expect(input + 2_000).toBeGreaterThan(20_000 - 100);
+      expect(input + 1_000).toBeLessThanOrEqual(20_000 - 100);
+    });
+
+    it("still fails when what it keeps can't be cut: a person's message", async () => {
+      const items = [
+        ...logs(100).slice(0, 2),
+        user(`PASTED${words("line", 25_000)}`),
+      ];
+
+      const result = await compact(items);
+
+      expect(result).toMatchObject({ wasCompacted: false, chatHistory: items });
+      expect(result.error?.message).toContain("Can't compact");
+      expect(calls()).toBe(0);
+    });
   });
 
   it("does nothing by the estimate alone, with no measured count", async () => {

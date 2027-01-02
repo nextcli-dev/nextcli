@@ -4,10 +4,27 @@ import type { ThresholdStep } from "../types.js";
 export const COMPACTION_BUFFER_CAP = 15_000;
 /** Compaction fires at this share of the room left after the output reserve */
 export const COMPACTION_BUFFER_RATIO = 0.8;
-/** A summary is prepared from this share of the threshold on */
-export const PREPARE_RATIO = 0.8;
+/** A summary is prepared from between these shares of the threshold on */
+const EARLIEST_PREPARE_RATIO = 0.7;
+const LATEST_PREPARE_RATIO = 0.8;
+/**
+ * Between them, as late as leaves this many tokens before the request that
+ * needs the summary (`waitAt`): later folds more and wastes fewer summaries.
+ * A summary takes 13-33 s (Qwen, median 18 s) while a run that reads files
+ * adds 7-9K tokens every 4-5 s. From 27K before `waitAt`, as 80% leaves at
+ * 128K, it was 4 and 6 s late.
+ */
+const HEAD_START = 40_000;
 /** A compaction must be able to free this share of the threshold */
 export const MIN_FOLD_RATIO = 0.2;
+/**
+ * A summary is prepared beside the conversation only when at least this many
+ * tokens lie between `prepareAt` and `waitAt`. A 64K window with a 16K reserve
+ * has 17K, about two reads. With 14K there, runs waited for most of each
+ * summary, and the summaries folded too little or were never used. At 128K it
+ * is 36K.
+ */
+const MIN_HEAD_START = 25_000;
 
 export interface CompactionPolicy {
   window: number;
@@ -24,6 +41,13 @@ export interface CompactionPolicy {
    * this: half the buffer runs ahead, half stays as margin for the count
    */
   waitAt: number;
+  /**
+   * Whether a run prepares summaries beside its own calls: the window leaves
+   * at least `MIN_HEAD_START` for it. Without, it compacts when a request
+   * reaches `waitAt`, from the request just answered: everything the model
+   * has read is folded, and the provider reads it from its cache.
+   */
+  background: boolean;
   /** False when the output reserve leaves no room for input */
   valid: boolean;
   steps: ThresholdStep[];
@@ -50,16 +74,20 @@ export function compactionPolicy(input: {
     Math.floor((window - outputReserve) / 2),
   );
   const threshold = window - outputReserve - buffer;
+  const waitAt = threshold + Math.floor(buffer / 2);
+  const prepareAt = Math.max(
+    Math.ceil(EARLIEST_PREPARE_RATIO * threshold),
+    Math.min(Math.ceil(LATEST_PREPARE_RATIO * threshold), waitAt - HEAD_START),
+  );
   return {
     window,
     outputReserve,
     buffer,
     threshold,
-    // The first whole token at or above 80%, so `used >= prepareAt` (the
-    // CLI's amber line) means the same as `used >= 0.8 * threshold`
-    prepareAt: Math.ceil(PREPARE_RATIO * threshold),
+    prepareAt,
     minFold: Math.ceil(MIN_FOLD_RATIO * threshold),
-    waitAt: threshold + Math.floor(buffer / 2),
+    waitAt,
+    background: waitAt - prepareAt >= MIN_HEAD_START,
     valid: threshold > 0,
     steps: [
       { label: "model context length", tokens: window },

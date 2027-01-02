@@ -1,6 +1,6 @@
 # Context eval
 
-A hand-run harness that measures how `cn` copes with long agent tasks when its context fills up and compaction runs. It exists to give the current compaction ("legacy") a baseline, and to compare it with a new strategy later.
+A hand-run harness that measures how `cn` copes with long agent tasks when its context fills up and compaction runs. It compares the two compactions: "legacy", one summary of everything, and "checkpoint", the default since it was measured against legacy here.
 
 It is not part of CI and not in the npm package (`package.json` `files` lists only `dist`). Nothing here runs unless you start it.
 
@@ -112,6 +112,8 @@ It pairs runs by task and repetition. Per model and window it keeps the last val
 A criterion with nothing to judge (no compaction, so no lost fact or summary call) is `n/a` and doesn't fail. Legacy and checkpoint must be run on the same commit and probes: a baseline from an older harness doesn't compare. `NEXTCLI_COMPACTION=checkpoint` turns on checkpoint compaction (see the CLI docs' Compaction section). A summary call is counted by its `purpose: "summary"` trace tag; traces from before the tag fall back to the calls inside a compaction's time window. A check the checkpoint engine's limits stopped is a `blocked` compaction event, counted as `compactionsBlocked`, not as a compaction. A summary prepared in the background shows as `preparedCommits` when used (`preparedReady` of them were done before they were needed), or `preparedUnused` with the cost of its calls in `preparedUnusedCostUsd`: the flip rule wants at least 80% of commits ready and unused preparations at no more than 5% of the run's cost.
 
 A prepared commit's trace event carries `requestsWhilePreparing`: how many of the conversation's requests went out while its summary was made. A commit that waited with none (`preparedNoRound`) had no round to finish in: the request that needed the summary was the first after it started, because one step took the input from below `prepareAt`, or from where the preparation started, past `waitAt`. The readiness criterion leaves those out; a summary that had a round beside it and still wasn't done counts. Traces from before the field count every wait.
+
+A window that leaves a summary less than 25K tokens of head start (`MIN_HEAD_START` in `packages/context`: 64K with a 16K reserve, not 128K) prepares none beside the run's calls. Readiness and unused preparations are then `n/a` or 0%, and the wait for a summary counts in the median wall time only.
 
 ## Smoke test without a provider
 

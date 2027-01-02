@@ -119,6 +119,17 @@ function withCap(
   return copy;
 }
 
+/**
+ * The history with every tool output at the least `fitHistory` cuts it to.
+ * When this fits a request, `fitHistory` can fit the history to it.
+ */
+export function withShortestOutputs(
+  history: ChatHistoryItem[],
+): ChatHistoryItem[] {
+  const outputs = toolOutputs(history, 0, history.length);
+  return withCap(history, outputs, MIN_OUTPUT_CHARS, new WeakSet());
+}
+
 /** How many cut outputs a history still holds */
 function countCut(
   history: ChatHistoryItem[],

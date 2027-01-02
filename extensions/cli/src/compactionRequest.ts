@@ -3,6 +3,7 @@ import { ModelConfig } from "@nextcli/config-yaml";
 import { BaseLlmApi } from "@nextcli/openai-adapters";
 import { ChatCompletionTool } from "openai/resources.mjs";
 
+import { withAnswerCap, withLeastAnswerRoom } from "./checkpoint/answerRoom.js";
 import {
   type CheckpointPlan,
   checkpointItem,
@@ -15,14 +16,12 @@ import {
   describeFit,
   fitHistory,
   REQUEST_SAFETY_BUFFER,
+  withShortestOutputs,
 } from "./fitHistory.js";
 import type { AgentLoopBudget } from "./stream/agentLoopLimits.js";
 import { ContextOverflowError } from "./stream/contextOverflowError.js";
 import { streamChatResponse } from "./stream/streamChatResponse.js";
-import {
-  StreamCallbacks,
-  thinkingBudgetOf,
-} from "./stream/streamChatResponse.types.js";
+import { StreamCallbacks } from "./stream/streamChatResponse.types.js";
 import { logger } from "./util/logger.js";
 import {
   countChatHistoryTokens,
@@ -88,6 +87,31 @@ function roomForSummary(
 }
 
 /**
+ * The room a checkpoint's summary has beside the messages it keeps, as large
+ * as `wanted` when it can be. A large output just read can fill the window
+ * alone: the next request then gives up answer room, and after that cuts
+ * the kept outputs (the session keeps them whole), rather than the summary
+ * failing for want of room.
+ */
+function roomForCheckpoint(
+  model: ModelConfig,
+  next: NextRequest,
+  ratio: number,
+  itemTokens: number,
+  wanted: number,
+): number {
+  const room = (answering: ModelConfig, followedBy: ChatHistoryItem[]) =>
+    roomForSummary(answering, { ...next, followedBy }, ratio, itemTokens);
+  const whole = Math.max(
+    room(model, next.followedBy),
+    room(withLeastAnswerRoom(model), next.followedBy),
+  );
+  return whole >= wanted
+    ? whole
+    : Math.max(whole, room(model, withShortestOutputs(next.followedBy)));
+}
+
+/**
  * The summary item without its summary: a checkpoint's header and exact
  * facts, or only a message's overhead for a summary of everything
  */
@@ -132,36 +156,6 @@ function noRoomForSummary(
     ? ` (${byEstimate(window)}: the provider counts this conversation ${ratio.toFixed(2)}× higher)`
     : "";
   return `Can't compact: ${parts.join(", ")} leave ${tokens(Math.max(room, 0))} of the ${tokens(window)} window${counted} for a summary, less than the ${tokens(MIN_SUMMARY_TOKENS)} one needs. The conversation was left as it is. Raise contextLength, lower maxTokens or turn off tools you don't need.`;
-}
-
-/**
- * The model with its answer capped at maxTokens. Thinking is kept only when
- * the adapter would send the turn's budget unchanged under the cap, whether
- * it comes from a configured budget, the effort or the thinking mode: a
- * different budget misses the turn's cached messages, and a budget clamped
- * to the cap leaves the summary no room. Otherwise the summary goes without
- * thinking.
- */
-function withAnswerCap(
-  model: ModelConfig,
-  maxTokens: number,
-): { model: ModelConfig; thinkingOff: boolean } {
-  const { reasoningBudgetTokens, ...options } =
-    model.defaultCompletionOptions ?? {};
-  const keepsBudget =
-    thinkingBudgetOf(model, maxTokens) === thinkingBudgetOf(model);
-  return {
-    model: {
-      ...model,
-      defaultCompletionOptions: {
-        ...options,
-        maxTokens,
-        ...(keepsBudget &&
-          reasoningBudgetTokens !== undefined && { reasoningBudgetTokens }),
-      },
-    },
-    thinkingOff: !keepsBudget,
-  };
 }
 
 /** The error for a summary request that can't fit: the kept parts and their sizes */
@@ -232,20 +226,23 @@ export async function summarizeForCompaction(
   // The summary replaces the session, so it must fit the next request: that
   // request's room caps the summary's length
   const item = summaryItemTokens(plan, model);
-  const room = roomForSummary(model, next, ratio, item);
-  if (room < MIN_SUMMARY_TOKENS) {
-    throw new Error(
-      noRoomForSummary(model, next, room, ratio, plan ? item : undefined),
-    );
-  }
   // A checkpoint's summary is capped at its budget plus a quarter and the
   // thinking it keeps; a summary of everything, as legacy's, only by the
   // room and MAX_CAPPED_SUMMARY_TOKENS
-  const cap = Math.min(
-    room,
+  const wanted = Math.min(
     MAX_CAPPED_SUMMARY_TOKENS,
     checkpointOutputCap(plan, model),
   );
+  const room = plan
+    ? roomForCheckpoint(model, next, ratio, item, wanted)
+    : roomForSummary(model, next, ratio, item);
+  if (room < MIN_SUMMARY_TOKENS) {
+    const answering = plan ? withLeastAnswerRoom(model) : model;
+    throw new Error(
+      noRoomForSummary(answering, next, room, ratio, plan ? item : undefined),
+    );
+  }
+  const cap = Math.min(room, wanted);
   const { model: summaryModel, thinkingOff } =
     cap < getModelMaxTokens(model)
       ? withAnswerCap(model, cap)

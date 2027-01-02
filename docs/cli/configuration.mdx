@@ -118,20 +118,21 @@ For a remote MCP server that requires OAuth, `cn` opens your browser to sign in 
 
 ## Compaction
 
-When the conversation nears the model's context window, `cn` compacts it. By default one summary replaces the whole conversation.
-
-Set `NEXTCLI_COMPACTION=checkpoint` to try checkpoint compaction instead. It is experimental:
+When the conversation nears the model's context window, `cn` compacts it: a summary, called a checkpoint, replaces the older messages.
 
 - It counts in the provider's tokens: the last request's measured prompt tokens plus an estimate of what was added since. `cn`'s own estimate can run well under the provider's count (Claude counts some data files at nearly twice it), so the added part is scaled by the highest ratio between the two that the conversation has measured with the same model, system prompt and tools, at most 2×. A request, and a summary request, is also fit to the window by the provider's count, not `cn`'s.
 - It summarizes only the older messages and keeps the newest ones, about a fifth of the threshold, exactly as they were. The summary request is the conversation's own earlier request plus an instruction, so the provider reads it from its prompt cache.
-- It prepares the summary in the background. From 80% of the threshold, the summary is made while tools run, and can fold the output the model has just read. Past the threshold, requests go on while it is made, up to half the compaction buffer, so you wait for it only when a request can't go out without it. A summary that no longer matches the conversation (after an undo, an edit, `/compact`, or a model or mode switch) is dropped: a new one starts, or `cn` compacts as before. The background call counts toward `--max-cost` and `--max-session-tokens`, and starts only when they leave room for it.
-- In the TUI and `cn serve`, a summary still being made when your turn ends, or started after its final answer, waits for your next message. Escape during that message stops it if it is still being made. `/clear` and `/resume` drop it. Other runs drop theirs when they end.
+- On a large window it prepares the summary in the background. From 70% to 80% of the threshold, depending on the window (70% at 128K), the summary is made while tools run, and can fold the output the model has just read. Past the threshold, requests go on while it is made, up to half the compaction buffer, so you wait for it only when a request can't go out without it. This needs at least 25,000 tokens between those two points: a 128K window that keeps 16K for the answer has them, a 64K one doesn't.
+- On a smaller window it makes the summary once a request reaches the second point, from everything the model has read so far, and you wait for it.
+- A prepared summary that no longer matches the conversation (after an undo, an edit, `/compact`, or a model or mode switch) is dropped: a new one starts, or `cn` compacts as before. The background call counts toward `--max-cost` and `--max-session-tokens`, and starts only when they leave room for it.
+- In the TUI and `cn serve`, a summary still being made when your turn ends, or started after its final answer (on any window), waits for your next message. Escape during that message stops it if it is still being made. `/clear` and `/resume` drop it. Other runs drop theirs when they end.
 - The summary goes in a checkpoint message, with exact facts copied in, not summarized: your first message, your later messages, the files edited, the last unresolved error and the open items of the latest `Checklist`. Your later messages and the open items share 3% of the threshold, the items up to half of it. A message that doesn't fit whole is cut to its first line, and what doesn't fit at all is counted. A later checkpoint replaces it and carries the facts on.
 - It makes a summary only when it can free at least a fifth of the threshold. When the newest output is all it could fold, it waits for the next step. After three failed compactions it stops for that message, and it waits three model calls after each failure.
+- When a large tool output leaves less than `maxTokens` for the answer, the request goes out whole with a lower `max_tokens`, at least half of yours. If that isn't enough, the output is shortened in that request only.
 - If the provider still rejects a request as too long, `cn` compacts once and sends the request again.
 - `cn -p` runs also get `SearchHistory` and `ReadHistory`, so the agent can read folded messages back. With nobody present they read only this session.
 
-`NEXTCLI_COMPACTION` is read when `cn` starts. `legacy`, or no value, keeps the default.
+Set `NEXTCLI_COMPACTION=legacy` to go back to the earlier compaction, where one summary replaces the whole conversation and you wait for it each time. `cn -p` runs then get no `SearchHistory` or `ReadHistory`. The variable is read when `cn` starts; `checkpoint`, or no value, keeps the default.
 
 ## Logs and traces
 

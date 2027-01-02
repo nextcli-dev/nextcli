@@ -506,7 +506,10 @@ const rows: Row[] = [
       [...mcp, "deny"],
       ["Subagent", { prompt: "x" }, "deny"],
       ["UploadArtifact", { filepath: "a.txt" }, "deny"],
-      [...searchHere, "deny"],
+      // This session only: another one asks, and nobody can answer
+      [...searchHere, "allow"],
+      [...searchAll, "deny"],
+      [...readOther, "deny"],
     ],
     offered: {
       Read: true,
@@ -516,8 +519,8 @@ const rows: Row[] = [
       UploadArtifact: false,
       Subagent: false,
       [MCP_TOOL]: false,
-      SearchHistory: false,
-      ReadHistory: false,
+      SearchHistory: true,
+      ReadHistory: true,
     },
   },
   {
@@ -735,16 +738,18 @@ const rows: Row[] = [
       [...bash("ls"), "allow"],
       [...bash("curl https://x"), "deny"],
       [...bash("npm test"), "deny"],
-      // As without --auto: no recall tools when nobody is present
-      [...searchHere, "deny"],
+      // This session only: another one asks, and nobody can answer
+      [...searchHere, "allow"],
+      [...searchAll, "deny"],
+      [...readOther, "deny"],
       [...subagent, "allow"],
     ],
     offered: {
       Edit: true,
       Fetch: true,
       Bash: true,
-      SearchHistory: false,
-      ReadHistory: false,
+      SearchHistory: true,
+      ReadHistory: true,
       Subagent: true,
     },
   },
@@ -767,7 +772,10 @@ const rows: Row[] = [
       [...bash("ls"), "deny"],
       [...fetchUrl, "deny"],
       [...mcp, "deny"],
-      [...searchHere, "deny"],
+      // This session only: another one asks, and nobody can answer
+      [...searchHere, "allow"],
+      [...searchAll, "deny"],
+      [...readOther, "deny"],
       [...subagent, "deny"],
     ],
     offered: {
@@ -777,7 +785,7 @@ const rows: Row[] = [
       Bash: false,
       Fetch: false,
       [MCP_TOOL]: false,
-      SearchHistory: false,
+      SearchHistory: true,
       Subagent: false,
     },
   },
@@ -902,7 +910,10 @@ const rows: Row[] = [
       [...bash("git push"), "deny"],
       [...fetchUrl, "deny"],
       [...mcp, "deny"],
-      [...searchHere, "deny"],
+      // This session only: another one asks, and nobody can answer
+      [...searchHere, "allow"],
+      [...searchAll, "deny"],
+      [...readOther, "deny"],
       // Reads stay inside the worktree too (confineReads)
       [...read, "allow"],
       ["Read", { filepath: "/etc/hosts" }, "deny"],

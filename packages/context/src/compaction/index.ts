@@ -50,7 +50,6 @@ export {
   COMPACTION_BUFFER_RATIO,
   compactionPolicy,
   MIN_FOLD_RATIO,
-  PREPARE_RATIO,
   type CompactionPolicy,
 } from "./policy.js";
 export {

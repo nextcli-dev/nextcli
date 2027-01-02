@@ -178,14 +178,14 @@ describe("checkpoint compaction in the agent loop", () => {
   });
 
   it("tries again three model calls after a failed compaction, not sooner", async () => {
-    // Each pre-request check: what the engine decides for a request over the
-    // threshold, and how many model calls were made before it
+    // Each pre-request check: what the engine decides for a request that
+    // can't go out without a compaction, and how many model calls were made before it
     const checks: { calls: number; kind: DecisionKind }[] = [];
     vi.mocked(handlePreApiCompaction).mockImplementation(
       async (chatHistory, options) => {
         const state = options.checkpoint as CheckpointState;
         const { kind } = decide(state.engine, {
-          tokens: policy.threshold,
+          tokens: policy.waitAt,
           foldable: policy.minFold,
           policy,
           preparation: Preparation.None,
@@ -286,7 +286,7 @@ describe("checkpoint compaction in the agent loop", () => {
     });
 
     it("never compacts in legacy mode: the provider's error ends the run", async () => {
-      delete process.env.NEXTCLI_COMPACTION;
+      process.env.NEXTCLI_COMPACTION = "legacy";
       resetCompactionMode();
       tooLong();
 
