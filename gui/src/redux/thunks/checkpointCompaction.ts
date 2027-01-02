@@ -344,7 +344,9 @@ export function manualCheckpointRequest(
  * from its cache. The turn's history is the session's, with the response:
  * its tool calls still run, so it is kept, and what the request carried
  * before it can be folded. Also from the check before a request, past the
- * threshold while the request still fits.
+ * threshold while the request still fits. A window too small for a head
+ * start prepares only after a final answer, or once the request is past
+ * `waitAt`.
  */
 export function startCheckpointPreparation(
   messenger: IIdeMessenger,
@@ -355,12 +357,15 @@ export function startCheckpointPreparation(
     return;
   }
   const plan = planGuiCut(state, turn);
+  const last = turn.history.at(-1);
   const { kind } = decide(state.engine, {
     tokens: tokensOf(state, turn),
     foldable: plan.foldable,
     policy: policyOf(turn.snapshot),
     preparation: Preparation.None,
     canPrepare: true,
+    // A final answer: no request waits for the summary
+    idle: last?.message.role === "assistant" && !last.toolCallStates?.length,
   });
   if (
     (kind !== DecisionKind.Prepare && kind !== DecisionKind.Compact) ||
@@ -443,7 +448,8 @@ async function unlessStopped<T>(
 /**
  * Before a request: past the threshold, commits a prepared checkpoint that
  * is ready. While the request still fits under `waitAt` it goes out as it
- * is: one still running isn't waited for, and one is started if none runs.
+ * is: one still running isn't waited for, and one is started if none runs,
+ * unless the window is too small for a head start.
  * From `waitAt` on, it waits for the one running or summarizes now. Whether
  * the history changed, so the caller builds the request again. A failure
  * leaves the conversation as it is, for the request's own fit; so does

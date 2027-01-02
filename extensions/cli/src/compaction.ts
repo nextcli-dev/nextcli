@@ -8,6 +8,7 @@ import {
 import { BaseLlmApi } from "@nextcli/openai-adapters";
 import { ChatCompletionTool } from "openai/resources.mjs";
 
+import { withLeastAnswerRoom } from "./checkpoint/answerRoom.js";
 import {
   type CheckpointPlan,
   checkpointItem,
@@ -25,7 +26,11 @@ import {
   type NextRequest,
   summarizeForCompaction,
 } from "./compactionRequest.js";
-import { describeFit, REQUEST_SAFETY_BUFFER } from "./fitHistory.js";
+import {
+  describeFit,
+  REQUEST_SAFETY_BUFFER,
+  withShortestOutputs,
+} from "./fitHistory.js";
 import type { AgentLoopBudget } from "./stream/agentLoopLimits.js";
 import { requestTools } from "./stream/streamChatResponse.js";
 import { traceEnabled, traceEvent } from "./trace/trace.js";
@@ -246,18 +251,15 @@ export async function compactChatHistory(
 
     // Catches a provider that ignores max_tokens, or estimate drift. Callers
     // write only what this returns.
-    const nextCheck = validateContextLength({
-      chatHistory: [...compactedHistory, ...next.followedBy],
+    const tooLong = nextRequestError(compactionMessage, {
+      next,
       model,
-      systemMessage,
-      tools: next.tools,
-      safetyBuffer: REQUEST_SAFETY_BUFFER,
-      // A new history: the estimate scaled as the provider counts
-      count: (estimate) => Math.ceil(estimate * ratio),
+      ratio,
+      tail: plan?.tail,
     });
-    if (!nextCheck.isValid) {
+    if (tooLong) {
       throw new SummaryTooBigError(
-        `The summary (${countChatHistoryTokens([compactionMessage], model).toLocaleString()} tokens) doesn't fit the request after it (${nextCheck.error}), so the conversation was left as it is.`,
+        `The summary (${countChatHistoryTokens([compactionMessage], model).toLocaleString()} tokens) doesn't fit the request after it (${tooLong}), so the conversation was left as it is.`,
       );
     }
 
@@ -284,6 +286,42 @@ export async function compactChatHistory(
     }
     throw error;
   }
+}
+
+/**
+ * Why the request after a compaction can't go out with this summary;
+ * undefined when it can. A checkpoint whose kept messages (`tail`) fill the
+ * window still can when that request gives up answer room for them, or cuts
+ * their tool outputs.
+ */
+function nextRequestError(
+  summary: ChatHistoryItem,
+  request: {
+    next: NextRequest;
+    model: ModelConfig;
+    /** How much the provider counts above cn's estimate */
+    ratio: number;
+    tail?: ChatHistoryItem[];
+  },
+): string | undefined {
+  const { next, model, ratio, tail } = request;
+  const check = (kept: ChatHistoryItem[], answering: ModelConfig) =>
+    validateContextLength({
+      chatHistory: [summary, ...kept, ...next.followedBy],
+      model: answering,
+      systemMessage: next.systemMessage,
+      tools: next.tools,
+      safetyBuffer: REQUEST_SAFETY_BUFFER,
+      // A new history: the estimate scaled as the provider counts
+      count: (estimate) => Math.ceil(estimate * ratio),
+    });
+  const { isValid, error } = check(tail ?? [], model);
+  const fits =
+    isValid ||
+    (tail &&
+      (check(tail, withLeastAnswerRoom(model)).isValid ||
+        check(withShortestOutputs(tail), model).isValid));
+  return fits ? undefined : error;
 }
 
 /** Traces a compaction that didn't commit, and reports it unless cancelled */

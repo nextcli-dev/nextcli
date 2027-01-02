@@ -463,15 +463,16 @@ describe("streamChatResponse system message validation", () => {
         },
         user("next"),
       ];
-      const read = " data".repeat(2_100);
+      const read = " data".repeat(2_500);
       const chatHistory = [...measured, call("t1"), output("t1", read)];
       const state = anchoredAfter(measured);
-      // Over the room by a little, as anchored. Shortened, the older output
+      // Over the room by a little, as anchored, with half of the answer's
+      // 1,000 given up. Shortened, the older output
       // no longer extends the anchor: its estimate times 1.9 would stay over
       // even without that output
       const counted = requestTokens(state, { ...shape, chatHistory });
       expect(counted.source).toBe(TokenSource.Anchored);
-      expect(counted.tokens).toBeGreaterThan(8_900);
+      expect(counted.tokens).toBeGreaterThan(9_400);
       const olderTokens = countTotalInputTokens({
         ...shape,
         chatHistory: [output("t0", older)],

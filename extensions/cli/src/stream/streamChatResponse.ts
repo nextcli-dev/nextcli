@@ -4,12 +4,7 @@ import { BaseLlmApi } from "@nextcli/openai-adapters";
 import type { ChatCompletionTool } from "openai/resources.mjs";
 
 import { startCheckpointLoop } from "../checkpoint/preparation.js";
-import { fitCounter, recordKeptCall } from "../checkpoint/state.js";
-import {
-  describeFit,
-  fitHistory,
-  REQUEST_SAFETY_BUFFER,
-} from "../fitHistory.js";
+import { recordKeptCall } from "../checkpoint/state.js";
 import { services } from "../services/index.js";
 import { ToolCall } from "../tools/index.js";
 import { withTraceChain } from "../trace/trace.js";
@@ -23,8 +18,6 @@ import { logger } from "../util/logger.js";
 import {
   countTotalInputTokens,
   estimateOutputTokens,
-  historySentToModel,
-  validateContextLength,
 } from "../util/tokenizer.js";
 
 import type { LimitWrapUp } from "./agentLoopLimits.js";
@@ -34,6 +27,7 @@ import {
   retryAfterOverflow,
 } from "./contextOverflowError.js";
 import { handleContentDisplay, saveFinalAnswer } from "./finalAnswer.js";
+import { fitRequest } from "./fitRequest.js";
 import { handleToolCalls } from "./handleToolCalls.js";
 import { loopBudget } from "./loopBudget.js";
 import { ReasoningAccumulator } from "./reasoning.js";
@@ -66,7 +60,6 @@ import { type CallEnd, endCall, readCallEnd } from "./turnContinuation.js";
 import { turnPrefix } from "./turnPrefix.js";
 
 // Process a single streaming response and return whether we need to continue
-// eslint-disable-next-line max-statements
 export async function processStreamingResponse(
   options: ProcessStreamingResponseOptions,
 ): Promise<{
@@ -81,54 +74,11 @@ export async function processStreamingResponse(
   /** The output tokens the provider reported */
   outputTokens?: number;
 }> {
-  const {
-    model,
-    llmApi,
-    abortController,
-    callbacks,
-    isHeadless,
-    tools,
-    systemMessage,
-  } = options;
+  const { model, llmApi, abortController, callbacks, isHeadless, tools } =
+    options;
 
-  // Validate context length INCLUDING system message and tools. Checkpoint
-  // mode counts as the provider does, as its trigger: by the conversation's
-  // anchor.
-  const countFit =
-    options.checkpoint &&
-    fitCounter(options.checkpoint, {
-      model,
-      chatHistory: options.chatHistory,
-      systemMessage,
-      tools,
-    });
-  const validate = (history: ChatHistoryItem[]) =>
-    validateContextLength({
-      chatHistory: history,
-      model,
-      safetyBuffer: REQUEST_SAFETY_BUFFER,
-      systemMessage,
-      tools,
-      count: countFit && countFit(history),
-    });
-
-  // Too long for the window: fit this request only (the session keeps
-  // everything)
-  const sent = historySentToModel(options.chatHistory);
-  const fitted = options.isCompacting
-    ? { history: sent, removed: 0, shortened: 0 }
-    : fitHistory(sent, (history) => validate(history).isValid);
-  const chatHistory = fitted.history;
-  const validation = validate(chatHistory);
-  if ((fitted.removed > 0 || fitted.shortened > 0) && validation.isValid) {
-    const notice = `Context window full: in this request, ${describeFit(fitted)}. The session keeps them in full.`;
-    logger.warn(notice);
-    callbacks?.onSystemMessage?.(notice);
-  }
-
-  if (!validation.isValid) {
-    throw new Error(`Context length validation failed: ${validation.error}`);
-  }
+  const fitted = fitRequest(options);
+  const { history: chatHistory, inputTokens, maxTokens } = fitted;
 
   const request = await compiledRequest({ ...options, chatHistory });
   const requestStartTime = Date.now();
@@ -148,9 +98,7 @@ export async function processStreamingResponse(
         // OpenAI rejects an empty tools array, so send none at all
         tools: tools?.length ? tools : undefined,
         ...getCompletionOptions(model, { thinkingOff: options.thinkingOff }),
-        ...(options.maxTokens !== undefined && {
-          max_tokens: options.maxTokens,
-        }),
+        ...(maxTokens !== undefined && { max_tokens: maxTokens }),
       },
       retryAbortSignal,
     );
@@ -170,7 +118,7 @@ export async function processStreamingResponse(
     ...request.traced,
     abortSignal: abortController.signal,
     // As a finished call without usage is priced: the count the fit used
-    estimateInputTokens: () => validation.inputTokens ?? 0,
+    estimateInputTokens: () => inputTokens,
     summary: options.isCompacting,
     preparation: options.preparation,
     subagent: options.subagent,
@@ -231,7 +179,7 @@ export async function processStreamingResponse(
       responseEndTime: Date.now(),
       // Used only without a usage chunk: the request as its fit check
       // counted it and the streamed output, so the limits still see the call
-      inputTokens: validation.inputTokens ?? 0,
+      inputTokens,
       outputTokens: estimateOutputTokens(model, {
         content: aiResponse,
         reasoning: reasoning.result(),
@@ -258,7 +206,7 @@ export async function processStreamingResponse(
     // The provider's count of a request the conversation keeps, for the
     // checkpoint trigger, against cn's own estimate: not the count the fit
     // used, which came from the anchor
-    recordKeptCall(options, fitted, fullUsage, validation.estimate);
+    recordKeptCall(options, fitted, fullUsage, fitted.estimate);
 
     // Enhance fullUsage with model and cost for saving to session
     if (fullUsage) {
@@ -268,7 +216,7 @@ export async function processStreamingResponse(
   } catch (error: any) {
     const aborted =
       error.name === "AbortError" || abortController?.signal.aborted;
-    attempts.failed(error, aborted, validation.inputTokens ?? 0);
+    attempts.failed(error, aborted, inputTokens);
 
     if (aborted) {
       logger.debug("Stream aborted by user");

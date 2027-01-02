@@ -17,8 +17,11 @@ import {
   type EngineState,
 } from "../../src/index.js";
 
-// threshold 32,616, prepareAt 26,093, minFold 6,524, waitAt 40,116
-const policy = compactionPolicy({ window: 64_000, outputReserve: 16_384 });
+// threshold 32,616, prepareAt 26,093, minFold 6,524, waitAt 40,116. Too small
+// a window to prepare beside a run's calls: as if it weren't, so the numbers
+// stay easy to read; "on a small window" below has it as it is
+const small = compactionPolicy({ window: 64_000, outputReserve: 16_384 });
+const policy = { ...small, background: true };
 const input = (
   tokens: number,
   preparation = Preparation.None,
@@ -89,6 +92,54 @@ describe("decide", () => {
     expect(decide(fresh, input(32_616, Preparation.None, false))).toEqual({
       kind: DecisionKind.Compact,
       reason: DecisionReason.Over,
+    });
+  });
+
+  describe("on a small window", () => {
+    const at = (
+      tokens: number,
+      preparation = Preparation.None,
+      extra: Partial<DecideInput> = {},
+    ) =>
+      decide(fresh, { ...input(tokens, preparation), policy: small, ...extra });
+
+    it("starts no summary beside the run's calls, and compacts once a request reaches waitAt", () => {
+      const waits = {
+        kind: DecisionKind.None,
+        reason: DecisionReason.NoHeadStart,
+      };
+      expect(small.background).toBe(false);
+      expect(at(26_093)).toEqual(waits);
+      expect(at(32_616)).toEqual(waits);
+      // Nor does a run without budget for a background call compact earlier
+      expect(at(32_616, Preparation.None, { canPrepare: false })).toEqual(
+        waits,
+      );
+      expect(at(40_115)).toEqual(waits);
+      expect(at(40_116).kind).toBe(DecisionKind.Compact);
+    });
+
+    it("prepares one between messages, and commits it as any window does", () => {
+      const idle = { idle: true };
+      expect(at(26_093, Preparation.None, idle).kind).toBe(
+        DecisionKind.Prepare,
+      );
+      expect(at(32_616, Preparation.None, idle).kind).toBe(
+        DecisionKind.Prepare,
+      );
+      expect(at(32_616, Preparation.Ready).kind).toBe(
+        DecisionKind.CommitPrepared,
+      );
+      expect(at(32_616, Preparation.Running).kind).toBe(DecisionKind.None);
+      expect(at(40_116, Preparation.Running).kind).toBe(
+        DecisionKind.CommitPrepared,
+      );
+    });
+
+    it("compacts now when the provider refused the request", () => {
+      expect(at(32_616, Preparation.None, { forced: true }).kind).toBe(
+        DecisionKind.Compact,
+      );
     });
   });
 

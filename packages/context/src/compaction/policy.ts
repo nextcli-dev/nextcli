@@ -8,6 +8,15 @@ export const COMPACTION_BUFFER_RATIO = 0.8;
 export const PREPARE_RATIO = 0.8;
 /** A compaction must be able to free this share of the threshold */
 export const MIN_FOLD_RATIO = 0.2;
+/**
+ * A summary is prepared beside the conversation only when at least this many
+ * tokens lie between its start (`prepareAt`) and the request that needs it
+ * (`waitAt`). A summary takes 13-33 s (Qwen, median 18 s) while a run that
+ * reads files adds 7-9K tokens every 5 s. At 64K with a 16K reserve that is
+ * 14K tokens, one or two reads: runs still waited 13 s of those 18, and the
+ * summaries folded too little or were never used. At 128K it is 27K.
+ */
+export const MIN_HEAD_START = 20_000;
 
 export interface CompactionPolicy {
   window: number;
@@ -24,6 +33,13 @@ export interface CompactionPolicy {
    * this: half the buffer runs ahead, half stays as margin for the count
    */
   waitAt: number;
+  /**
+   * Whether a run prepares summaries beside its own calls: the window leaves
+   * at least `MIN_HEAD_START` for it. Without, it compacts when a request
+   * reaches `waitAt`, from the request just answered: everything the model
+   * has read is folded, and the provider reads it from its cache.
+   */
+  background: boolean;
   /** False when the output reserve leaves no room for input */
   valid: boolean;
   steps: ThresholdStep[];
@@ -50,16 +66,19 @@ export function compactionPolicy(input: {
     Math.floor((window - outputReserve) / 2),
   );
   const threshold = window - outputReserve - buffer;
+  // The first whole token at or above 80%, so `used >= prepareAt` (the CLI's
+  // amber line) means the same as `used >= 0.8 * threshold`
+  const prepareAt = Math.ceil(PREPARE_RATIO * threshold);
+  const waitAt = threshold + Math.floor(buffer / 2);
   return {
     window,
     outputReserve,
     buffer,
     threshold,
-    // The first whole token at or above 80%, so `used >= prepareAt` (the
-    // CLI's amber line) means the same as `used >= 0.8 * threshold`
-    prepareAt: Math.ceil(PREPARE_RATIO * threshold),
+    prepareAt,
     minFold: Math.ceil(MIN_FOLD_RATIO * threshold),
-    waitAt: threshold + Math.floor(buffer / 2),
+    waitAt,
+    background: waitAt - prepareAt >= MIN_HEAD_START,
     valid: threshold > 0,
     steps: [
       { label: "model context length", tokens: window },

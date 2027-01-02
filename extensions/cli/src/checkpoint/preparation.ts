@@ -101,6 +101,11 @@ export interface PrepareRequest {
    * headless turn's): a cut may fold everything before it
    */
   followers?: ChatHistoryItem[];
+  /**
+   * Between messages: the run is over, so no request waits for the summary
+   * and a small window prepares one as well
+   */
+  idle?: boolean;
 }
 
 let keepsAcrossTurns = false;
@@ -175,6 +180,8 @@ export function allowsPreparation(
  * already over the threshold: it starts now rather than at the commit), none
  * is running for this history, enough of it can be folded, the engine's
  * limits allow a compaction and the run's limits leave room for the call.
+ * On a window too small for a head start, only between messages or once the
+ * request is past `waitAt`, when the next one can't go out without it.
  * Not awaited: the summary is made while the tools run, or between messages
  * in the TUI and `cn serve`, from the prefix the provider cached moments
  * earlier. While tools run, the history ends with the step that called them:
@@ -200,6 +207,7 @@ export function maybePrepare(request: PrepareRequest): void {
     policy: policyFor(model),
     preparation: Preparation.None,
     canPrepare,
+    idle: request.idle,
   });
   if (
     kind === DecisionKind.Prepare ||
@@ -468,7 +476,7 @@ export function startCheckpointLoop(input: {
       state.preparation?.follow(undefined);
       if (last && !input.signal.aborted) {
         // Between messages: made from the last request, so cached
-        maybePrepare({ ...last, state, budget: input.budget });
+        maybePrepare({ ...last, state, budget: input.budget, idle: true });
       }
     },
   };

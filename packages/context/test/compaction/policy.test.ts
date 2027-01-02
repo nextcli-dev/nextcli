@@ -33,6 +33,23 @@ describe("compactionPolicy", () => {
     },
   );
 
+  it.each([
+    // window, reserve, tokens from prepareAt to waitAt, background
+    [48_000, 16_384, 10_823, false],
+    [64_000, 16_384, 14_023, false],
+    [80_000, 16_384, 17_223, false],
+    [100_000, 16_384, 21_223, true],
+    [128_000, 16_384, 26_823, true],
+    [200_000, 64_000, 31_700, true],
+  ])(
+    "window %i with reserve %i leaves a summary a head start of %i: in the background %s",
+    (window, outputReserve, headStart, background) => {
+      const policy = compactionPolicy({ window, outputReserve });
+      expect(policy.waitAt - policy.prepareAt).toBe(headStart);
+      expect(policy.background).toBe(background);
+    },
+  );
+
   it("reports a reserve that fills the window as invalid instead of throwing", () => {
     expect(
       compactionPolicy({ window: 8_000, outputReserve: 8_000 }),

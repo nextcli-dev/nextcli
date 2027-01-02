@@ -256,7 +256,8 @@ function goesOut(state: CheckpointState): { compact: false } {
  * Whether checkpoint mode compacts now, with the prepared summary to commit
  * when one is ready and still fits the history. Past the threshold, while
  * the request still fits under `waitAt`, it goes out as it is: a summary
- * still being prepared isn't awaited, and one is started if none runs
+ * still being prepared isn't awaited, and one is started if none runs,
+ * unless the window is too small for a head start
  * (below the threshold one waits for the response, which can fold what the
  * model reads now). From `waitAt` on, one still running is awaited (Escape
  * stops the wait, and nothing changes). One that failed (the engine then

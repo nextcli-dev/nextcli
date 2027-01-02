@@ -38,6 +38,8 @@ export enum DecisionReason {
   Prepared = "prepared",
   /** The host's budget leaves no room for a background call */
   NoBudget = "no-budget",
+  /** The window is too small to prepare a summary beside the run's calls */
+  NoHeadStart = "no-head-start",
   Near = "near",
   Over = "over",
 }
@@ -72,6 +74,11 @@ export interface DecideInput {
   /** Whether the host's limits allow a background summary call */
   canPrepare: boolean;
   /**
+   * Between messages: nothing waits for the summary, so one is prepared
+   * whatever head start the window leaves (`policy.background`)
+   */
+  idle?: boolean;
+  /**
    * The provider refused the request as too long: any fold may help, and
    * the request can't go out without one
    */
@@ -101,6 +108,9 @@ function limit(
  * the summary finish (starting one if none runs); from `waitAt` on, await
  * the preparation or compact now.
  *
+ * A window too small to prepare beside the run's calls (`policy.background`)
+ * starts none before `waitAt`, unless the conversation is `idle`.
+ *
  * The limits turn a needed compaction into `Blocked`, so a host can't
  * compact in a loop: nothing worth folding (a fold just made leaves only
  * the newest step, until the next one arrives), three failures in a user
@@ -108,6 +118,7 @@ function limit(
  */
 export function decide(state: EngineState, input: DecideInput): Decision {
   const { tokens, policy, preparation, canPrepare } = input;
+  const background = policy.background || !!input.idle;
   if (!policy.valid) {
     return { kind: DecisionKind.Blocked, reason: DecisionReason.InvalidPolicy };
   }
@@ -126,6 +137,9 @@ export function decide(state: EngineState, input: DecideInput): Decision {
       if (preparation === Preparation.Running) {
         return { kind: DecisionKind.None, reason: DecisionReason.Prepared };
       }
+      if (!background) {
+        return { kind: DecisionKind.None, reason: DecisionReason.NoHeadStart };
+      }
       if (canPrepare) {
         return { kind: DecisionKind.Prepare, reason: DecisionReason.Over };
       }
@@ -139,6 +153,9 @@ export function decide(state: EngineState, input: DecideInput): Decision {
   }
   if (preparation !== Preparation.None) {
     return { kind: DecisionKind.None, reason: DecisionReason.Prepared };
+  }
+  if (!background) {
+    return { kind: DecisionKind.None, reason: DecisionReason.NoHeadStart };
   }
   return canPrepare
     ? { kind: DecisionKind.Prepare, reason: DecisionReason.Near }
