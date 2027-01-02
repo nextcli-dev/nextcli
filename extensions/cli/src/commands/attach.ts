@@ -1,4 +1,4 @@
-import { createServeClient, normalizeServeUrl } from "../attach/serveClient.js";
+import { createServeClient } from "../attach/serveClient.js";
 import { configureConsoleForHeadless } from "../init.js";
 import { startAttachTUIChat } from "../ui/index.js";
 import { gracefulExit } from "../util/exit.js";
@@ -16,28 +16,13 @@ export async function attach(
   configureConsoleForHeadless(false);
   logger.configureHeadlessMode(false);
 
-  let baseUrl: string;
   try {
-    baseUrl = normalizeServeUrl(options.url);
-  } catch (error) {
-    console.error(`Error: ${formatError(error)}`);
-    await gracefulExit(1);
-    return;
-  }
-
-  const client = createServeClient(baseUrl);
-  let initialState;
-  try {
-    initialState = await client.getState();
-  } catch (error) {
-    console.error(
-      `Error: Could not reach cn serve at ${baseUrl}: ${formatError(error)}`,
-    );
-    await gracefulExit(1);
-    return;
-  }
-
-  try {
+    const client = createServeClient(options.url);
+    const initialState = await client.getState().catch((error) => {
+      throw new Error(
+        `Could not reach cn serve at ${client.baseUrl}: ${formatError(error)}`,
+      );
+    });
     await startAttachTUIChat({
       client,
       initialState,

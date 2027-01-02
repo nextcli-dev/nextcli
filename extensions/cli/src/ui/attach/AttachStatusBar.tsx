@@ -86,20 +86,17 @@ export const AttachStatusBar: React.FC<AttachStatusBarProps> = ({
   return (
     <Box flexDirection="row" justifyContent="space-between" alignItems="center">
       <Box marginLeft={2} flexDirection="row" alignItems="center">
-        {mode === "normal" ? (
-          <React.Fragment>
-            {showingExitMessage ? (
-              <Text color="dim" wrap="truncate-start">
-                ctrl+c to exit
-              </Text>
-            ) : workspaceLabel ? (
-              <Text color="dim" wrap="truncate-start">
-                {workspaceLabel}
-              </Text>
-            ) : null}
-          </React.Fragment>
+        {showingExitMessage ? (
+          <Text color="dim" wrap="truncate-start">
+            ctrl+c to exit
+          </Text>
         ) : (
           <ModeBadge mode={mode} />
+        )}
+        {!showingExitMessage && mode === "normal" && !!workspaceLabel && (
+          <Text color="dim" wrap="truncate-start">
+            {workspaceLabel}
+          </Text>
         )}
         {contextUsage && (
           <React.Fragment>

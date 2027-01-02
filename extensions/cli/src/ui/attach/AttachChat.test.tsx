@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createServeClient } from "../../attach/serveClient.js";
 import type { ServeSnapshot } from "../../session.js";
 import { BackgroundSubagentState } from "../../subagent/background.js";
+import { settled } from "../../test-helpers/settled.js";
 
 import { AttachChat } from "./AttachChat.js";
 
@@ -16,12 +17,27 @@ const ESCAPE = "\u001b";
 const TAB = "\t";
 const SHIFT_TAB = "\u001b[Z";
 
+interface ErrorResponse {
+  status: number;
+  error: string;
+}
+
 interface MockServe {
   url: string;
   state: ServeSnapshot;
   diffResponse: { status: number; body: Record<string, unknown> };
   permissionResponse: Record<string, unknown>;
+  /** Refuses the answers, and keeps the requests pending */
+  permissionError?: ErrorResponse;
+  exitError?: ErrorResponse;
+  /** By subagent id */
+  stopErrors: Record<string, ErrorResponse>;
   failState: boolean;
+  /** Leaves GET /state without an answer */
+  hangState: boolean;
+  /** GET /state requests without an answer, and how many the client dropped */
+  hungStates: number;
+  droppedStates: number;
   messages: string[];
   permissions: Array<Record<string, unknown>>;
   pauses: number;
@@ -70,7 +86,11 @@ async function startMockServe(
       },
     },
     permissionResponse: { success: true, approved: true },
+    stopErrors: {},
     failState: false,
+    hangState: false,
+    hungStates: 0,
+    droppedStates: 0,
     messages: [],
     permissions: [],
     pauses: 0,
@@ -91,7 +111,17 @@ async function startMockServe(
         res.end(JSON.stringify(payload));
       };
 
+      const refuse = ({ status, error }: ErrorResponse) =>
+        send(status, { error });
+
       if (req.method === "GET" && req.url === "/state") {
+        if (mock.hangState) {
+          mock.hungStates += 1;
+          res.on("close", () => {
+            mock.droppedStates += 1;
+          });
+          return;
+        }
         if (mock.failState) {
           send(503, { error: "server restarting" });
           return;
@@ -119,6 +149,10 @@ async function startMockServe(
       }
       if (req.method === "POST" && req.url === "/permission") {
         mock.permissions.push(body);
+        if (mock.permissionError) {
+          refuse(mock.permissionError);
+          return;
+        }
         mock.state = {
           ...mock.state,
           pendingPermissions: mock.state.pendingPermissions.filter(
@@ -145,6 +179,10 @@ async function startMockServe(
       if (req.method === "POST" && req.url?.startsWith("/subagents/")) {
         const id = decodeURIComponent(req.url.split("/")[2]);
         mock.stoppedSubagents.push(id);
+        if (mock.stopErrors[id]) {
+          refuse(mock.stopErrors[id]);
+          return;
+        }
         mock.state = {
           ...mock.state,
           subagents: mock.state.subagents.map((s) =>
@@ -160,6 +198,10 @@ async function startMockServe(
       }
       if (req.method === "POST" && req.url === "/exit") {
         mock.exits += 1;
+        if (mock.exitError) {
+          refuse(mock.exitError);
+          return;
+        }
         send(200, { success: true, message: "Server shutting down" });
         return;
       }
@@ -171,7 +213,11 @@ async function startMockServe(
   const { port } = server.address() as AddressInfo;
   mock.url = `http://127.0.0.1:${port}`;
   mock.close = () =>
-    new Promise<void>((resolve) => server.close(() => resolve()));
+    new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      // fetch may keep a spare connection open, which close() waits for
+      server.closeAllConnections();
+    });
   return mock;
 }
 
@@ -186,6 +232,19 @@ describe("AttachChat", () => {
   beforeEach(async () => {
     mock = await startMockServe();
   });
+
+  const frame = () => app!.lastFrame() ?? "";
+  const shows = (...texts: string[]) =>
+    until(() => texts.forEach((text) => expect(frame()).toContain(text)));
+  /** One key or text, once the screen that shows listens for it */
+  const press = async (input: string) => {
+    await settled();
+    app!.stdin.write(input);
+  };
+  const send = async (message: string) => {
+    await press(message);
+    await press(ENTER);
+  };
 
   afterEach(async () => {
     app?.unmount();
@@ -249,16 +308,14 @@ describe("AttachChat", () => {
 
     await until(() => expect(app!.lastFrame()).toContain("Serve Model X"));
 
-    app.stdin.write("Fix the bug");
-    await until(() => expect(app!.lastFrame()).toContain("Fix the bug"));
-    app.stdin.write(ENTER);
+    await send("Fix the bug");
 
     await until(() => expect(mock.messages).toEqual(["Fix the bug"]));
 
     // Server begins processing -> Escape sends POST /pause
     mock.state = { ...mock.state, isProcessing: true };
     await until(() => expect(app!.lastFrame()).toContain("esc to interrupt"));
-    app.stdin.write(ESCAPE);
+    await press(ESCAPE);
 
     await until(() => expect(mock.pauses).toBe(1));
   });
@@ -290,7 +347,7 @@ describe("AttachChat", () => {
 
     // First ask: Shift+Tab -> approve + remember: true
     await until(() => expect(app!.lastFrame()).toContain("a.txt"));
-    app.stdin.write(SHIFT_TAB);
+    await press(SHIFT_TAB);
 
     await until(() =>
       expect(mock.permissions).toEqual([
@@ -303,7 +360,7 @@ describe("AttachChat", () => {
 
     // Second ask is a background subagent: Esc rejects WITHOUT stopStream
     await until(() => expect(app!.lastFrame()).toContain("Subagent tester"));
-    app.stdin.write(ESCAPE);
+    await press(ESCAPE);
 
     await until(() =>
       expect(mock.permissions).toEqual([
@@ -326,7 +383,7 @@ describe("AttachChat", () => {
       pendingPermissions: [secondFg],
     };
     await until(() => expect(app!.lastFrame()).toContain("b.txt"));
-    app.stdin.write(ESCAPE);
+    await press(ESCAPE);
 
     await until(() =>
       expect(mock.permissions[2]).toEqual({
@@ -350,7 +407,7 @@ describe("AttachChat", () => {
       pendingPermissions: [thirdFg],
     };
     await until(() => expect(app!.lastFrame()).toContain("c.txt"));
-    app.stdin.write(TAB);
+    await press(TAB);
 
     await until(() =>
       expect(mock.permissions[3]).toEqual({
@@ -384,9 +441,7 @@ describe("AttachChat", () => {
       expect(frame).toContain("tester (Run tests)");
     });
 
-    app.stdin.write("/jobs");
-    await until(() => expect(app!.lastFrame()).toContain("/jobs"));
-    app.stdin.write(ENTER);
+    await send("/jobs");
 
     await until(() => {
       const frame = app!.lastFrame() ?? "";
@@ -395,9 +450,9 @@ describe("AttachChat", () => {
     });
 
     // Open detail view and press x to stop
-    app.stdin.write(ENTER);
+    await press(ENTER);
     await until(() => expect(app!.lastFrame()).toContain("Subagent tester"));
-    app.stdin.write("x");
+    await press("x");
 
     await until(() => expect(mock.stoppedSubagents).toEqual(["subagent_1"]));
     await until(() => expect(app!.lastFrame()).toContain("stopped"));
@@ -443,15 +498,15 @@ describe("AttachChat", () => {
 
     // Typing at a background subagent's prompt moves input to UserInput without answering
     await until(() => expect(app!.lastFrame()).toContain("Subagent tester"));
-    app.stdin.write("/jobs");
-    await until(() => expect(app!.lastFrame()).toContain("/jobs"));
+    await press("/jobs");
+    await until(() => expect(app!.lastFrame()).toContain("● /jobs"));
     expect(mock.permissions).toEqual([]);
-    app.stdin.write(ENTER);
+    await press(ENTER);
 
     await until(() =>
       expect(app!.lastFrame()).toContain("Background Jobs (2)"),
     );
-    app.stdin.write("a");
+    await press("a");
 
     await until(() =>
       expect([...mock.stoppedSubagents].sort()).toEqual([
@@ -467,9 +522,7 @@ describe("AttachChat", () => {
 
     await until(() => expect(app!.lastFrame()).toContain("Serve Model X"));
 
-    app.stdin.write("/diff");
-    await until(() => expect(app!.lastFrame()).toContain("/diff"));
-    app.stdin.write(ENTER);
+    await send("/diff");
 
     await until(() => {
       const frame = app!.lastFrame() ?? "";
@@ -477,9 +530,7 @@ describe("AttachChat", () => {
       expect(frame).toContain("const x = 1;");
     });
 
-    // Close overlay with Escape (let DiffViewer's useInput subscribe first)
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    app.stdin.write(ESCAPE);
+    await press(ESCAPE);
     await until(() => expect(app!.lastFrame()).not.toContain("Git Diff"));
 
     // 404 error shows notice instead of opening diff viewer
@@ -487,13 +538,133 @@ describe("AttachChat", () => {
       status: 404,
       body: { error: "Not in a git repository", diff: "" },
     };
-    app.stdin.write("/diff");
-    await until(() => expect(app!.lastFrame()).toContain("/diff"));
-    app.stdin.write(ENTER);
+    await send("/diff");
 
     await until(() =>
       expect(app!.lastFrame()).toContain("Not in a git repository"),
     );
+  });
+
+  it("shows initialState before the first poll answers", async () => {
+    mock.hangState = true;
+    app = render(
+      <AttachChat
+        client={createServeClient(mock.url)}
+        initialState={makeSnapshot({
+          modelTitle: "Attached Model",
+          isProcessing: true,
+        })}
+        pollIntervalMs={20}
+      />,
+    );
+
+    await shows("Attached Model", "project-alpha", "esc to interrupt");
+  });
+
+  it("offers the serve commands for /, and completes them", async () => {
+    app = render(
+      <AttachChat client={createServeClient(mock.url)} pollIntervalMs={20} />,
+    );
+    await shows("Serve Model X");
+
+    await press("/");
+    await shows(
+      "View or stop background subagents",
+      "Show git diff against main branch",
+      "Shut down the serve session and exit",
+    );
+    expect(frame()).not.toContain("Clear the chat history");
+
+    await press("di");
+    await press(TAB);
+    await press("now");
+    await shows("● /diff now");
+  });
+
+  it("sends a message at once while the server works, without shell mode or file search", async () => {
+    mock.state = makeSnapshot({ isProcessing: true });
+    app = render(
+      <AttachChat client={createServeClient(mock.url)} pollIntervalMs={20} />,
+    );
+    await shows("esc to interrupt");
+
+    await press("!ls");
+    await shows("● !ls");
+    await press(ENTER);
+    await until(() => expect(mock.messages).toEqual(["!ls"]));
+
+    // File search would take this Enter to pick a file
+    await send("@src");
+    await until(() => expect(mock.messages).toEqual(["!ls", "@src"]));
+  });
+
+  it("asks again when an answer didn't reach the server, but not when it was stale", async () => {
+    const ask = {
+      requestId: "req-1",
+      toolName: "Write",
+      toolArgs: { filepath: "a.txt", content: "hi" },
+      timestamp: Date.now(),
+      hasDynamicEvaluation: false,
+    };
+    mock.state = makeSnapshot({
+      pendingPermission: ask,
+      pendingPermissions: [ask],
+    });
+    mock.permissionError = { status: 502, error: "bad gateway" };
+    app = render(
+      <AttachChat client={createServeClient(mock.url)} pollIntervalMs={20} />,
+    );
+
+    await shows("Would you like to continue?");
+    await press(TAB);
+    await shows(
+      "Failed to send permission decision: bad gateway",
+      "Would you like to continue?",
+    );
+
+    mock.permissionError = { status: 400, error: "Invalid request ID" };
+    await press(TAB);
+    await shows("Invalid request ID", "Ask anything");
+    expect(frame()).not.toContain("Would you like to continue?");
+    expect(mock.permissions).toHaveLength(2);
+  });
+
+  it("reports the subagents 'a' couldn't stop, except those that had finished", async () => {
+    const running = (id: string) => ({
+      id,
+      name: id,
+      task: "Work",
+      state: BackgroundSubagentState.Running,
+      toolCallId: `call_${id}`,
+      startedAt: Date.now(),
+      progress: "Working",
+      cost: 0,
+    });
+    mock.state = makeSnapshot({
+      subagents: [running("finished"), running("stuck")],
+    });
+    mock.stopErrors = {
+      finished: { status: 404, error: "No running subagent finished" },
+    };
+    app = render(
+      <AttachChat client={createServeClient(mock.url)} pollIntervalMs={20} />,
+    );
+    await shows("Subagents: 2 running");
+    await send("/jobs");
+    await shows("Background Jobs (2)");
+
+    await press("a");
+    await until(() => expect(mock.stoppedSubagents).toHaveLength(2));
+    await shows("stopped");
+    expect(frame()).not.toContain("Failed to stop");
+
+    mock.state = makeSnapshot({
+      subagents: [running("finished"), running("stuck")],
+    });
+    mock.stopErrors.stuck = { status: 500, error: "stop failed" };
+    await until(() => expect(frame()).not.toContain("stopped"));
+    await press("a");
+    await shows("Failed to stop a subagent: stop failed");
   });
 
   it("posts POST /exit on /exit and leaves the TUI", async () => {
@@ -505,15 +676,97 @@ describe("AttachChat", () => {
 
     await until(() => expect(app!.lastFrame()).toContain("Serve Model X"));
 
-    app.stdin.write("/exit");
-    await until(() => expect(app!.lastFrame()).toContain("/exit"));
-    app.stdin.write(ENTER);
+    await send("/exit");
 
     await until(() => {
       expect(mock.exits).toBe(1);
       expect(onExit).toHaveBeenCalledOnce();
     });
   });
+
+  it("stays attached when the server or a proxy refuses /exit", async () => {
+    const onExit = vi.fn();
+    mock.exitError = { status: 403, error: "Forbidden" };
+    app = render(
+      <AttachChat
+        client={createServeClient(mock.url)}
+        onExit={onExit}
+        pollIntervalMs={20}
+      />,
+    );
+    await shows("Serve Model X");
+
+    await send("/exit");
+    await shows("cn serve may still be running: Forbidden");
+    expect(onExit).not.toHaveBeenCalled();
+
+    // It still follows the server, and can try again
+    mock.state = { ...mock.state, modelTitle: "Serve Model Y" };
+    await shows("Serve Model Y");
+    mock.exitError = undefined;
+    await send("/exit");
+    await until(() => expect(onExit).toHaveBeenCalledOnce());
+  });
+
+  it("leaves on /exit when the server is already gone", async () => {
+    const onExit = vi.fn();
+    app = render(
+      <AttachChat
+        client={createServeClient(mock.url)}
+        onExit={onExit}
+        pollIntervalMs={20}
+      />,
+    );
+    await shows("Serve Model X");
+
+    await mock.close();
+    await shows("Disconnected");
+    await send("/exit");
+    await until(() => expect(onExit).toHaveBeenCalledOnce());
+  });
+
+  it("shows a disconnect when the server stops answering, and recovers", async () => {
+    app = render(
+      <AttachChat
+        client={createServeClient(mock.url, { timeoutMs: 200 })}
+        initialState={makeSnapshot()}
+        pollIntervalMs={20}
+      />,
+    );
+    await shows("Serve Model X");
+
+    mock.hangState = true;
+    await shows("Connection error", "Disconnected");
+
+    mock.hangState = false;
+    await until(() => expect(frame()).not.toContain("Disconnected"));
+  });
+
+  it.each(["/exit", "unmount"])(
+    "drops the poll in flight on %s",
+    async (leave) => {
+      mock.hangState = true;
+      app = render(
+        <AttachChat
+          client={createServeClient(mock.url)}
+          initialState={makeSnapshot()}
+          onExit={() => {}}
+          pollIntervalMs={20}
+        />,
+      );
+      await until(() => expect(mock.hungStates).toBe(1));
+      expect(mock.droppedStates).toBe(0);
+
+      if (leave === "unmount") {
+        app.unmount();
+      } else {
+        await send(leave);
+      }
+
+      await until(() => expect(mock.droppedStates).toBe(1));
+      expect(mock.hungStates).toBe(1);
+    },
+  );
 
   it("shows a disconnect banner when polling fails and recovers when the server returns", async () => {
     const client = createServeClient(mock.url);

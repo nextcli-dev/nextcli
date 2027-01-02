@@ -75,10 +75,12 @@ export interface JobsSelectorViewProps {
   onCancel: () => void;
   /** Calls wait for approval, which the chat screen asks for */
   approvalsWaiting?: number;
+  /** Listed before the jobs. One leaves the list once its report is read */
   subagents: readonly BackgroundSubagentView[];
   jobs?: readonly BackgroundJob[];
   onStopSubagent: (id: string) => void;
   onStopAllSubagents: () => void;
+  /** Called for the job on screen, which may have ended already */
   onCancelJob?: (id: string) => void;
 }
 
@@ -125,7 +127,6 @@ export function JobsSelectorView({
         onStopSubagent(selectedSubagentId);
         return;
       }
-      // Cancel the selected job if it's still active
       if (input === "x" && selectedJob && onCancelJob) {
         onCancelJob(selectedJob.id);
         return;

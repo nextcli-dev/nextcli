@@ -39,6 +39,7 @@ import {
 } from "../../subagent/background.js";
 import { telemetryService } from "../../telemetry/telemetryService.js";
 import { startTestSubagent } from "../../test-helpers/backgroundSubagent.js";
+import { settled } from "../../test-helpers/settled.js";
 import type { PreprocessedToolCall } from "../../tools/types.js";
 import { currentTraceChain, withTraceChain } from "../../trace/trace.js";
 import { escapeEvents } from "../../util/cli.js";
@@ -147,13 +148,6 @@ const answered = (count: number) =>
     expect(frame()).not.toContain("esc to interrupt");
     expect(frame()).toContain("Ask anything");
   });
-
-/** Lets everything that is ready run: effects, and turns that would start */
-const settled = async () => {
-  for (let i = 0; i < 20; i++) {
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-};
 
 /** One key, once the screen that shows listens for it */
 const press = async (key: string) => {

@@ -67,6 +67,23 @@ describe("E2E: cn attach", () => {
     expect(unreachable.stderr).toContain("Could not reach cn serve");
   });
 
+  it("refuses a server that isn't cn serve", async () => {
+    const other = http.createServer((_req, res) => res.end('{"status":"ok"}'));
+    await new Promise<void>((resolve) => other.listen(0, "127.0.0.1", resolve));
+    const { port } = other.address() as net.AddressInfo;
+    try {
+      const result = await runCLI(context, {
+        args: ["attach", "--url", `http://127.0.0.1:${port}`],
+      });
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain(
+        `Could not reach cn serve at http://127.0.0.1:${port}: The response is not a cn serve session`,
+      );
+    } finally {
+      other.close();
+    }
+  });
+
   it("drives a real cn serve session through the attach HTTP client and guards TTY-less attach", async () => {
     let requestCount = 0;
     mockServer = await setupMockLLMTest(context, {

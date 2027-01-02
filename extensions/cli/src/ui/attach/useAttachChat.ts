@@ -50,6 +50,7 @@ export function useAttachChat({
   const exitingRef = useRef(false);
   const pollInFlightRef = useRef(false);
   const pendingPollRef = useRef(false);
+  const pollAbortRef = useRef<AbortController | null>(null);
   const lastRawRef = useRef<string | null>(
     initialState ? JSON.stringify(initialState) : null,
   );
@@ -86,8 +87,10 @@ export function useAttachChat({
       return;
     }
     pollInFlightRef.current = true;
+    const abort = new AbortController();
+    pollAbortRef.current = abort;
     try {
-      const next = await client.getState();
+      const next = await client.getState(abort.signal);
       if (!mountedRef.current || exitingRef.current) return;
       applySnapshot(next);
     } catch (error) {
@@ -113,6 +116,7 @@ export function useAttachChat({
     return () => {
       mountedRef.current = false;
       clearInterval(timer);
+      pollAbortRef.current?.abort();
     };
   }, [pollIntervalMs, pollNow]);
 
@@ -192,10 +196,21 @@ export function useAttachChat({
 
       if (trimmed === "/exit") {
         exitingRef.current = true;
+        pollAbortRef.current?.abort();
         try {
           await client.exitServer();
-        } catch {
-          // Server may close the socket while shutting down
+        } catch (error) {
+          // fetch fails with a TypeError when the server is already gone. After
+          // any other error, such as a refusal from a proxy, it may still run.
+          if (!(error instanceof TypeError)) {
+            exitingRef.current = false;
+            if (mountedRef.current) {
+              onShowStatusMessage(
+                `cn serve may still be running: ${formatError(error)}. Press Ctrl+D to leave it.`,
+              );
+            }
+            return;
+          }
         }
         onExit();
         return;
@@ -225,8 +240,8 @@ export function useAttachChat({
         const result = await client.answerPermission({
           requestId,
           approved,
-          remember: approved ? !!createPolicy : false,
-          stopStream: approved ? false : !!stopStream,
+          remember: createPolicy,
+          stopStream,
         });
         if (
           mountedRef.current &&
@@ -294,9 +309,25 @@ export function useAttachChat({
     const running = (snapshot?.subagents ?? []).filter(
       (s) => s.state === BackgroundSubagentState.Running,
     );
-    await Promise.allSettled(running.map((s) => client.stopSubagent(s.id)));
+    const results = await Promise.allSettled(
+      running.map((s) => client.stopSubagent(s.id)),
+    );
+    // 404: it finished before the request arrived
+    const failure = results.find(
+      (result) =>
+        result.status === "rejected" &&
+        !(
+          result.reason instanceof ServeHttpError &&
+          result.reason.status === 404
+        ),
+    );
+    if (failure?.status === "rejected" && mountedRef.current) {
+      onShowStatusMessage(
+        `Failed to stop a subagent: ${formatError(failure.reason)}`,
+      );
+    }
     await pollNow();
-  }, [client, pollNow, snapshot?.subagents]);
+  }, [client, onShowStatusMessage, pollNow, snapshot?.subagents]);
 
   return {
     snapshot,

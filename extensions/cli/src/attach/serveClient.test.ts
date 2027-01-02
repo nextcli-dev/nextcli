@@ -1,7 +1,15 @@
 import * as http from "http";
 import type { AddressInfo } from "net";
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import {
   createServeClient,
@@ -34,13 +42,36 @@ describe("normalizeServeUrl", () => {
       /query string or fragment/,
     );
   });
+
+  it("rejects credentials without printing the password", () => {
+    for (const url of [
+      "https://user:hunter2@host.example/agent",
+      "https://user@host.example",
+      "https://:hunter2@host.example?token=1",
+    ]) {
+      expect(() => normalizeServeUrl(url)).toThrow(
+        /^Invalid serve URL\. URL must not include a username or password\.$/,
+      );
+    }
+  });
 });
+
+const EMPTY_STATE = {
+  session: { history: [] },
+  pendingPermissions: [],
+  subagents: [],
+};
 
 describe("createServeClient", () => {
   let server: http.Server;
   let baseUrl: string;
   let received: Array<{ method?: string; url?: string; body?: unknown }>;
-  let nextResponse: { status: number; body: unknown; raw?: string };
+  let nextResponse: {
+    status: number;
+    body: unknown;
+    raw?: string;
+    hang?: boolean;
+  };
 
   beforeAll(async () => {
     received = [];
@@ -56,6 +87,9 @@ describe("createServeClient", () => {
           url: req.url,
           body: data ? JSON.parse(data) : undefined,
         });
+        if (nextResponse.hang) {
+          return;
+        }
         res.writeHead(nextResponse.status, {
           "Content-Type": "application/json",
         });
@@ -70,7 +104,11 @@ describe("createServeClient", () => {
   });
 
   afterAll(async () => {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      // fetch may keep a spare connection open, which close() waits for
+      server.closeAllConnections();
+    });
   });
 
   beforeEach(() => {
@@ -82,8 +120,8 @@ describe("createServeClient", () => {
     const client = createServeClient(baseUrl);
     expect(client.baseUrl).not.toMatch(/\/$/);
 
-    nextResponse = { status: 200, body: { isProcessing: false } };
-    await client.getState();
+    nextResponse = { status: 200, body: EMPTY_STATE };
+    expect(await client.getState()).toEqual(EMPTY_STATE);
 
     nextResponse = { status: 200, body: { queued: true, position: 1 } };
     expect(await client.sendMessage("hello")).toEqual({
@@ -168,5 +206,62 @@ describe("createServeClient", () => {
     expect(err).toBeInstanceOf(ServeHttpError);
     expect(err.status).toBe(500);
     expect(err.message).toBe("upstream error");
+  });
+
+  it.each([200, 204])("rejects an empty %i response", async (status) => {
+    nextResponse = { status, body: null, raw: "" };
+
+    await expect(createServeClient(baseUrl).getState()).rejects.toThrow(
+      "Empty response from server",
+    );
+  });
+
+  it.each([
+    null,
+    [],
+    "ok",
+    {},
+    { status: "ok" },
+    { ...EMPTY_STATE, session: null },
+    { ...EMPTY_STATE, session: { history: {} } },
+    { ...EMPTY_STATE, pendingPermissions: undefined },
+    { ...EMPTY_STATE, subagents: {} },
+  ])("rejects a /state that isn't a serve session: %j", async (body) => {
+    nextResponse = { status: 200, body };
+
+    await expect(createServeClient(baseUrl).getState()).rejects.toThrow(
+      "not a cn serve session",
+    );
+  });
+
+  it("cancels a request through its signal", async () => {
+    nextResponse = { status: 200, body: null, hang: true };
+    const client = createServeClient(baseUrl);
+
+    for (const request of [
+      (signal: AbortSignal) => client.getState(signal),
+      (signal: AbortSignal) => client.exitServer(signal),
+      (signal: AbortSignal) => client.getDiff(signal),
+      (signal: AbortSignal) => client.sendMessage("hello", signal),
+    ]) {
+      received = [];
+      const controller = new AbortController();
+      const answer = request(controller.signal);
+      await vi.waitFor(() => expect(received).toHaveLength(1));
+      controller.abort();
+      await expect(answer).rejects.toMatchObject({ name: "AbortError" });
+    }
+  });
+
+  it("gives up on a server that doesn't answer /state or /exit", async () => {
+    nextResponse = { status: 200, body: null, hang: true };
+    const client = createServeClient(baseUrl, { timeoutMs: 50 });
+
+    await expect(client.getState()).rejects.toMatchObject({
+      name: "TimeoutError",
+    });
+    await expect(client.exitServer()).rejects.toMatchObject({
+      name: "TimeoutError",
+    });
   });
 });
