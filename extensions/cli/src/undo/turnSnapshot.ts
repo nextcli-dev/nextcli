@@ -34,7 +34,8 @@ export async function beginTurnSnapshot(): Promise<OpenTurn | undefined> {
     await storeTurnEnd(previous);
   }
   const snapshot = services.snapshot;
-  if (!snapshot.isEnabled()) return undefined;
+  // A server's initial prompt may arrive while git is still opening.
+  // beginTurn waits for it and returns undefined when snapshots are off.
   const history = services.chatHistory.getHistory();
   const index = lastUserIndex(history);
   if (index < 0) return undefined;
@@ -152,7 +153,7 @@ export async function applyUndo(
     mode === "code-and-conversation"
       ? history.slice(plan.fromIndex)
       : undefined;
-  const result = await services.snapshot.undo(plan, removed);
+  const result = await services.snapshot.undo(plan, removed, history);
   const parts = [
     `Restored ${plural(result.restored.length, "file")}`,
     `deleted ${plural(result.deleted.length, "file")}`,
@@ -183,6 +184,10 @@ export async function applyRedo(
 ): Promise<{ history?: ChatHistoryItem[]; message: string }> {
   if (!services.snapshot.isEnabled()) {
     return { message: services.snapshot.offMessage("Redo") };
+  }
+  if (!services.snapshot.matchesRedoHistory(history)) {
+    services.snapshot.clearRedo();
+    return { message: "Nothing to redo." };
   }
   const redone = await services.snapshot.redo();
   if (!redone) return { message: "Nothing to redo." };

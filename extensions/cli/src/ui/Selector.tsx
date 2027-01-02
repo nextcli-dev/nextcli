@@ -17,6 +17,7 @@ interface SelectorProps<T extends SelectorOption> {
   error: string | null;
   loadingMessage?: string;
   currentId?: string | null;
+  maxVisible?: number;
   onSelect: (option: T) => void;
   onCancel: () => void;
   onNavigate: (newIndex: number) => void;
@@ -35,6 +36,7 @@ export function Selector<T extends SelectorOption>({
   error,
   loadingMessage = "Loading...",
   currentId,
+  maxVisible = options.length,
   onSelect,
   onCancel,
   onNavigate,
@@ -124,14 +126,17 @@ export function Selector<T extends SelectorOption>({
     </>
   );
 
+  const start = Math.max(0, selectedIndex - maxVisible + 1);
   return (
     <Box {...defaultBoxStyles("blue")}>
       <Text color="blue" bold>
         {title}
+        {options.length > maxVisible &&
+          ` (${selectedIndex + 1}/${options.length})`}
       </Text>
       <Box flexDirection="column" marginTop={1}>
-        {options.map((option, index) => {
-          const isSelected = index === selectedIndex;
+        {options.slice(start, start + maxVisible).map((option, index) => {
+          const isSelected = start + index === selectedIndex;
           const isCurrent = currentId === option.id;
           const render = renderOption || defaultRenderOption;
 

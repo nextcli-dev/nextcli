@@ -7,11 +7,14 @@ import React, {
   useState,
 } from "react";
 
+import { attachCommands } from "../../attach/commands.js";
 import type { ServeClient } from "../../attach/serveClient.js";
 import type { SlashCommand } from "../../commands/commands.js";
 import type { ServeSnapshot } from "../../session.js";
+import { RestoreSelectorView } from "../../undo/RestoreSelector.js";
 import { logger } from "../../util/logger.js";
 import { ActionStatus } from "../components/ActionStatus.js";
+import { QuizPrompt } from "../components/QuizPrompt.js";
 import { StaticChatContent } from "../components/StaticChatContent.js";
 import { ToolPermissionSelector } from "../components/ToolPermissionSelector.js";
 import { BottomSectionContext } from "../context/BottomSectionContext.js";
@@ -23,84 +26,42 @@ import { SubagentPanelView } from "../subagents/SubagentPanel.js";
 import { UserInput } from "../UserInput.js";
 
 import { AttachStatusBar } from "./AttachStatusBar.js";
+import { CommandScreen } from "./CommandScreen.js";
 import { useAttachChat } from "./useAttachChat.js";
 
 type AttachScreen = "chat" | "jobs" | "diff";
 
-const ATTACH_SLASH_COMMANDS: SlashCommand[] = [
-  {
-    name: "jobs",
-    description: "View or stop background subagents",
-    category: "system",
-  },
-  {
-    name: "diff",
-    description: "Show git diff against main branch",
-    category: "system",
-  },
-  {
-    name: "exit",
-    description: "Shut down the serve session and exit",
-    category: "system",
-  },
-];
+const ATTACH_SLASH_COMMANDS: SlashCommand[] = Object.entries(
+  attachCommands,
+).map(([name, description]) => ({ name, description, category: "system" }));
 
 interface AttachActiveScreenProps {
   screen: AttachScreen;
   diffContent: string;
-  subagents: ServeSnapshot["subagents"];
-  permissionRequests: ReturnType<typeof useAttachChat>["permissionRequests"];
-  activePermissionRequest: ReturnType<
-    typeof useAttachChat
-  >["activePermissionRequest"];
-  isProcessing: boolean;
-  isCompacting: boolean;
-  typedAtPrompt: string;
+  chat: ReturnType<typeof useAttachChat>;
   onCloseScreen: () => void;
-  onStopSubagent: (id: string) => void;
-  onStopAllSubagents: () => void;
-  onTypeAtPrompt: (text: string) => void;
-  onTypingChange: (typing: boolean) => void;
-  onToolPermissionResponse: (
-    requestId: string,
-    approved: boolean,
-    createPolicy?: boolean,
-    stopStream?: boolean,
-  ) => void;
-  onUserMessage: (message: string) => void;
-  onInterrupt: () => void;
   onRefreshScreen: () => void;
 }
 
 const AttachActiveScreen: React.FC<AttachActiveScreenProps> = ({
   screen,
   diffContent,
-  subagents,
-  permissionRequests,
-  activePermissionRequest,
-  isProcessing,
-  isCompacting,
-  typedAtPrompt,
+  chat,
   onCloseScreen,
-  onStopSubagent,
-  onStopAllSubagents,
-  onTypeAtPrompt,
-  onTypingChange,
-  onToolPermissionResponse,
-  onUserMessage,
-  onInterrupt,
   onRefreshScreen,
 }) => {
+  const { snapshot, activePermissionRequest, commandScreen } = chat;
+  const question = snapshot?.pendingQuestion;
   if (screen === "diff") {
     return <DiffViewer diffContent={diffContent} onClose={onCloseScreen} />;
   }
   if (screen === "jobs") {
     return (
       <JobsSelectorView
-        subagents={subagents}
-        approvalsWaiting={permissionRequests.length}
-        onStopSubagent={onStopSubagent}
-        onStopAllSubagents={onStopAllSubagents}
+        subagents={snapshot?.subagents ?? []}
+        approvalsWaiting={chat.permissionRequests.length}
+        onStopSubagent={chat.handleStopSubagent}
+        onStopAllSubagents={chat.handleStopAllSubagents}
         onCancel={onCloseScreen}
       />
     );
@@ -116,26 +77,58 @@ const AttachActiveScreen: React.FC<AttachActiveScreenProps> = ({
         hasDynamicEvaluation={activePermissionRequest.hasDynamicEvaluation}
         subagent={activePermissionRequest.subagent}
         waiting={activePermissionRequest.waiting}
-        onType={onTypeAtPrompt}
-        onResponse={onToolPermissionResponse}
+        onType={chat.handleTypeAtPrompt}
+        onResponse={chat.handleToolPermissionResponse}
+      />
+    );
+  }
+  if (question) {
+    return (
+      <QuizPrompt
+        key={`${question.requestId}:${chat.questionAttempt}`}
+        {...question}
+        onAnswer={chat.handleQuestion}
+      />
+    );
+  }
+  const { restore } = chat;
+  if (restore) {
+    return (
+      <RestoreSelectorView
+        key={restore.id}
+        chatHistory={restore.history}
+        fromIndex={restore.fromIndex}
+        loadPlan={() => chat.previewUndo(restore.id)}
+        onCancel={chat.cancelRestore}
+        onConfirm={chat.confirmRestore}
+      />
+    );
+  }
+  if (commandScreen) {
+    return (
+      <CommandScreen
+        screen={commandScreen}
+        onClose={chat.closeCommand}
+        onSelect={chat.handleCommand}
       />
     );
   }
   return (
     <UserInput
-      onSubmit={onUserMessage}
-      isWaitingForResponse={isProcessing}
-      isCompacting={isCompacting}
+      onSubmit={chat.handleUserMessage}
+      isWaitingForResponse={snapshot?.isProcessing ?? false}
+      isCompacting={snapshot?.isCompacting}
       inputMode={true}
-      onInterrupt={onInterrupt}
+      onInterrupt={chat.handleInterrupt}
+      onCycleModes={() => chat.handleCommand("mode", "cycle")}
       wasInterrupted={false}
       disabled={false}
       localFeatures={false}
       slashCommands={ATTACH_SLASH_COMMANDS}
-      placeholder="Ask anything, / for commands (/jobs, /diff, /exit)"
+      placeholder="Ask anything, / for commands"
       onRefreshScreen={onRefreshScreen}
-      initialText={typedAtPrompt}
-      onTypingChange={onTypingChange}
+      initialText={chat.typedAtPrompt}
+      onTypingChange={chat.handleTypingChange}
     />
   );
 };
@@ -212,22 +205,7 @@ export const AttachChat: React.FC<AttachChatProps> = ({
     exit();
   }, [exit, onExit]);
 
-  const {
-    snapshot,
-    connectionError,
-    responseStartTime,
-    compactionStartTime,
-    permissionRequests,
-    activePermissionRequest,
-    typedAtPrompt,
-    handleTypingChange,
-    handleTypeAtPrompt,
-    handleUserMessage,
-    handleToolPermissionResponse,
-    handleInterrupt,
-    handleStopSubagent,
-    handleStopAllSubagents,
-  } = useAttachChat({
+  const chat = useAttachChat({
     client,
     initialState,
     initialPrompt,
@@ -237,11 +215,31 @@ export const AttachChat: React.FC<AttachChatProps> = ({
     onShowStatusMessage: handleShowStatusMessage,
     onExit: handleExit,
   });
+  const {
+    snapshot,
+    connectionError,
+    responseStartTime,
+    compactionStartTime,
+    permissionRequests,
+  } = chat;
 
   const { renderMessage } = useMessageRenderer();
   const isVerboseMode = useMemo(() => logger.isLevelEnabled("debug"), []);
 
   const chatHistory = snapshot?.session.history ?? [];
+  const sessionId = snapshot?.session.sessionId;
+  const [refreshTrigger, setRefreshTrigger] = useState(0);
+  const previous = useRef({ sessionId, length: chatHistory.length });
+  useEffect(() => {
+    const last = previous.current;
+    if (
+      last.sessionId &&
+      (last.sessionId !== sessionId || last.length > chatHistory.length)
+    ) {
+      setRefreshTrigger((value) => value + 1);
+    }
+    previous.current = { sessionId, length: chatHistory.length };
+  }, [sessionId, chatHistory.length]);
   const isProcessing = snapshot?.isProcessing ?? false;
   const isCompacting = snapshot?.isCompacting ?? false;
   const messageQueueLength = snapshot?.messageQueueLength ?? 0;
@@ -260,6 +258,7 @@ export const AttachChat: React.FC<AttachChatProps> = ({
           showIntroMessage={false}
           chatHistory={chatHistory}
           renderMessage={renderMessage}
+          refreshTrigger={refreshTrigger}
           redrawTrigger={redrawTrigger}
           isTurnRunning={isProcessing || isCompacting}
         />
@@ -294,7 +293,7 @@ export const AttachChat: React.FC<AttachChatProps> = ({
           </Box>
         )}
 
-        {screen === "chat" && (
+        {screen === "chat" && !chat.commandScreen && (
           <SubagentPanelView
             subagents={subagents}
             permissionRequests={permissionRequests}
@@ -305,32 +304,8 @@ export const AttachChat: React.FC<AttachChatProps> = ({
           <AttachActiveScreen
             screen={screen}
             diffContent={diffContent}
-            subagents={subagents}
-            permissionRequests={permissionRequests}
-            activePermissionRequest={activePermissionRequest}
-            isProcessing={isProcessing}
-            isCompacting={isCompacting}
-            typedAtPrompt={typedAtPrompt}
+            chat={chat}
             onCloseScreen={closeScreen}
-            onStopSubagent={(id) => void handleStopSubagent(id)}
-            onStopAllSubagents={() => void handleStopAllSubagents()}
-            onTypeAtPrompt={handleTypeAtPrompt}
-            onTypingChange={handleTypingChange}
-            onToolPermissionResponse={(
-              id,
-              approved,
-              createPolicy,
-              stopStream,
-            ) =>
-              void handleToolPermissionResponse(
-                id,
-                approved,
-                createPolicy,
-                stopStream,
-              )
-            }
-            onUserMessage={(msg) => void handleUserMessage(msg)}
-            onInterrupt={() => void handleInterrupt()}
             onRefreshScreen={() => setRedrawTrigger((prev) => prev + 1)}
           />
         </BottomSectionContext.Provider>

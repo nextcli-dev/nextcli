@@ -195,6 +195,7 @@ export function mergeParentOptions(parentCommand: Command, options: any): any {
     "confineReads",
     "passEnv",
     "allowPrivateFetch",
+    "snapshots",
     "agent",
     "maxTurns",
     "maxSessionTokens",

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import * as path from "path";
 
 import type { ChatHistoryItem } from "@nextcli/chat-contracts";
@@ -39,6 +40,8 @@ interface RedoEntry {
   targets: RestoreTarget[];
   /** Messages the undo removed. */
   removedHistory?: ChatHistoryItem[];
+  /** Conversation that must still be present for /redo. */
+  keptHistory?: ChatHistoryItem[];
 }
 
 export interface OpenTurn {
@@ -47,14 +50,19 @@ export interface OpenTurn {
   written: string[];
 }
 
-/** Only the terminal UI: never `-p`, `cn serve` or `cn review`. */
+/** The terminal UI and `cn serve` have someone to request a restore. */
 export function shouldSnapshot(
-  options: { headless?: boolean; snapshots?: boolean },
+  options: {
+    headless?: boolean;
+    approvalsAvailable?: boolean;
+    snapshots?: boolean;
+  },
   environment: NodeJS.ProcessEnv = process.env,
 ): boolean {
   const value = environment.NEXTCLI_SNAPSHOTS?.trim().toLowerCase();
   const offByEnv = value === "0" || value === "false" || value === "off";
-  return !options.headless && options.snapshots !== false && !offByEnv;
+  const attended = !options.headless || options.approvalsAvailable === true;
+  return attended && options.snapshots !== false && !offByEnv;
 }
 
 export class SnapshotService extends BaseService<SnapshotServiceState> {
@@ -264,20 +272,29 @@ export class SnapshotService extends BaseService<SnapshotServiceState> {
   async undo(
     plan: UndoPlan,
     removedHistory?: ChatHistoryItem[],
+    historyAtUndo?: readonly ChatHistoryItem[],
   ): Promise<RestoreResult> {
     const snapshotter = this.requireSnapshotter();
-    const pushRedo = (redoTree: string) => {
+    const keptHistory = (removed?: ChatHistoryItem[]) => {
+      if (!historyAtUndo) return undefined;
+      return removed
+        ? historyAtUndo.slice(0, historyAtUndo.length - removed.length)
+        : [...historyAtUndo];
+    };
+    const pushRedo = (redoTree: string, history?: ChatHistoryItem[]) => {
       this.redoStack.push({
         targets: plan.plan.targets.map((t) => ({ ...t, tree: redoTree })),
-        removedHistory,
+        removedHistory: history,
+        keptHistory: keptHistory(history),
       });
       this.setState({ canRedo: true });
     };
     try {
       const result = await snapshotter.restore(plan.plan.targets);
-      pushRedo(result.redoTree);
+      pushRedo(result.redoTree, removedHistory);
       return result;
     } catch (error) {
+      // On a partial restore, the conversation hasn't been removed.
       if (error instanceof RestoreError) pushRedo(error.redoTree);
       throw error;
     }
@@ -304,6 +321,25 @@ export class SnapshotService extends BaseService<SnapshotServiceState> {
     if (this.redoStack.length === 0) return;
     this.redoStack = [];
     this.setState({ canRedo: false });
+  }
+
+  /** Redo is only safe while the conversation is still the one undo left. */
+  matchesRedoHistory(history: readonly ChatHistoryItem[]): boolean {
+    const entry = this.redoStack.at(-1);
+    if (!entry) return false;
+    const kept = entry.keptHistory;
+    if (!kept) return true;
+    // The terminal UI appends a system notice after undo. Compact replaces
+    // the conversation, so extra non-system messages still refuse redo.
+    if (history.length < kept.length) return false;
+    return (
+      kept.every(
+        (item, i) =>
+          isDeepStrictEqual(item.message, history[i].message) &&
+          item.conversationSummary === history[i].conversationSummary,
+      ) &&
+      history.slice(kept.length).every((item) => item.message.role === "system")
+    );
   }
 
   private turnsFrom(

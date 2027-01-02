@@ -52,10 +52,14 @@ import { setSessionEffort } from "../util/modelSettings.js";
 import { readStdinSync } from "../util/stdin.js";
 
 import { ExtendedCommandOptions } from "./BaseCommandOptions.js";
+import { runServeCommand } from "./serve.commands.js";
 import { serveContext } from "./serve.context.js";
 import { type ServerState } from "./serve.helpers.js";
 import { permissionHandler } from "./serve.permission.js";
+import { ServeQuestions } from "./serve.questions.js";
+import { configureServeSettings } from "./serve.settings.js";
 import { serverTurns } from "./serve.turns.js";
+import { getUndoState, previewUndo, redo, undo } from "./serve.undo.js";
 
 interface ServeOptions extends ExtendedCommandOptions {
   timeout?: string;
@@ -129,9 +133,11 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
 
   // Initialize services with tool permission overrides
   const { permissionOverrides } = processCommandFlags(options);
+  configureServeSettings(options);
 
   await initializeServices({
-    options,
+    // A read-only server cannot accept a restore, even from a resumed chat.
+    options: options.readonly ? { ...options, snapshots: false } : options,
     toolPermissionOverrides: permissionOverrides,
     headless: true, // Skip onboarding in serve mode
     // Tool calls are approved through POST /permission
@@ -206,6 +212,7 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
     session,
     config,
     model,
+    llmApi,
     isProcessing: false,
     isCompacting: false,
     lastActivity: Date.now(),
@@ -264,26 +271,73 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
   telemetryService.recordSessionStart();
   telemetryService.startActiveTime();
 
-  const turns = serverTurns(state, llmApi);
+  const turns = serverTurns(state);
+  const questions = new ServeQuestions();
 
   const app = express();
   app.use(express.json());
   const context = serveContext();
 
   // GET /state - Return the current state
-  app.get("/state", (_req: Request, res: Response) => {
+  app.get("/state", (req: Request, res: Response) => {
     state.lastActivity = Date.now();
+    if (req.get("X-NextCLI-Questions") === "1") questions.poll();
     syncSessionHistory();
     const snapshot = stateSnapshot();
     snapshot.session.usage = getSessionUsage();
+    // The client gets opaque restore choices, not the shadow git checkpoints.
+    snapshot.session.history = snapshot.session.history.map(
+      ({ checkpoint: _checkpoint, ...item }) => item,
+    );
     res.json({
       ...snapshot,
+      pendingQuestion: questions.pending,
+      undo: getUndoState(),
       mode: services.toolPermissions.getCurrentMode(),
       modelTitle: state.model.name || state.model.model,
       isCompacting: state.isCompacting,
       context: context(state.model),
     } satisfies ServeSnapshot);
   });
+
+  app.post("/question", (req, res) => {
+    state.lastActivity = Date.now();
+    try {
+      // Resolve the tool first, as in the local TUI. Only Ctrl+C ends the
+      // turn; a skipped question or an expired poll lets the agent continue.
+      if (questions.answer(req.body).dismissed) pause();
+      res.json({ success: true });
+    } catch (error) {
+      res.status(400).json({ error: formatError(error) });
+    }
+  });
+
+  // Session mutations, including disk restores, cannot overlap a turn.
+  // /jobs is a read-only screen and stays available during one.
+  app.post(
+    ["/command", "/undo/preview", "/undo", "/redo"],
+    async (req, res) => {
+      state.lastActivity = Date.now();
+      if (req.path === "/command" && req.body?.command === "jobs")
+        return res.json({ jobs: true });
+      if (turns.busy || !state.serverRunning) {
+        return res
+          .status(409)
+          .json({ error: "Wait for the current turn to finish." });
+      }
+      try {
+        const result = await turns.command(async () => {
+          if (req.path === "/undo/preview") return previewUndo(req.body);
+          if (req.path === "/undo") return { message: await undo(req.body) };
+          if (req.path === "/redo") return { message: await redo(req.body) };
+          return runServeCommand(state, req.body);
+        });
+        res.json(result);
+      } catch (error) {
+        res.status(400).json({ error: formatError(error) });
+      }
+    },
+  );
 
   // POST /message - Queue a message without interrupting the current turn
   app.post("/message", async (req: Request, res: Response) => {
@@ -321,7 +375,7 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
     state.lastActivity = Date.now();
 
     // Check if there's anything to pause
-    if (!state.isProcessing) {
+    if (!state.isProcessing && !state.isCompacting) {
       return res.json({
         success: false,
         message: "No active processing to pause",
@@ -387,6 +441,7 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
       inactivityChecker = null;
     }
     state.currentAbortController?.abort();
+    questions.dispose();
     dropSubagents();
   };
 
@@ -444,12 +499,15 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
     if (!isLoopback(server.address() as AddressInfo)) {
       console.log(
         chalk.yellow(
-          "Warning: there is no authentication. Anyone who can reach this address can give the agent tasks, approve its tool calls and save allow rules in ~/.continue/permissions.yaml for future sessions.",
+          "Warning: there is no authentication. Anyone who can reach this address can give the agent tasks, approve its tool calls and save allow rules in ~/.continue/permissions.yaml for future sessions. They can also switch modes and configurations, resume chats and restore files.",
         ),
       );
     }
     console.log(chalk.dim("Endpoints:"));
     console.log(chalk.dim("  GET  /state      - Get current agent state"));
+    console.log(chalk.dim("  POST /command    - Run a session command"));
+    console.log(chalk.dim("  POST /question   - Answer a question set"));
+    console.log(chalk.dim("  POST /undo, /redo - Restore a turn"));
     console.log(
       chalk.dim(
         "  POST /message    - Send a message (body: { message: string })",
@@ -509,7 +567,7 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
   // Check for inactivity and shutdown
   inactivityChecker = setInterval(() => {
     if (
-      !state.isProcessing &&
+      !turns.busy &&
       runningSubagents().length === 0 &&
       Date.now() - state.lastActivity > timeoutMs
     ) {

@@ -272,6 +272,51 @@ describe("turn snapshots in the chat", () => {
     expect(readFileSync(path.join(root, "b.txt"), "utf8")).toBe("b\n");
   });
 
+  it("refuses redo after the conversation is replaced", async () => {
+    await runTurn("first", () =>
+      writeFileSync(path.join(root, "a.txt"), "a2\n"),
+    );
+    await runTurn("second", () =>
+      writeFileSync(path.join(root, "b.txt"), "b\n"),
+    );
+    const history = services.chatHistory.getHistory();
+    const plan = await services.snapshot.planUndo(history, 2);
+    const undone = await applyUndo(history, plan, "code-and-conversation");
+    const summary = {
+      message: { role: "user" as const, content: "summary" },
+      contextItems: [],
+      conversationSummary: "summary",
+    };
+    expect(await applyRedo([summary])).toEqual({
+      message: "Nothing to redo.",
+    });
+    expect(existsSync(path.join(root, "b.txt"))).toBe(false);
+    expect(services.snapshot.getState().canRedo).toBe(false);
+    expect(undone.history).toEqual(history.slice(0, 2));
+  });
+
+  it("still redoes after a system notice is appended", async () => {
+    await runTurn("edit a", () =>
+      writeFileSync(path.join(root, "a.txt"), "a2\n"),
+    );
+    const history = services.chatHistory.getHistory();
+    const plan = await services.snapshot.planUndo(history, 0);
+    const undone = await applyUndo(history, plan, "code-and-conversation");
+    const withNotice = [
+      ...(undone.history ?? []),
+      {
+        message: {
+          role: "system" as const,
+          content: "Use /redo to put them back.",
+        },
+        contextItems: [],
+      },
+    ];
+    const redone = await applyRedo(withNotice);
+    expect(redone.message).toMatch(/Re-applied/);
+    expect(readFileSync(path.join(root, "a.txt"), "utf8")).toBe("a2\n");
+  });
+
   it("restores code only and keeps the conversation", async () => {
     await runTurn("edit a", () =>
       writeFileSync(path.join(root, "a.txt"), "a2\n"),

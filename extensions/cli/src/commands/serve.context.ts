@@ -17,6 +17,7 @@ export function serveContext() {
       model,
       currentMode,
       permissions,
+      services.quiz.canAskQuestions(),
       services.mcp.getState().tools,
     ];
     if (key.every((value, i) => value === previous[i])) {

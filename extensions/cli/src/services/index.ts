@@ -309,6 +309,7 @@ export async function initializeServices(initOptions: ServiceInitOptions = {}) {
       snapshotService.initialize({
         enabled: shouldSnapshot({
           headless: initOptions.headless,
+          approvalsAvailable: initOptions.approvalsAvailable,
           snapshots: commandOptions.snapshots,
         }),
       }),

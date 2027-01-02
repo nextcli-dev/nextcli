@@ -14,6 +14,7 @@ import {
   vi,
 } from "vitest";
 
+import * as compaction from "../compaction.js";
 import { toolPermissionManager } from "../permissions/permissionManager.js";
 import { services } from "../services/index.js";
 import { AgentLoopBudget } from "../stream/agentLoopLimits.js";
@@ -390,6 +391,32 @@ it("runs a message sent after /pause once the paused turn has ended", async () =
   release();
   await answered(2);
   expect(asked[1]).toEqual(["Next"]);
+});
+
+it("cancels a running /compact with /pause", async () => {
+  const compact = vi.spyOn(compaction, "compactChatHistory").mockImplementation(
+    (_history, _model, _api, options) =>
+      new Promise((_resolve, reject) => {
+        const { signal } = options!.abortController!;
+        signal.addEventListener("abort", () => reject(signal.reason));
+      }),
+  );
+  const command = post("/command", { command: "compact" });
+  await until(async () =>
+    expect(await getState()).toMatchObject({
+      isProcessing: false,
+      isCompacting: true,
+    }),
+  );
+
+  expect(await post("/pause")).toMatchObject({ body: { success: true } });
+
+  expect(await command).toEqual({
+    status: 200,
+    body: { message: "Compaction cancelled." },
+  });
+  expect((await getState()).isCompacting).toBe(false);
+  compact.mockRestore();
 });
 
 it("doesn't shut down for inactivity while a subagent runs, or right after", async () => {

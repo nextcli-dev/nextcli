@@ -1,11 +1,17 @@
-import type { ChatHistoryItem } from "@nextcli/chat-contracts";
+import type { ChatHistoryItem, Session } from "@nextcli/chat-contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import * as compaction from "../../compaction.js";
+import type { CompactionResult } from "../../compaction.js";
+import { services } from "../../services/index.js";
 import { handleAutoCompaction as coreHandleAutoCompaction } from "../../stream/streamChatResponse.autoCompaction.js";
 import { dropSubagents } from "../../subagent/background.js";
 import { startTestSubagent } from "../../test-helpers/backgroundSubagent.js";
 
-import { handleAutoCompaction } from "./useChat.compaction.js";
+import {
+  handleAutoCompaction,
+  handleCompactCommand,
+} from "./useChat.compaction.js";
 
 vi.mock("../../stream/streamChatResponse.autoCompaction.js", () => ({
   handleAutoCompaction: vi.fn(),
@@ -145,5 +151,52 @@ describe("TUI auto-compaction before a message", () => {
       content: expect.stringContaining("2 earlier messages were left out"),
     });
     expect(result?.newHistory.at(-1)).toBe(message);
+  });
+});
+
+describe("/compact in the TUI", () => {
+  it("keeps the snapshot a subagent's turn got while the summary was made", async () => {
+    await services.chatHistory.initialize(undefined, true);
+    services.chatHistory.addUserMessage("Delegate");
+    const kept = services.chatHistory.getHistory();
+    const summarized = Promise.withResolvers<CompactionResult>();
+    vi.spyOn(compaction, "compactChatHistory").mockReturnValue(
+      summarized.promise,
+    );
+    const setChatHistory = vi.fn();
+    const compact = handleCompactCommand({
+      chatHistory: kept,
+      model: {},
+      llmApi: {},
+      setChatHistory,
+      setCompactionIndex: vi.fn(),
+      currentSession: { history: kept } as Session,
+      setCurrentSession: vi.fn(),
+      setIsCompacting: vi.fn(),
+      setCompactionStartTime: vi.fn(),
+      setCompactionAbortController: vi.fn(),
+    });
+
+    const checkpoint = { v: 1 as const, roots: [] };
+    services.chatHistory.setCheckpoint(0, checkpoint);
+    // A checkpoint keeps the newest messages after its summary
+    const summary: ChatHistoryItem = {
+      message: { role: "assistant", content: "Summary" },
+      contextItems: [],
+      conversationSummary: "Summary",
+    };
+    summarized.resolve({
+      compactedHistory: [summary, ...kept],
+      compactionIndex: 0,
+      compactionContent: "Summary",
+      omittedMessages: 0,
+      shortenedOutputs: 0,
+    });
+    await compact;
+
+    expect(setChatHistory.mock.calls[0][0]).toEqual([
+      summary,
+      { ...kept[0], checkpoint },
+    ]);
   });
 });

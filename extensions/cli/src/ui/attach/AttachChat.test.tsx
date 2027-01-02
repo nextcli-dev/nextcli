@@ -1,14 +1,24 @@
 import * as http from "http";
 import type { AddressInfo } from "net";
 
+import { normalizeQuestionArgs } from "@nextcli/ask-question";
 import { render } from "ink-testing-library";
 import React from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 
 import { createServeClient } from "../../attach/serveClient.js";
 import type { ServeSnapshot } from "../../session.js";
 import { BackgroundSubagentState } from "../../subagent/background.js";
 import { settled } from "../../test-helpers/settled.js";
+import { renderInTty } from "../../test-helpers/ttyRender.js";
 
 import { AttachChat } from "./AttachChat.js";
 
@@ -35,10 +45,19 @@ interface MockServe {
   failState: boolean;
   /** Leaves GET /state without an answer */
   hangState: boolean;
+  /** Answers the request hangState left, and those after it */
+  releaseState: () => void;
+  currentModel: string;
   /** GET /state requests without an answer, and how many the client dropped */
   hungStates: number;
   droppedStates: number;
   messages: string[];
+  commands: { command: string; arg?: string }[];
+  answers: unknown[];
+  restores: unknown[];
+  acceptsQuestions: boolean;
+  /** Refuses the answers, and keeps the question pending */
+  questionError?: ErrorResponse;
   permissions: Array<Record<string, unknown>>;
   pauses: number;
   stoppedSubagents: string[];
@@ -90,8 +109,14 @@ async function startMockServe(
     failState: false,
     hangState: false,
     hungStates: 0,
+    releaseState: () => {},
+    currentModel: "first",
     droppedStates: 0,
     messages: [],
+    commands: [],
+    answers: [],
+    restores: [],
+    acceptsQuestions: false,
     permissions: [],
     pauses: 0,
     stoppedSubagents: [],
@@ -115,8 +140,13 @@ async function startMockServe(
         send(status, { error });
 
       if (req.method === "GET" && req.url === "/state") {
+        mock.acceptsQuestions = req.headers["x-nextcli-questions"] === "1";
         if (mock.hangState) {
           mock.hungStates += 1;
+          mock.releaseState = () => {
+            mock.hangState = false;
+            send(200, mock.state);
+          };
           res.on("close", () => {
             mock.droppedStates += 1;
           });
@@ -127,6 +157,62 @@ async function startMockServe(
           return;
         }
         send(200, mock.state);
+        return;
+      }
+      if (req.method === "POST" && req.url === "/question") {
+        mock.answers.push(body);
+        if (mock.questionError) {
+          refuse(mock.questionError);
+          return;
+        }
+        mock.state.pendingQuestion = null;
+        send(200, { success: true });
+        return;
+      }
+      if (req.method === "POST" && req.url === "/undo/preview") {
+        mock.restores.push(body);
+        send(200, {
+          id: "confirm-1",
+          fromIndex: 0,
+          turns: 1,
+          plan: {
+            restore: ["server.txt"],
+            delete: [],
+            conflicts: [],
+            skipped: [],
+          },
+        });
+        return;
+      }
+      if (
+        req.method === "POST" &&
+        (req.url === "/undo" || req.url === "/redo")
+      ) {
+        mock.restores.push(body);
+        mock.state.undo = { choices: [], redoId: "redo-1" };
+        send(200, {
+          message: req.url === "/undo" ? "Restored file" : "Re-applied turn",
+        });
+        return;
+      }
+      if (req.method === "POST" && req.url === "/command") {
+        mock.commands.push(body);
+        if (body.command === "model" && !body.arg) {
+          send(200, {
+            title: "Choose server model",
+            choices: [
+              { value: "first", label: "First" },
+              { value: "second", label: "Second" },
+            ].map((choice) => ({
+              ...choice,
+              selected: choice.value === mock.currentModel,
+            })),
+          });
+        } else if (body.command === "context") {
+          send(200, { report: "Server context report" });
+        } else {
+          send(200, { message: `Selected ${body.arg}` });
+        }
         return;
       }
       if (req.method === "POST" && req.url === "/message") {
@@ -572,13 +658,207 @@ describe("AttachChat", () => {
       "View or stop background subagents",
       "Show git diff against main branch",
       "Shut down the serve session and exit",
+      "Start a new chat",
+      "Select a permission mode",
     );
-    expect(frame()).not.toContain("Clear the chat history");
+    await press("\u001b[A");
+    await shows("Switch models", "Preview and restore the last turn");
 
     await press("di");
     await press(TAB);
     await press("now");
     await shows("● /diff now");
+  });
+
+  it("sends the first message only after a poll that offers to answer questions", async () => {
+    mock.hangState = true;
+    app = render(
+      <AttachChat
+        client={createServeClient(mock.url)}
+        pollIntervalMs={20}
+        initialPrompt="Fix the tests"
+      />,
+    );
+    await until(() => expect(mock.hungStates).toBe(1));
+    expect(mock.acceptsQuestions).toBe(true);
+    await settled();
+    expect(mock.messages).toEqual([]);
+
+    mock.releaseState();
+    await until(() => expect(mock.messages).toEqual(["Fix the tests"]));
+  });
+
+  it("opens a menu on the server's current choice", async () => {
+    mock.currentModel = "second";
+    app = render(
+      <AttachChat
+        client={createServeClient(mock.url)}
+        pollIntervalMs={20}
+        initialPrompt="/model"
+      />,
+    );
+    await shows("Choose server model");
+
+    await press(ENTER);
+
+    await shows("Selected second");
+  });
+
+  it("uses server choices, reports and Shift+Tab without adding chat turns", async () => {
+    app = render(
+      <AttachChat
+        client={createServeClient(mock.url)}
+        pollIntervalMs={20}
+        initialPrompt="/model"
+      />,
+    );
+    await shows("Choose server model", "First", "Second");
+    await press("\u001b[B");
+    await press(ENTER);
+    await shows("Selected second");
+    await press(SHIFT_TAB);
+    await shows("Selected cycle");
+    await send("/rename A new name");
+    await shows("Selected A new name");
+    await send("/context");
+    await shows("Server context report");
+    await press(ESCAPE);
+    await shows("Ask anything");
+    expect(mock.commands).toEqual([
+      { command: "model" },
+      { command: "model", arg: "second" },
+      { command: "mode", arg: "cycle" },
+      { command: "rename", arg: "A new name" },
+      { command: "context" },
+    ]);
+    expect(mock.messages).toEqual([]);
+  });
+
+  it("advertises question support and answers the displayed request", async () => {
+    mock.state.pendingQuestion = {
+      requestId: "quiz-1",
+      set: normalizeQuestionArgs({
+        questions: [{ question: "Pick a color", options: ["Blue", "Red"] }],
+      }),
+    };
+    app = render(
+      <AttachChat client={createServeClient(mock.url)} pollIntervalMs={20} />,
+    );
+    await shows("Pick a color", "Blue", "Red");
+    expect(mock.acceptsQuestions).toBe(true);
+    await press(ENTER);
+    await shows("Ask anything");
+    expect(mock.answers).toEqual([
+      {
+        requestId: "quiz-1",
+        answers: {
+          dismissed: false,
+          answers: [{ status: "answered", selected: ["Blue"] }],
+        },
+      },
+    ]);
+    expect(mock.messages).toEqual([]);
+  });
+
+  it("asks the question again when the answer didn't reach the server", async () => {
+    mock.questionError = { status: 503, error: "server restarting" };
+    mock.state.pendingQuestion = {
+      requestId: "quiz-1",
+      set: normalizeQuestionArgs({
+        questions: [{ question: "Pick a color", options: ["Blue", "Red"] }],
+      }),
+    };
+    app = render(
+      <AttachChat client={createServeClient(mock.url)} pollIntervalMs={20} />,
+    );
+    await shows("Pick a color");
+    await press(ENTER);
+    await shows("server restarting", "Pick a color", "Blue", "Red");
+    expect(mock.answers).toHaveLength(1);
+
+    mock.questionError = undefined;
+    await press(ENTER);
+    await shows("Ask anything");
+    expect(mock.answers).toHaveLength(2);
+    expect(mock.answers[1]).toEqual(mock.answers[0]);
+  });
+
+  it.each([
+    { change: "an undone turn", sessionId: "sess-1", left: 2 },
+    { change: "another session", sessionId: "sess-2", left: 4 },
+  ])(
+    "clears the screen and prints the chat again after $change",
+    async (to) => {
+      const chat = (...texts: string[]) =>
+        texts.map((content) => ({
+          message: { role: "user" as const, content },
+          contextItems: [],
+        }));
+      const history = chat(
+        "first ask",
+        "second ask",
+        "third ask",
+        "fourth ask",
+      );
+      mock.state.session.history = history;
+      const { stdout, unmount } = renderInTty(
+        <AttachChat client={createServeClient(mock.url)} pollIntervalMs={20} />,
+      );
+      onTestFinished(() => unmount());
+      await until(() => expect(stdout.outputSince()).toContain("fourth ask"));
+      const mark = stdout.writes.length;
+
+      mock.state = {
+        ...mock.state,
+        session: {
+          ...mock.state.session,
+          sessionId: to.sessionId,
+          history: history.slice(0, to.left),
+        },
+      };
+
+      // The old chat goes from the scrollback too
+      await until(() => {
+        const after = stdout.outputSince(mark);
+        const cleared = after.split("\u001b[3J").at(1);
+        expect(cleared).toContain("first ask");
+      });
+      expect(stdout.outputSince(mark).includes("fourth ask")).toBe(
+        to.left === 4,
+      );
+    },
+  );
+
+  it("shows serve's restore preview, supports cancel, then sends only its confirmation ID and mode", async () => {
+    mock.state.undo = { choices: [{ id: "choice-1", fromIndex: 0 }] };
+    mock.state.session.history = [
+      {
+        message: { role: "user", content: "Change this file" },
+        contextItems: [],
+      },
+    ];
+    app = render(
+      <AttachChat client={createServeClient(mock.url)} pollIntervalMs={20} />,
+    );
+    await shows("Ask anything");
+    await send("/undo");
+    await shows("Undo turn from: Change this file", "server.txt");
+    await press(ESCAPE);
+    await shows("Ask anything");
+    expect(mock.restores).toEqual([{ id: "choice-1" }]);
+    await send("/undo");
+    await shows("server.txt");
+    await press("\u001b[B");
+    await press(ENTER);
+    await shows("Restored file");
+    await send("/redo");
+    await shows("Re-applied turn");
+    expect(mock.restores.slice(1)).toEqual([
+      { id: "choice-1" },
+      { id: "confirm-1", mode: "code" },
+      { id: "redo-1" },
+    ]);
+    expect(mock.messages).toEqual([]);
   });
 
   it("sends a message at once while the server works, without shell mode or file search", async () => {

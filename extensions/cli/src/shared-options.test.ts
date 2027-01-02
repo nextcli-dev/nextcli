@@ -20,6 +20,23 @@ describe("--max-subagents", () => {
   });
 });
 
+describe("--no-snapshots", () => {
+  it.each([
+    [["serve", "--no-snapshots"], false],
+    [["--no-snapshots", "serve"], false],
+    [["serve"], true],
+  ])("reaches a subcommand: %j", (args, snapshots) => {
+    const program = addCommonOptions(new Command());
+    let options: unknown;
+    program.command("serve").action((own) => {
+      options = mergeParentOptions(program, own);
+    });
+    program.parse(args, { from: "user" });
+
+    expect(options).toMatchObject({ snapshots });
+  });
+});
+
 describe("--effort", () => {
   it("accepts known levels in any case", () => {
     expect(parseEffortOption("High")).toBe("high");

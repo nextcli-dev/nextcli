@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
+import { ServeQuestions } from "../commands/serve.questions.js";
 import {
   getServiceSync,
   initializeServices,
@@ -10,6 +11,7 @@ import {
 import type { ToolPermissionServiceState } from "../services/ToolPermissionService.js";
 
 import { getRequestTools } from "./handleToolCalls.js";
+import { turnPrefix } from "./turnPrefix.js";
 
 describe("getRequestTools - Tool Filtering", () => {
   beforeEach(() => {
@@ -220,15 +222,33 @@ describe("getRequestTools - Tool Filtering", () => {
     expect(toolNames).not.toContain("AskQuestion");
   });
 
-  test("cn serve gets no AskQuestion: its client can approve tools but not answer questions", async () => {
+  test("cn serve updates AskQuestion mid-turn only for a capable client", async () => {
     await initializeServices({ headless: true, approvalsAvailable: true });
     // Serve runs the loop as attended, so it asks for the attended tool list
     expect(services.toolPermissions.isHeadless()).toBe(false);
-
-    const toolNames = (await getRequestTools(false)).map(
-      (t) => t.function.name,
-    );
-    expect(toolNames).toContain("Read");
-    expect(toolNames).not.toContain("AskQuestion");
+    const questions = new ServeQuestions();
+    const prefix = turnPrefix({
+      model: services.model.getState().model!,
+      isHeadless: false,
+    });
+    const names = async () =>
+      (await prefix()).tools.map((t) => t.function.name);
+    const systemMessage = vi
+      .spyOn(services.systemMessage, "getSystemMessage")
+      .mockResolvedValue("Test");
+    try {
+      const bare = await names();
+      expect(bare).toContain("Read");
+      expect(bare).not.toContain("AskQuestion");
+      questions.poll();
+      expect(await names()).toContain("AskQuestion");
+      const headless = await getRequestTools(true);
+      expect(headless.map((t) => t.function.name)).not.toContain("AskQuestion");
+      questions.dispose();
+      expect(await names()).not.toContain("AskQuestion");
+    } finally {
+      systemMessage.mockRestore();
+      questions.dispose();
+    }
   });
 });

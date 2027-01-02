@@ -13,6 +13,8 @@ import { isValidSessionId } from "@nextcli/context";
 import { v4 as uuidv4 } from "uuid";
 
 import type { PendingPermission } from "./commands/serve.helpers.js";
+import type { PendingQuestion } from "./commands/serve.questions.js";
+import type { getUndoState } from "./commands/serve.undo.js";
 import { DEFAULT_SESSION_TITLE } from "./constants/session.js";
 import type { ContextUsage } from "./context/usage.js";
 import { historyManager } from "./historyManager.js";
@@ -260,6 +262,9 @@ export interface ServeSnapshot extends StateSnapshot {
   modelTitle: string;
   isCompacting: boolean;
   context: ContextUsage | null;
+  /** Absent on servers predating interactive session commands. */
+  pendingQuestion?: PendingQuestion | null;
+  undo?: ReturnType<typeof getUndoState>;
 }
 
 export function getCompleteStateSnapshot(
@@ -538,6 +543,26 @@ export function loadSessionById(sessionId: string): Session | null {
     logger.error("Error loading session by ID:", error);
     return null;
   }
+}
+
+/** A serve session must not change workspaces or silently create a missing chat. */
+export function findWorkspaceSession(sessionId: string): Session {
+  const session = isValidSessionId(sessionId) && loadSessionById(sessionId);
+  if (
+    !session ||
+    session.sessionId !== sessionId ||
+    session.workspaceDirectory !== process.cwd() ||
+    !session.history.length
+  ) {
+    throw new Error("Session not found in this workspace.");
+  }
+  return session;
+}
+
+export function resumeWorkspaceSession(sessionId: string): Session {
+  const session = findWorkspaceSession(sessionId);
+  SessionManager.getInstance().setSession(session);
+  return session;
 }
 
 /**

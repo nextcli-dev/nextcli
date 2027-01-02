@@ -1,4 +1,10 @@
+import type { AnswerSet } from "@nextcli/ask-question";
+
+import type { UndoPreview } from "../commands/serve.undo.js";
 import type { ServeSnapshot } from "../session.js";
+import type { RestoreMode } from "../undo/turnSnapshot.js";
+
+import type { CommandResult } from "./commands.js";
 
 export const DEFAULT_SERVE_URL = "http://127.0.0.1:8000";
 
@@ -53,7 +59,18 @@ export interface ExitResponse {
 
 export interface ServeClient {
   readonly baseUrl: string;
-  getState(signal?: AbortSignal): Promise<ServeSnapshot>;
+  getState(
+    signal?: AbortSignal,
+    acceptsQuestions?: boolean,
+  ): Promise<ServeSnapshot>;
+  command(command: string, arg?: string): Promise<CommandResult>;
+  answerQuestion(
+    requestId: string,
+    answers: AnswerSet,
+  ): Promise<{ success: boolean }>;
+  previewUndo(id: string): Promise<UndoPreview>;
+  undo(id: string, mode: RestoreMode): Promise<{ message: string }>;
+  redo(id: string): Promise<{ message: string }>;
   sendMessage(message: string, signal?: AbortSignal): Promise<MessageResponse>;
   answerPermission(
     decision: PermissionDecision,
@@ -155,9 +172,14 @@ export function createServeClient(
     return signal ? AbortSignal.any([signal, timeout]) : timeout;
   };
 
-  const get = async <T>(path: string, signal?: AbortSignal): Promise<T> => {
+  const get = async <T>(
+    path: string,
+    signal?: AbortSignal,
+    headers?: HeadersInit,
+  ): Promise<T> => {
     const response = await fetch(`${baseUrl}${path}`, {
       method: "GET",
+      headers,
       signal,
     });
     return parseJsonResponse<T>(response);
@@ -179,8 +201,12 @@ export function createServeClient(
 
   return {
     baseUrl,
-    getState: async (signal) => {
-      const state = await get<unknown>("/state", withTimeout(signal));
+    getState: async (signal, acceptsQuestions = false) => {
+      const state = await get<unknown>(
+        "/state",
+        withTimeout(signal),
+        acceptsQuestions ? { "X-NextCLI-Questions": "1" } : undefined,
+      );
       if (!isServeSnapshot(state)) {
         throw new Error(
           "The response is not a cn serve session. Check the URL, and that the server runs a cn version with cn attach.",
@@ -188,6 +214,17 @@ export function createServeClient(
       }
       return state;
     },
+    command: (command, arg) =>
+      post<CommandResult>("/command", { command, arg }),
+    previewUndo: (id) => post<UndoPreview>("/undo/preview", { id }),
+    undo: (id, mode) => post<{ message: string }>("/undo", { id, mode }),
+    redo: (id) => post<{ message: string }>("/redo", { id }),
+    answerQuestion: (requestId, answers) =>
+      post<{ success: boolean }>(
+        "/question",
+        { requestId, answers },
+        withTimeout(),
+      ),
     sendMessage: (message, signal) =>
       post<MessageResponse>("/message", { message }, signal),
     answerPermission: (decision, signal) => {

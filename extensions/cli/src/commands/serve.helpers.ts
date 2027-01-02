@@ -3,6 +3,7 @@ import type {
   Session,
   ToolStatus,
 } from "@nextcli/chat-contracts";
+import type { BaseLlmApi } from "@nextcli/openai-adapters";
 
 import { services } from "../services/index.js";
 import type { AgentLoopBudget } from "../stream/agentLoopLimits.js";
@@ -168,6 +169,7 @@ export interface ServerState {
   session: Session;
   config: any;
   model: any;
+  llmApi: BaseLlmApi;
   isProcessing: boolean;
   isCompacting: boolean;
   lastActivity: number;
