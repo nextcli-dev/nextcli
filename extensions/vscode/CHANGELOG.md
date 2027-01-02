@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.6.35](https://github.com/nextcli-dev/nextcli/compare/vscode-v1.6.34...vscode-v1.6.35) (2027-01-02)
+
+
+### Features
+
+* **cli,vscode:** make checkpoint compaction the default ([#329](https://github.com/nextcli-dev/nextcli/issues/329)) ([d235fc8](https://github.com/nextcli-dev/nextcli/commit/d235fc8698ba524a1fcfbabd9d426b2663c9af75))
+* **cli:** background subagents in the terminal UI ([#321](https://github.com/nextcli-dev/nextcli/issues/321)) ([8d3b04c](https://github.com/nextcli-dev/nextcli/commit/8d3b04cd6670cefea3788fc8451e5849195faaa8))
+* **cli:** run subagents in the background in cn -p ([#318](https://github.com/nextcli-dev/nextcli/issues/318)) ([3aeb57b](https://github.com/nextcli-dev/nextcli/commit/3aeb57baf8d8e410d1289fcc12884432f5107205))
+
 ## [1.6.34](https://github.com/nextcli-dev/nextcli/compare/vscode-v1.6.33...vscode-v1.6.34) (2026-12-31)
 
 
