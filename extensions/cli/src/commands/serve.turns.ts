@@ -1,5 +1,3 @@
-import type { BaseLlmApi } from "@nextcli/openai-adapters";
-
 import { services } from "../services/index.js";
 import { addReports } from "../stream/backgroundReports.js";
 import { messageQueue } from "../stream/messageQueue.js";
@@ -10,6 +8,7 @@ import {
 } from "../subagent/background.js";
 import { reportFailureTool } from "../tools/reportFailure.js";
 import { outsideTraceChain } from "../trace/trace.js";
+import { beginTurnSnapshot, finishTurnSnapshot } from "../undo/turnSnapshot.js";
 import { updateAgentMetadata } from "../util/exit.js";
 import { formatError } from "../util/formatError.js";
 import { logger } from "../util/logger.js";
@@ -25,7 +24,7 @@ import {
  * The turns of the server's main agent, one at a time: on the messages in the
  * queue, and without one, on the reports of background subagents that came
  */
-export function serverTurns(state: ServerState, llmApi: BaseLlmApi) {
+export function serverTurns(state: ServerState) {
   // After /pause, isProcessing is false while the turn still ends
   let running = false;
   let reportsHeld = false;
@@ -65,15 +64,21 @@ export function serverTurns(state: ServerState, llmApi: BaseLlmApi) {
         }
       }
 
+      // /pause can arrive even before the first capture has finished.
+      const controller = new AbortController();
+      state.currentAbortController = controller;
+      const snapshotTurn = await beginTurnSnapshot().catch((error) => {
+        logger.warn("Turn snapshot failed", { error });
+        return undefined;
+      });
       try {
-        // Create new abort controller for this response
-        state.currentAbortController = new AbortController();
+        if (controller.signal.aborted) continue;
 
-        // Stream the response with interruption support
+        // A selector can replace both the model and its provider between turns.
         await streamChatResponseWithInterruption(
           state,
-          llmApi,
-          state.currentAbortController,
+          state.llmApi,
+          controller,
           () => false,
           wakeUp?.budget,
         );
@@ -127,6 +132,11 @@ export function serverTurns(state: ServerState, llmApi: BaseLlmApi) {
           }
         }
       } finally {
+        if (snapshotTurn) {
+          await finishTurnSnapshot(snapshotTurn).catch((error) =>
+            logger.warn("Turn end snapshot failed", { error }),
+          );
+        }
         state.currentAbortController = null;
         state.isProcessing = false;
       }
@@ -154,6 +164,22 @@ export function serverTurns(state: ServerState, llmApi: BaseLlmApi) {
   return {
     /** Runs what waits for a turn, unless turns run already */
     run,
+    get busy() {
+      return running;
+    },
+    // Use the turn lock, not isProcessing: a paused turn may still be
+    // finishing its snapshot. Reports and queued input wait for the command.
+    async command<T>(work: () => Promise<T>): Promise<T> {
+      if (running) throw new Error("Wait for the current turn to finish.");
+      running = true;
+      try {
+        return await work();
+      } finally {
+        running = false;
+        state.lastActivity = Date.now();
+        void run();
+      }
+    },
     /** Keeps reports for the next message: they don't start a turn */
     holdReports: () => {
       reportsHeld = true;

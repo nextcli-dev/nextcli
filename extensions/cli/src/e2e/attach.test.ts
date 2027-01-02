@@ -1,3 +1,4 @@
+import { execFileSync } from "child_process";
 import * as fs from "fs";
 import * as http from "http";
 import * as net from "net";
@@ -84,7 +85,190 @@ describe("E2E: cn attach", () => {
     }
   });
 
+  it("runs commands on serve, switches the next turn's model and resumes saved history", async () => {
+    mockServer = await setupMockLLMTest(context, { response: "COMMAND-DONE" });
+    fs.appendFileSync(
+      context.configPath!,
+      `
+  - name: Other model
+    model: gpt-4o
+    provider: openai
+    apiKey: test-key
+    apiBase: ${mockServer.url}
+    roles: [chat]
+`,
+    );
+    server = await startServe(context, ["--no-snapshots"]);
+    const client = createServeClient(server.base);
+    const before = await client.getState();
+    expect(before.undo?.choices).toEqual([]);
+    expect(await client.command("help")).toMatchObject({
+      report: expect.stringContaining("/resume"),
+    });
+    expect(await client.command("context")).toMatchObject({
+      report: expect.stringContaining("Largest tool results"),
+    });
+    expect(await client.command("info")).toMatchObject({
+      report: expect.stringContaining(before.session.sessionId),
+    });
+    expect(await client.command("fork")).toMatchObject({
+      report: expect.stringContaining(`cn --fork ${before.session.sessionId}`),
+    });
+    expect(await client.command("mcp")).toHaveProperty("choices");
+    expect(await client.command("config")).toHaveProperty("choices");
+    const models = await client.command("model");
+    if (!("choices" in models)) throw new Error("Expected model choices");
+    expect(JSON.stringify(models)).not.toContain("test-key");
+    await client.command(
+      "model",
+      models.choices.find((m) => m.label === "Other model")!.value,
+    );
+    await client.command("mode", "cycle");
+    expect(await client.getState()).toMatchObject({
+      mode: "plan",
+      modelTitle: "Other model",
+    });
+    await client.command("auto");
+    expect((await client.getState()).mode).toBe("auto");
+    await client.command("normal");
+    await expect(client.command("resume", "../bad")).rejects.toMatchObject({
+      status: 400,
+    });
+    await expect(client.command("import", "bad")).rejects.toMatchObject({
+      status: 400,
+    });
+    expect(mockServer.requests).toHaveLength(0);
+    await client.sendMessage("Original question");
+    await server.waitForState(
+      "first answer",
+      (s) => !s.isProcessing && s.session.history.length >= 2,
+    );
+    expect(mockServer.requests[0].body.model).toBe("gpt-4o");
+    await client.command("title", "New title");
+    expect((await client.getState()).session.title).toBe("New title");
+    await client.command("rename", "Saved title");
+    await client.command("clear");
+    const cleared = await client.getState();
+    expect(cleared.session.history).toEqual([]);
+    expect(cleared.session.sessionId).not.toBe(before.session.sessionId);
+    expect(cleared.session.usage?.promptTokens).toBe(0);
+    expect(await client.command("resume")).toMatchObject({
+      choices: expect.arrayContaining([
+        expect.objectContaining({
+          label: "Saved title",
+          value: before.session.sessionId,
+        }),
+      ]),
+    });
+    await client.command("resume", before.session.sessionId);
+    const resumed = await client.getState();
+    expect(resumed.session.title).toBe("Saved title");
+    expect(resumed.session.history[0].message.content).toBe(
+      "Original question",
+    );
+    expect(mockServer.requests).toHaveLength(1);
+    await client.command("init");
+    await server.waitForState(
+      "init answer",
+      (s) => !s.isProcessing && s.session.history.length >= 4,
+    );
+    expect(
+      JSON.stringify(mockServer.requests.at(-1)!.body.messages.at(-1)),
+    ).toContain("AGENTS.md");
+    expect(await client.command("compact")).toMatchObject({
+      message: expect.stringMatching(/compacted|summarized/i),
+    });
+    expect(
+      (await client.getState()).session.history[0].conversationSummary,
+    ).toBeTruthy();
+  });
+
+  it("offers AskQuestion only to a polling UI and delivers its answer to the next step", async () => {
+    const offered: boolean[] = [];
+    let followUp = "";
+    mockServer = await setupMockLLMTest(context, {
+      customHandler(req, res) {
+        let body = "";
+        req.on("data", (chunk) => {
+          body += chunk;
+        });
+        req.on("end", () => {
+          const { tools, messages } = JSON.parse(body);
+          offered.push(
+            tools.some(
+              (tool: { function: { name: string } }) =>
+                tool.function.name === "AskQuestion",
+            ),
+          );
+          res.writeHead(200, { "Content-Type": "text/event-stream" });
+          if (offered.length === 2) {
+            res.write(
+              sse({
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: "ask-1",
+                    type: "function",
+                    function: {
+                      name: "AskQuestion",
+                      arguments: JSON.stringify({
+                        questions: [
+                          {
+                            question: "Which color?",
+                            options: ["Blue", "Red"],
+                          },
+                        ],
+                      }),
+                    },
+                  },
+                ],
+              }),
+            );
+          } else {
+            followUp = JSON.stringify(messages.at(-1));
+            res.write(sse({ content: "DONE" }, "stop"));
+          }
+          res.end("data: [DONE]\n\n");
+        });
+      },
+    });
+    server = await startServe(context);
+    const client = createServeClient(server.base);
+    await client.sendMessage("Unattended");
+    await server.waitForState(
+      "unattended turn",
+      (s) => !s.isProcessing && s.session.history.length > 1,
+    );
+    await client.getState(undefined, true);
+    await client.sendMessage("Ask me");
+    const waiting = await server.waitForState(
+      "question",
+      (s) => !!s.pendingQuestion,
+    );
+    expect(offered).toEqual([false, true]);
+    expect(waiting.pendingQuestion!.set.questions[0].question).toBe(
+      "Which color?",
+    );
+    await expect(client.command("clear")).rejects.toMatchObject({
+      status: 409,
+    });
+    await expect(
+      client.answerQuestion("stale", { dismissed: true }),
+    ).rejects.toMatchObject({ status: 400 });
+    await client.answerQuestion(waiting.pendingQuestion!.requestId, {
+      dismissed: false,
+      answers: [{ status: "answered", selected: ["Blue"] }],
+    });
+    await server.waitForState(
+      "answer used",
+      (s) => !s.isProcessing && !s.pendingQuestion,
+    );
+    expect(followUp).toContain("Blue");
+  });
+
   it("drives a real cn serve session through the attach HTTP client and guards TTY-less attach", async () => {
+    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: context.testDir });
+    fs.writeFileSync(path.join(context.testDir, ".gitignore"), ".continue/\n");
     let requestCount = 0;
     mockServer = await setupMockLLMTest(context, {
       customHandler: (req: http.IncomingMessage, res: http.ServerResponse) => {
@@ -176,11 +360,35 @@ describe("E2E: cn attach", () => {
     // Pause when idle returns success: false cleanly
     expect(await client.pause()).toMatchObject({ success: false });
 
-    // /diff in non-git temp dir returns 404 ServeHttpError cleanly
+    // No initial commit for /diff to compare with.
     await expect(client.getDiff()).rejects.toMatchObject({
       name: "ServeHttpError",
       status: 404,
     });
+
+    const choice = completed.undo!.choices.at(-1)!;
+    expect(completed.session.history[choice.fromIndex].message.content).toBe(
+      "Write a file",
+    );
+    expect(completed.session.history[choice.fromIndex]).not.toHaveProperty(
+      "checkpoint",
+    );
+    const preview = await client.previewUndo(choice.id);
+    expect(preview.plan.delete).toContain("attached.txt");
+    expect(preview.plan).not.toHaveProperty("targets");
+    await client.undo(preview.id, "code-and-conversation");
+    expect(fs.existsSync(path.join(context.testDir, "attached.txt"))).toBe(
+      false,
+    );
+    const undone = await client.getState();
+    expect(undone.session.history).toEqual([]);
+    await client.redo(undone.undo!.redoId!);
+    expect(
+      fs.readFileSync(path.join(context.testDir, "attached.txt"), "utf8"),
+    ).toBe("written via attach");
+    expect((await client.getState()).session.history).toEqual(
+      completed.session.history,
+    );
 
     // /exit shuts down the serve process cleanly
     expect(await client.exitServer()).toMatchObject({ success: true });

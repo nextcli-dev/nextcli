@@ -1,0 +1,80 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { sessionCheckpointState } from "../checkpoint/state.js";
+import * as compaction from "../compaction.js";
+import { services } from "../services/index.js";
+import { createSession } from "../session.js";
+import { messageQueue } from "../stream/messageQueue.js";
+import * as exit from "../util/exit.js";
+
+import { runServeCommand } from "./serve.commands.js";
+import * as helpers from "./serve.helpers.js";
+import { serverTurns } from "./serve.turns.js";
+
+async function setup() {
+  const session = createSession();
+  await services.chatHistory.initialize(session, false);
+  services.chatHistory.addUserMessage("Keep this history");
+  return { session, serverRunning: true } as helpers.ServerState;
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  messageQueue.clear();
+});
+
+describe("serve session commands", () => {
+  it("drops prepared summaries on clear and resume, keeping subsequent writes in the resumed chat", async () => {
+    const state = await setup();
+    const { sessionId } = state.session;
+    const cancel: () => void = vi.fn();
+    for (const command of ["clear", "resume"]) {
+      const checkpoint = sessionCheckpointState();
+      checkpoint.preparation = { cancel } as NonNullable<
+        typeof checkpoint.preparation
+      >;
+      await runServeCommand(state, {
+        command,
+        arg: command === "resume" ? sessionId : "",
+      });
+      expect(sessionCheckpointState()).not.toBe(checkpoint);
+      expect(sessionCheckpointState().preparation).toBeUndefined();
+      expect(services.chatHistory.getSessionId()).toBe(state.session.sessionId);
+    }
+    expect(cancel).toHaveBeenCalledTimes(2);
+    expect(state.session.sessionId).toBe(sessionId);
+    expect(state.session.history[0].message.content).toBe("Keep this history");
+    services.chatHistory.addUserMessage("Continue here");
+    expect(state.session.history.at(-1)?.message.content).toBe("Continue here");
+  });
+
+  it("holds queued input until a cancelled compaction has released the turn", async () => {
+    const state = await setup();
+    const turns = serverTurns(state);
+    const summary = Promise.withResolvers<compaction.CompactionResult>();
+    vi.spyOn(compaction, "compactChatHistory").mockReturnValue(summary.promise);
+    const stream = vi
+      .spyOn(helpers, "streamChatResponseWithInterruption")
+      .mockResolvedValue("");
+    vi.spyOn(exit, "updateAgentMetadata").mockResolvedValue(undefined);
+    vi.spyOn(services.storageSync, "markAgentStatusUnread").mockResolvedValue(
+      undefined,
+    );
+    const compact = turns.command(() =>
+      runServeCommand(state, { command: "compact" }),
+    );
+    expect(state.isCompacting).toBe(true);
+    await messageQueue.enqueueMessage("After compaction");
+    await turns.run();
+    expect(stream).not.toHaveBeenCalled();
+    state.currentAbortController!.abort();
+    summary.reject(new Error("aborted"));
+    expect(await compact).toEqual({ message: "Compaction cancelled." });
+    await vi.waitFor(() => expect(turns.busy).toBe(false));
+    expect(state.isCompacting).toBe(false);
+    expect(stream).toHaveBeenCalledOnce();
+    expect(state.session.history.map((entry) => entry.message.content)).toEqual(
+      ["Keep this history", "After compaction"],
+    );
+  });
+});

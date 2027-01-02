@@ -1,11 +1,17 @@
+import type { AnswerSet } from "@nextcli/ask-question";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { attachCommands } from "../../attach/commands.js";
 import { ServeHttpError, type ServeClient } from "../../attach/serveClient.js";
+import type { UndoPreview } from "../../commands/serve.undo.js";
 import type { ServeSnapshot } from "../../session.js";
 import { BackgroundSubagentState } from "../../subagent/background.js";
+import type { RestoreMode } from "../../undo/turnSnapshot.js";
 import { formatError } from "../../util/formatError.js";
 import { requestToShow } from "../hooks/permissionQueue.js";
 import type { ActivePermissionRequest } from "../hooks/useChat.types.js";
+
+import type { CommandScreenState } from "./CommandScreen.js";
 
 export const DEFAULT_POLL_INTERVAL_MS = 250;
 
@@ -45,6 +51,16 @@ export function useAttachChat({
   );
   const [isTyping, setIsTyping] = useState(false);
   const [typedAtPrompt, setTypedAtPrompt] = useState("");
+  const [commandScreen, setCommandScreen] = useState<CommandScreenState | null>(
+    null,
+  );
+  const [restore, setRestore] = useState<{
+    id: string;
+    fromIndex: number;
+    history: ServeSnapshot["session"]["history"];
+  } | null>(null);
+  const [questionAttempt, setQuestionAttempt] = useState(0);
+  const [polled, setPolled] = useState(false);
 
   const mountedRef = useRef(true);
   const exitingRef = useRef(false);
@@ -90,9 +106,10 @@ export function useAttachChat({
     const abort = new AbortController();
     pollAbortRef.current = abort;
     try {
-      const next = await client.getState(abort.signal);
+      const next = await client.getState(abort.signal, true);
       if (!mountedRef.current || exitingRef.current) return;
       applySnapshot(next);
+      setPolled(true);
     } catch (error) {
       if (!mountedRef.current || exitingRef.current) return;
       setConnectionError(
@@ -120,22 +137,6 @@ export function useAttachChat({
     };
   }, [pollIntervalMs, pollNow]);
 
-  useEffect(() => {
-    if (!initialPrompt || initialPromptSentRef.current) return;
-    const trimmed = initialPrompt.trim();
-    if (!trimmed) return;
-    initialPromptSentRef.current = true;
-    void client
-      .sendMessage(trimmed)
-      .then(() => pollNow())
-      .catch((error) => {
-        if (!mountedRef.current) return;
-        onShowStatusMessage(
-          `Failed to send initial prompt: ${formatError(error)}`,
-        );
-      });
-  }, [client, initialPrompt, onShowStatusMessage, pollNow]);
-
   const permissionRequests: ActivePermissionRequest[] = useMemo(
     () =>
       (snapshot?.pendingPermissions ?? [])
@@ -154,7 +155,7 @@ export function useAttachChat({
   const activePermissionRequest = requestToShow(
     permissionRequests,
     shownRequestIdRef.current,
-    { typing: isTyping, questionShown: false },
+    { typing: isTyping, questionShown: !!snapshot?.pendingQuestion },
   );
   shownRequestIdRef.current = activePermissionRequest?.requestId;
 
@@ -169,6 +170,70 @@ export function useAttachChat({
     setTypedAtPrompt(text);
     setIsTyping(true);
   }, []);
+
+  const handleQuestion = async (requestId: string, answers: AnswerSet) => {
+    try {
+      await client.answerQuestion(requestId, answers);
+    } catch (error) {
+      // QuizPrompt stops accepting keys once submitted. Remount it for retry.
+      if (mountedRef.current) {
+        setQuestionAttempt((attempt) => attempt + 1);
+        onShowStatusMessage(formatError(error));
+      }
+    } finally {
+      await pollNow();
+    }
+  };
+
+  const handleCommand = useCallback(
+    async (command: string, arg?: string) => {
+      setCommandScreen(null);
+      try {
+        if (command === "undo" || command === "redo") {
+          if (arg) throw new Error(`Usage: /${command}`);
+          const { undo, session, isProcessing } = await client.getState();
+          if (!mountedRef.current) return;
+          if (isProcessing)
+            throw new Error("Wait for the current turn to finish.");
+          if (!undo) throw new Error("This server doesn't support undo.");
+          if (command === "undo") {
+            const choice = undo.choices.at(-1);
+            if (!choice) throw new Error(undo.message ?? "Nothing to undo.");
+            setRestore({ ...choice, history: session.history });
+          } else {
+            if (!undo.redoId)
+              throw new Error(undo.redoMessage ?? "Nothing to redo.");
+            const result = await client.redo(undo.redoId);
+            if (mountedRef.current) onShowStatusMessage(result.message);
+          }
+          return;
+        }
+        const result = await client.command(command, arg);
+        if (!mountedRef.current) return;
+        if ("choices" in result) setCommandScreen({ command, menu: result });
+        else if ("report" in result) setCommandScreen(result);
+        else if ("jobs" in result) onShowJobs();
+        else onShowStatusMessage(result.message);
+      } catch (error) {
+        if (mountedRef.current) onShowStatusMessage(formatError(error));
+      } finally {
+        await pollNow();
+      }
+    },
+    [client, onShowJobs, onShowStatusMessage, pollNow],
+  );
+
+  const confirmRestore = async (preview: UndoPreview, mode: RestoreMode) => {
+    setRestore(null);
+    try {
+      const result = await client.undo(preview.id, mode);
+      if (mountedRef.current) onShowStatusMessage(result.message);
+    } catch (error) {
+      if (mountedRef.current) onShowStatusMessage(formatError(error));
+    } finally {
+      await pollNow();
+    }
+  };
 
   const handleUserMessage = useCallback(
     async (rawMessage: string) => {
@@ -216,6 +281,14 @@ export function useAttachChat({
         return;
       }
 
+      const command = /^\/(\S+)/.exec(trimmed)?.[1];
+      if (command && Object.hasOwn(attachCommands, command)) {
+        await handleCommand(
+          command,
+          trimmed.slice(command.length + 1).trim() || undefined,
+        );
+        return;
+      }
       try {
         await client.sendMessage(trimmed);
         await pollNow();
@@ -225,8 +298,23 @@ export function useAttachChat({
         }
       }
     },
-    [client, onExit, onShowDiff, onShowJobs, onShowStatusMessage, pollNow],
+    [
+      client,
+      handleCommand,
+      onExit,
+      onShowDiff,
+      onShowJobs,
+      onShowStatusMessage,
+      pollNow,
+    ],
   );
+
+  useEffect(() => {
+    // Advertise question support before the first turn builds its tool list.
+    if (!polled || !initialPrompt || initialPromptSentRef.current) return;
+    initialPromptSentRef.current = true;
+    void handleUserMessage(initialPrompt);
+  }, [polled, initialPrompt, handleUserMessage]);
 
   const handleToolPermissionResponse = useCallback(
     async (
@@ -340,6 +428,15 @@ export function useAttachChat({
     handleTypingChange,
     handleTypeAtPrompt,
     handleUserMessage,
+    commandScreen,
+    restore,
+    previewUndo: client.previewUndo,
+    confirmRestore,
+    cancelRestore: () => setRestore(null),
+    closeCommand: () => setCommandScreen(null),
+    handleCommand,
+    handleQuestion,
+    questionAttempt,
     handleToolPermissionResponse,
     handleInterrupt,
     handleStopSubagent,

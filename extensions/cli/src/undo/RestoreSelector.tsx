@@ -16,10 +16,10 @@ const CHOICES: { mode: RestoreMode | "cancel"; label: string }[] = [
   { mode: "cancel", label: "Cancel" },
 ];
 
-interface RestoreSelectorProps {
+interface RestoreSelectorProps<T = UndoPlan> {
   chatHistory: ChatHistoryItem[];
   fromIndex: number;
-  onConfirm: (plan: UndoPlan, mode: RestoreMode) => void;
+  onConfirm: (plan: T, mode: RestoreMode) => void;
   onCancel: () => void;
 }
 
@@ -49,19 +49,38 @@ function FileList({
   );
 }
 
-export function RestoreSelector({
+export function RestoreSelector(props: RestoreSelectorProps) {
+  return (
+    <RestoreSelectorView
+      {...props}
+      loadPlan={() => planUndo(props.fromIndex)}
+    />
+  );
+}
+
+/** Attach gets the same preview, but the restore targets never leave serve. */
+export function RestoreSelectorView<
+  T extends {
+    turns: number;
+    plan: Pick<
+      UndoPlan["plan"],
+      "restore" | "delete" | "skipped" | "conflicts"
+    >;
+  },
+>({
   chatHistory,
   fromIndex,
   onConfirm,
   onCancel,
-}: RestoreSelectorProps) {
-  const [plan, setPlan] = useState<UndoPlan | null>(null);
+  loadPlan,
+}: RestoreSelectorProps<T> & { loadPlan: () => Promise<T> }) {
+  const [plan, setPlan] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
-    planUndo(fromIndex)
+    loadPlan()
       .then((result) => {
         if (!cancelled) setPlan(result);
       })

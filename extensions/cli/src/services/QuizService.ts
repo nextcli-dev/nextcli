@@ -9,7 +9,7 @@ export interface PendingQuestion {
   set: QuestionSet;
 }
 
-/** Emitted when the terminal UI should show `set`. */
+/** Emitted when a client should show `set`. */
 export type QuestionRequestedEvent = PendingQuestion;
 
 /** Emitted when a question set is answered, dismissed or abandoned. */
@@ -22,7 +22,7 @@ export interface QuizServiceState {
 }
 
 /**
- * Hands AskQuestion's questions to the terminal UI and waits for the answers.
+ * Hands AskQuestion's questions to the client and waits for the answers.
  * One question set is shown at a time: parallel AskQuestion calls wait their
  * turn instead of replacing each other on screen.
  */
@@ -35,10 +35,7 @@ export class QuizService extends EventEmitter {
     pendingQuestion: null,
   };
 
-  /**
-   * Whether anything can answer a question. Only the terminal UI listens;
-   * cn -p and cn serve have nobody to ask.
-   */
+  /** The terminal UI or an attached client can listen; cn -p never does. */
   canAskQuestions(): boolean {
     return this.listenerCount("questionRequested") > 0;
   }
@@ -48,15 +45,6 @@ export class QuizService extends EventEmitter {
    * answers. Rejects with ToolInterruptedError when `signal` aborts first.
    */
   askQuestions(set: QuestionSet, signal?: AbortSignal): Promise<AnswerSet> {
-    // Without a listener the promise below would never settle: cn -p would
-    // exit with no output, and a cn serve turn would hang.
-    if (!this.canAskQuestions()) {
-      return Promise.reject(
-        new Error(
-          "Nobody can answer questions in this run. Continue without asking, and state the assumptions you make.",
-        ),
-      );
-    }
     const turn = this.queue.then(() => this.show(set, signal));
     this.queue = turn.catch(() => undefined);
     return turn;
@@ -64,6 +52,15 @@ export class QuizService extends EventEmitter {
 
   private show(set: QuestionSet, signal?: AbortSignal): Promise<AnswerSet> {
     if (signal?.aborted) return Promise.reject(new ToolInterruptedError());
+    // Check at the front of the queue: the client may have disconnected
+    // while an earlier question was on screen.
+    if (!this.canAskQuestions()) {
+      return Promise.reject(
+        new Error(
+          "Nobody can answer questions in this run. Continue without asking, and state the assumptions you make.",
+        ),
+      );
+    }
     const requestId = `quiz-${++this.nextId}`;
 
     return new Promise<AnswerSet>((resolve, reject) => {

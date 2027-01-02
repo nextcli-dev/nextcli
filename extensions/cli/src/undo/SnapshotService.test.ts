@@ -62,8 +62,16 @@ describe("shouldSnapshot", () => {
     ).toBe(true);
   });
 
-  it("is off for headless runs, which include cn serve and cn review", () => {
+  it("is off for unattended headless runs (-p and cn review)", () => {
     expect(shouldSnapshot({ headless: true }, {})).toBe(false);
+    expect(shouldSnapshot({ headless: true, snapshots: true }, {})).toBe(false);
+  });
+
+  it("is on for cn serve unless the server opts out", () => {
+    const serve = { headless: true, approvalsAvailable: true };
+    expect(shouldSnapshot(serve, {})).toBe(true);
+    expect(shouldSnapshot({ ...serve, snapshots: false }, {})).toBe(false);
+    expect(shouldSnapshot(serve, { NEXTCLI_SNAPSHOTS: "0" })).toBe(false);
   });
 
   it("is off with --no-snapshots or NEXTCLI_SNAPSHOTS=0", () => {
@@ -160,14 +168,14 @@ describe("SnapshotService", () => {
       // a.txt is restored, then deleting locked/new.txt fails.
       chmodSync(path.join(root, "locked"), 0o555);
       try {
-        await expect(service.undo(plan)).rejects.toThrow(/partway/);
+        await expect(service.undo(plan, history)).rejects.toThrow(/partway/);
       } finally {
         chmodSync(path.join(root, "locked"), 0o755);
       }
       expect(readFileSync(path.join(root, "a.txt"), "utf8")).toBe("a1\n");
       expect(service.getState().canRedo).toBe(true);
 
-      await service.redo();
+      expect((await service.redo())?.removedHistory).toBeUndefined();
       expect(readFileSync(path.join(root, "a.txt"), "utf8")).toBe("a2\n");
     },
   );

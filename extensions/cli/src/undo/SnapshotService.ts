@@ -47,14 +47,19 @@ export interface OpenTurn {
   written: string[];
 }
 
-/** Only the terminal UI: never `-p`, `cn serve` or `cn review`. */
+/** The terminal UI and `cn serve` have someone to request a restore. */
 export function shouldSnapshot(
-  options: { headless?: boolean; snapshots?: boolean },
+  options: {
+    headless?: boolean;
+    approvalsAvailable?: boolean;
+    snapshots?: boolean;
+  },
   environment: NodeJS.ProcessEnv = process.env,
 ): boolean {
   const value = environment.NEXTCLI_SNAPSHOTS?.trim().toLowerCase();
   const offByEnv = value === "0" || value === "false" || value === "off";
-  return !options.headless && options.snapshots !== false && !offByEnv;
+  const attended = !options.headless || options.approvalsAvailable === true;
+  return attended && options.snapshots !== false && !offByEnv;
 }
 
 export class SnapshotService extends BaseService<SnapshotServiceState> {
@@ -266,18 +271,19 @@ export class SnapshotService extends BaseService<SnapshotServiceState> {
     removedHistory?: ChatHistoryItem[],
   ): Promise<RestoreResult> {
     const snapshotter = this.requireSnapshotter();
-    const pushRedo = (redoTree: string) => {
+    const pushRedo = (redoTree: string, history?: ChatHistoryItem[]) => {
       this.redoStack.push({
         targets: plan.plan.targets.map((t) => ({ ...t, tree: redoTree })),
-        removedHistory,
+        removedHistory: history,
       });
       this.setState({ canRedo: true });
     };
     try {
       const result = await snapshotter.restore(plan.plan.targets);
-      pushRedo(result.redoTree);
+      pushRedo(result.redoTree, removedHistory);
       return result;
     } catch (error) {
+      // On a partial restore, the conversation hasn't been removed.
       if (error instanceof RestoreError) pushRedo(error.redoTree);
       throw error;
     }

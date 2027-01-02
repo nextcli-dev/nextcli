@@ -7,6 +7,8 @@ import {
 } from "../commands/commands.js";
 import type { AssistantConfig } from "../services/types.js";
 
+import { useTerminalSize } from "./hooks/useTerminalSize.js";
+
 const MAX_DESCRIPTION_LENGTH = 80;
 
 const truncateDescription = (description: string): string => {
@@ -66,6 +68,7 @@ const SlashCommandUI: React.FC<SlashCommandUIProps> = ({
   }, [commands, assistant?.prompts, assistant?.rules]);
 
   const allCommands = commands ?? loadedCommands;
+  const { rows } = useTerminalSize();
 
   // Filter commands based on the current filter
   const filteredCommands = allCommands
@@ -88,10 +91,12 @@ const SlashCommandUI: React.FC<SlashCommandUIProps> = ({
     );
   }
 
+  const count = commands ? Math.max(1, rows - 10) : filteredCommands.length;
+  const start = Math.max(0, selectedIndex - count + 1);
   return (
     <Box paddingX={1} marginX={1} marginBottom={1} flexDirection="column">
-      {filteredCommands.map((command, index) => {
-        const isSelected = index === selectedIndex;
+      {filteredCommands.slice(start, start + count).map((command, index) => {
+        const isSelected = start + index === selectedIndex;
 
         // Find the longest command name to vertically align command descriptions
         const maxCommandLength = Math.max(

@@ -138,9 +138,8 @@ export async function getAllAvailableTools(
     tools.push(exitTool);
   }
 
-  // Offer AskQuestion only when something can answer it (the terminal UI).
-  // cn -p and cn serve have nobody to ask.
-  if (services.quiz.canAskQuestions()) {
+  // Only the terminal UI or a polling, question-capable client can answer.
+  if (!isHeadless && services.quiz.canAskQuestions()) {
     tools.push(askQuestionTool);
   }
 

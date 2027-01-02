@@ -17,7 +17,7 @@ interface ControlKeysOptions {
   exit: () => void;
   showSlashCommands: boolean;
   showFileSearch: boolean;
-  cycleModes?: () => Promise<PermissionMode>;
+  cycleModes?: () => Promise<PermissionMode | void>;
   clearInput?: () => void;
   textBuffer?: TextBuffer;
   onTextBufferUpdate?: () => void;

@@ -128,6 +128,8 @@ interface UserInputProps {
   localFeatures?: boolean;
   /** Custom slash command list for autocomplete (overrides assistant commands) */
   slashCommands?: SlashCommand[];
+  /** Shift+Tab in attach is handled by the server. */
+  onCycleModes?: () => Promise<void>;
   onImageInClipboardChange?: (hasImage: boolean) => void;
   onShowEditSelector?: () => void;
   onRefreshScreen?: () => void;
@@ -152,6 +154,7 @@ const UserInput: React.FC<UserInputProps> = ({
   isRemoteMode = false,
   localFeatures = true,
   slashCommands: customSlashCommands,
+  onCycleModes,
   onImageInClipboardChange,
   onShowEditSelector,
   onRefreshScreen,
@@ -509,7 +512,7 @@ const UserInput: React.FC<UserInputProps> = ({
     if ((key.return && !key.shift && !key.meta) || key.tab) {
       if (filteredCommands.length > 0) {
         const commandName = filteredCommands[selectedCommandIndex].name;
-        if (key.return && commandName !== "title") {
+        if (key.return && commandName !== "title" && commandName !== "rename") {
           // select and submit the command
           const commandText = "/" + commandName;
           inputHistory.addEntry(commandText);
@@ -774,7 +777,7 @@ const UserInput: React.FC<UserInputProps> = ({
         exit,
         showSlashCommands,
         showFileSearch,
-        cycleModes: localFeatures ? cycleModes : undefined,
+        cycleModes: localFeatures ? cycleModes : onCycleModes,
         clearInput,
         textBuffer,
         onTextBufferUpdate: handleTextBufferUpdate,

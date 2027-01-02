@@ -91,18 +91,21 @@ export async function handleContextSlashCommand(): Promise<SlashCommandResult> {
         "Context breakdown is written to the trace when NEXTCLI_TRACE=basic.",
     };
   }
+  return { output: await interactiveContextReport() };
+}
+
+/** Both interactive clients have an attended tool list, even though serve skips onboarding. */
+export async function interactiveContextReport(): Promise<string> {
   const model = services.model.getState().model;
   if (!model) {
-    return { output: "No model selected." };
+    return "No model selected.";
   }
-  const { systemMessage, tools } = await nextRequestPrefix(model);
+  const { systemMessage, tools } = await nextRequestPrefix(model, false);
   const snapshot = await cliContextSnapshot({
     model,
     chatHistory: services.chatHistory.getHistory(),
     systemMessage,
     tools,
   });
-  return {
-    output: renderContextReport(snapshot, getLastResponseUsage()),
-  };
+  return renderContextReport(snapshot, getLastResponseUsage());
 }

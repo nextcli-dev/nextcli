@@ -34,7 +34,8 @@ export async function beginTurnSnapshot(): Promise<OpenTurn | undefined> {
     await storeTurnEnd(previous);
   }
   const snapshot = services.snapshot;
-  if (!snapshot.isEnabled()) return undefined;
+  // A server's initial prompt may arrive while git is still opening.
+  // beginTurn waits for it and returns undefined when snapshots are off.
   const history = services.chatHistory.getHistory();
   const index = lastUserIndex(history);
   if (index < 0) return undefined;
