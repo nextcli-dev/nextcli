@@ -223,6 +223,17 @@ export function useAttachChat({
     [client, onShowJobs, onShowStatusMessage, pollNow],
   );
 
+  const startRestore = (fromIndex: number) => {
+    const choice = snapshot?.undo?.choices.find(
+      (item) => item.fromIndex === fromIndex,
+    );
+    if (!choice || !snapshot) {
+      onShowStatusMessage(snapshot?.undo?.message ?? "Nothing to undo.");
+      return;
+    }
+    setRestore({ ...choice, history: snapshot.session.history });
+  };
+
   const confirmRestore = async (preview: UndoPreview, mode: RestoreMode) => {
     setRestore(null);
     try {
@@ -236,7 +247,7 @@ export function useAttachChat({
   };
 
   const handleUserMessage = useCallback(
-    async (rawMessage: string) => {
+    async (rawMessage: string, imageMap?: Map<string, Buffer>) => {
       const trimmed = rawMessage.trim();
       if (!trimmed) return;
 
@@ -290,7 +301,13 @@ export function useAttachChat({
         return;
       }
       try {
-        await client.sendMessage(trimmed);
+        const images = imageMap
+          ? [...imageMap.entries()].map(([placeholder, data]) => ({
+              placeholder,
+              data: data.toString("base64"),
+            }))
+          : undefined;
+        await client.sendMessage(trimmed, images);
         await pollNow();
       } catch (error) {
         if (mountedRef.current) {
@@ -363,6 +380,20 @@ export function useAttachChat({
     [client, onShowStatusMessage, pollNow],
   );
 
+  const handleEditMessage = useCallback(
+    async (fromIndex: number, message: string) => {
+      try {
+        await client.editMessage(fromIndex, message);
+        await pollNow();
+      } catch (error) {
+        if (mountedRef.current) {
+          onShowStatusMessage(`Failed to edit message: ${formatError(error)}`);
+        }
+      }
+    },
+    [client, onShowStatusMessage, pollNow],
+  );
+
   const handleInterrupt = useCallback(async () => {
     try {
       const result = await client.pause();
@@ -428,9 +459,11 @@ export function useAttachChat({
     handleTypingChange,
     handleTypeAtPrompt,
     handleUserMessage,
+    handleEditMessage,
     commandScreen,
     restore,
     previewUndo: client.previewUndo,
+    startRestore,
     confirmRestore,
     cancelRestore: () => setRestore(null),
     closeCommand: () => setCommandScreen(null),

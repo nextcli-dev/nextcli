@@ -90,6 +90,12 @@ const FileSearchMaybe: React.FC<{
   selectedIndex: number;
   onSelect: (path: string) => void | Promise<void>;
   onFilesUpdated: (files: Array<{ path: string; displayName: string }>) => void;
+  searchFiles?: (
+    filter: string,
+  ) => Promise<
+    Array<{ path: string; displayName: string; positions?: Set<number> }>
+  >;
+  refreshFiles?: () => Promise<void>;
 }> = ({
   show,
   inputMode,
@@ -99,6 +105,8 @@ const FileSearchMaybe: React.FC<{
   selectedIndex,
   onSelect,
   onFilesUpdated,
+  searchFiles,
+  refreshFiles,
 }) => {
   if (!show || !inputMode || hideNormalUI || isRemoteMode) return null;
   return (
@@ -107,6 +115,8 @@ const FileSearchMaybe: React.FC<{
       selectedIndex={selectedIndex}
       onSelect={onSelect}
       onFilesUpdated={onFilesUpdated}
+      searchFiles={searchFiles}
+      refreshFiles={refreshFiles}
     />
   );
 };
@@ -126,6 +136,15 @@ interface UserInputProps {
   isRemoteMode?: boolean;
   /** Disable local-only input features (file index, shell mode, clipboard images, mode cycling) */
   localFeatures?: boolean;
+  /** Search files on the serve host instead of this machine. */
+  searchFiles?: (
+    filter: string,
+  ) => Promise<
+    Array<{ path: string; displayName: string; positions?: Set<number> }>
+  >;
+  refreshFiles?: () => Promise<void>;
+  /** Shell mode, clipboard images and edit, without reading files on this machine. */
+  hostInput?: boolean;
   /** Custom slash command list for autocomplete (overrides assistant commands) */
   slashCommands?: SlashCommand[];
   /** Shift+Tab in attach is handled by the server. */
@@ -153,6 +172,9 @@ const UserInput: React.FC<UserInputProps> = ({
   hideNormalUI = false,
   isRemoteMode = false,
   localFeatures = true,
+  searchFiles,
+  refreshFiles,
+  hostInput = false,
   slashCommands: customSlashCommands,
   onCycleModes,
   onImageInClipboardChange,
@@ -255,7 +277,7 @@ const UserInput: React.FC<UserInputProps> = ({
 
   // Update shell mode state based on input
   const updateBashModeState = (text: string) => {
-    if (!localFeatures) {
+    if (!localFeatures && !hostInput) {
       setShowBashMode(false);
       return;
     }
@@ -335,7 +357,7 @@ const UserInput: React.FC<UserInputProps> = ({
   // Update file search UI state based on input
   const updateFileSearchState = (text: string, cursor: number) => {
     // Don't show file search in remote mode or when local features are disabled
-    if (isRemoteMode || !localFeatures) {
+    if (isRemoteMode || (!localFeatures && !searchFiles)) {
       setShowFileSearch(false);
       return;
     }
@@ -463,8 +485,8 @@ const UserInput: React.FC<UserInputProps> = ({
       setCursorPosition(newCursorPos);
       setShowFileSearch(false);
 
-      // Read the file content and notify parent component
-      if (onFileAttached) {
+      // Attach reads the file on the serve host when the message is sent.
+      if (onFileAttached && localFeatures) {
         try {
           const fs = await import("fs/promises");
           const path = await import("path");
@@ -759,7 +781,7 @@ const UserInput: React.FC<UserInputProps> = ({
         onImageInClipboardChange(hasImage);
       }
     },
-    enabled: localFeatures && !disabled && inputMode,
+    enabled: (localFeatures || hostInput) && !disabled && inputMode,
     pollInterval: 2000,
   });
 
@@ -782,7 +804,7 @@ const UserInput: React.FC<UserInputProps> = ({
         textBuffer,
         onTextBufferUpdate: handleTextBufferUpdate,
         onRefreshScreen,
-        enableClipboardPaste: localFeatures,
+        enableClipboardPaste: localFeatures || hostInput,
         enableBackgroundSignal: localFeatures,
       })
     ) {
@@ -960,11 +982,13 @@ const UserInput: React.FC<UserInputProps> = ({
         show={showFileSearch}
         inputMode={inputMode}
         hideNormalUI={!!hideNormalUI}
-        isRemoteMode={!!isRemoteMode || !localFeatures}
+        isRemoteMode={!!isRemoteMode || (!localFeatures && !searchFiles)}
         filter={fileSearchFilter}
         selectedIndex={selectedFileIndex}
         onSelect={selectFile}
         onFilesUpdated={setCurrentFiles}
+        searchFiles={searchFiles}
+        refreshFiles={refreshFiles}
       />
     </Box>
   );

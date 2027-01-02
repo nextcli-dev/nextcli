@@ -55,6 +55,7 @@ import { ExtendedCommandOptions } from "./BaseCommandOptions.js";
 import { runServeCommand } from "./serve.commands.js";
 import { serveContext } from "./serve.context.js";
 import { type ServerState } from "./serve.helpers.js";
+import { registerServeInputRoutes } from "./serve.input.js";
 import { permissionHandler } from "./serve.permission.js";
 import { ServeQuestions } from "./serve.questions.js";
 import { configureServeSettings } from "./serve.settings.js";
@@ -219,6 +220,7 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
     currentAbortController: null,
     serverRunning: true,
     pendingPermissions: [],
+    readonly: !!options.readonly,
   };
 
   // A request is no longer pending once it is answered, or its run is
@@ -275,7 +277,8 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
   const questions = new ServeQuestions();
 
   const app = express();
-  app.use(express.json());
+  // Pasted images travel as base64 and can total 50MB before encoding.
+  app.use(express.json({ limit: "70mb" }));
   const context = serveContext();
 
   // GET /state - Return the current state
@@ -339,28 +342,7 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
     },
   );
 
-  // POST /message - Queue a message without interrupting the current turn
-  app.post("/message", async (req: Request, res: Response) => {
-    state.lastActivity = Date.now();
-
-    const { message } = req.body ?? {};
-    if (typeof message !== "string" || !message) {
-      return res.status(400).json({ error: "Message field is required" });
-    }
-
-    // Queue the message
-    await messageQueue.enqueueMessage(message);
-
-    res.json({
-      queued: true,
-      position: messageQueue.getQueueLength(),
-    });
-
-    // Process messages if not already processing
-    if (!state.isProcessing) {
-      void turns.run();
-    }
-  });
+  registerServeInputRoutes(app, state, turns);
 
   const pause = () => {
     // Background subagents go on, and their reports wait for the next message.
@@ -510,8 +492,19 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
     console.log(chalk.dim("  POST /undo, /redo - Restore a turn"));
     console.log(
       chalk.dim(
-        "  POST /message    - Send a message (body: { message: string })",
+        "  POST /message    - Send a message (body: { message, images? })",
       ),
+    );
+    console.log(
+      chalk.dim("  GET  /files      - Search files in the serve workspace"),
+    );
+    console.log(
+      chalk.dim(
+        "  POST /edit       - Rewind to a message and send a replacement",
+      ),
+    );
+    console.log(
+      chalk.dim("  POST /files/refresh - Reindex the serve workspace"),
     );
     console.log(
       chalk.dim(

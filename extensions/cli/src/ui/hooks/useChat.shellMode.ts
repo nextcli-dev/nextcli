@@ -5,6 +5,7 @@ import { services } from "../../services/index.js";
 
 export const handleBashModeProcessing = async (
   message: string,
+  options: { wait?: boolean; signal?: AbortSignal } = {},
 ): Promise<string | null> => {
   // Handle shell mode commands (starting with !)
   if (!message.trimStart().startsWith("!")) {
@@ -34,11 +35,14 @@ export const handleBashModeProcessing = async (
   // Mark as calling for immediate UI feedback
   services.chatHistory.updateToolStatus(toolCallId, "calling");
 
-  // Execute the bash command asynchronously - don't block UI
-  void runTerminalCommandTool
-    .run({
-      command: bashCommand,
-    })
+  const run = (
+    options.signal
+      ? runTerminalCommandTool.run(
+          { command: bashCommand },
+          { toolCallId, parallelToolCallCount: 1, signal: options.signal },
+        )
+      : runTerminalCommandTool.run({ command: bashCommand })
+  )
     .then((result) => {
       services.chatHistory.addToolResult(toolCallId, result, "done");
     })
@@ -46,6 +50,11 @@ export const handleBashModeProcessing = async (
       const errorMessage = `Bash command failed: ${getErrorString(error)}`;
       services.chatHistory.addToolResult(toolCallId, errorMessage, "errored");
     });
+
+  // Local shell mode does not block the UI. Serve waits so the next queued
+  // message cannot start a turn while the command is still running.
+  if (options.wait) await run;
+  else void run;
 
   return null; // Processed, no further message handling needed
 };

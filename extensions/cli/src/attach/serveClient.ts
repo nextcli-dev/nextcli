@@ -71,7 +71,23 @@ export interface ServeClient {
   previewUndo(id: string): Promise<UndoPreview>;
   undo(id: string, mode: RestoreMode): Promise<{ message: string }>;
   redo(id: string): Promise<{ message: string }>;
-  sendMessage(message: string, signal?: AbortSignal): Promise<MessageResponse>;
+  sendMessage(
+    message: string,
+    images?: { placeholder: string; data: string }[],
+    signal?: AbortSignal,
+  ): Promise<MessageResponse>;
+  searchFiles(
+    query: string,
+    signal?: AbortSignal,
+  ): Promise<{
+    files: Array<{ path: string; displayName: string; positions?: number[] }>;
+  }>;
+  refreshFiles(signal?: AbortSignal): Promise<{ success: boolean }>;
+  editMessage(
+    fromIndex: number,
+    message: string,
+    signal?: AbortSignal,
+  ): Promise<MessageResponse>;
   answerPermission(
     decision: PermissionDecision,
     signal?: AbortSignal,
@@ -225,8 +241,34 @@ export function createServeClient(
         { requestId, answers },
         withTimeout(),
       ),
-    sendMessage: (message, signal) =>
-      post<MessageResponse>("/message", { message }, signal),
+    sendMessage: (message, images, signal) =>
+      post<MessageResponse>(
+        "/message",
+        images?.length ? { message, images } : { message },
+        images?.length
+          ? signal
+            ? AbortSignal.any([signal, AbortSignal.timeout(60_000)])
+            : AbortSignal.timeout(60_000)
+          : signal,
+      ),
+    searchFiles: async (query, signal) => {
+      const result = await get<{
+        files: Array<{
+          path: string;
+          displayName: string;
+          positions?: number[];
+        }>;
+      }>(`/files?q=${encodeURIComponent(query)}`, withTimeout(signal));
+      return result;
+    },
+    refreshFiles: (signal) =>
+      post<{ success: boolean }>(
+        "/files/refresh",
+        undefined,
+        withTimeout(signal),
+      ),
+    editMessage: (fromIndex, message, signal) =>
+      post<MessageResponse>("/edit", { fromIndex, message }, signal),
     answerPermission: (decision, signal) => {
       const payload: PermissionDecision = {
         requestId: decision.requestId,

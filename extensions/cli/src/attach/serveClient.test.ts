@@ -128,6 +128,25 @@ describe("createServeClient", () => {
       queued: true,
       position: 1,
     });
+    expect(
+      await client.sendMessage("see this", [
+        { placeholder: "[Image #1]", data: "cG5n" },
+      ]),
+    ).toEqual({ queued: true, position: 1 });
+    nextResponse = {
+      status: 200,
+      body: { files: [{ path: "a.ts", displayName: "a.ts" }] },
+    };
+    expect(await client.searchFiles("a")).toEqual({
+      files: [{ path: "a.ts", displayName: "a.ts" }],
+    });
+    nextResponse = { status: 200, body: { success: true } };
+    expect(await client.refreshFiles()).toEqual({ success: true });
+    nextResponse = { status: 200, body: { queued: true, position: 1 } };
+    expect(await client.editMessage(0, "edited")).toEqual({
+      queued: true,
+      position: 1,
+    });
 
     nextResponse = {
       status: 200,
@@ -167,6 +186,21 @@ describe("createServeClient", () => {
     expect(received).toEqual([
       { method: "GET", url: "/prefix/state", body: undefined },
       { method: "POST", url: "/prefix/message", body: { message: "hello" } },
+      {
+        method: "POST",
+        url: "/prefix/message",
+        body: {
+          message: "see this",
+          images: [{ placeholder: "[Image #1]", data: "cG5n" }],
+        },
+      },
+      { method: "GET", url: "/prefix/files?q=a", body: undefined },
+      { method: "POST", url: "/prefix/files/refresh", body: {} },
+      {
+        method: "POST",
+        url: "/prefix/edit",
+        body: { fromIndex: 0, message: "edited" },
+      },
       {
         method: "POST",
         url: "/prefix/permission",
@@ -242,7 +276,7 @@ describe("createServeClient", () => {
       (signal: AbortSignal) => client.getState(signal),
       (signal: AbortSignal) => client.exitServer(signal),
       (signal: AbortSignal) => client.getDiff(signal),
-      (signal: AbortSignal) => client.sendMessage("hello", signal),
+      (signal: AbortSignal) => client.sendMessage("hello", undefined, signal),
     ]) {
       received = [];
       const controller = new AbortController();

@@ -1,5 +1,6 @@
 import * as http from "http";
 import type { AddressInfo } from "net";
+import { once } from "node:events";
 
 import { normalizeQuestionArgs } from "@nextcli/ask-question";
 import { render } from "ink-testing-library";
@@ -19,6 +20,7 @@ import type { ServeSnapshot } from "../../session.js";
 import { BackgroundSubagentState } from "../../subagent/background.js";
 import { settled } from "../../test-helpers/settled.js";
 import { renderInTty } from "../../test-helpers/ttyRender.js";
+import { escapeEvents } from "../../util/cli.js";
 
 import { AttachChat } from "./AttachChat.js";
 
@@ -213,6 +215,21 @@ async function startMockServe(
         } else {
           send(200, { message: `Selected ${body.arg}` });
         }
+        return;
+      }
+      if (req.method === "GET" && req.url?.startsWith("/files")) {
+        send(200, {
+          files: [{ path: "src/app.ts", displayName: "src/app.ts" }],
+        });
+        return;
+      }
+      if (req.method === "POST" && req.url === "/files/refresh") {
+        send(200, { success: true });
+        return;
+      }
+      if (req.method === "POST" && req.url === "/edit") {
+        mock.messages.push(`edit:${body.fromIndex}:${body.message}`);
+        send(200, { queued: true, position: 1 });
         return;
       }
       if (req.method === "POST" && req.url === "/message") {
@@ -861,7 +878,7 @@ describe("AttachChat", () => {
     expect(mock.messages).toEqual([]);
   });
 
-  it("sends a message at once while the server works, without shell mode or file search", async () => {
+  it("sends shell lines and @ picks to the server while it works", async () => {
     mock.state = makeSnapshot({ isProcessing: true });
     app = render(
       <AttachChat client={createServeClient(mock.url)} pollIntervalMs={20} />,
@@ -869,13 +886,47 @@ describe("AttachChat", () => {
     await shows("esc to interrupt");
 
     await press("!ls");
-    await shows("● !ls");
+    await shows("$ !ls");
     await press(ENTER);
     await until(() => expect(mock.messages).toEqual(["!ls"]));
 
-    // File search would take this Enter to pick a file
-    await send("@src");
-    await until(() => expect(mock.messages).toEqual(["!ls", "@src"]));
+    await press("@src");
+    await shows("src/app.ts");
+    await press(ENTER);
+    await press(ENTER);
+    await until(() => expect(mock.messages).toEqual(["!ls", "@src/app.ts"]));
+  });
+
+  it("edits an earlier message on the server", async () => {
+    mock.state = makeSnapshot({
+      session: {
+        ...makeSnapshot().session,
+        history: [
+          {
+            message: { role: "user", content: "Original question" },
+            contextItems: [],
+          },
+        ],
+      },
+    });
+    app = render(
+      <AttachChat client={createServeClient(mock.url)} pollIntervalMs={20} />,
+    );
+    await shows("Original question");
+    await settled();
+    const firstEscape = once(escapeEvents, "user-escape");
+    app!.stdin.write(ESCAPE);
+    await firstEscape;
+    const secondEscape = once(escapeEvents, "user-escape");
+    app!.stdin.write(ESCAPE);
+    await secondEscape;
+    await shows("Edit Message (Rewind Conversation)");
+    await press(ENTER);
+    await press(" edited");
+    await press(ENTER);
+    await until(() =>
+      expect(mock.messages).toEqual(["edit:0:Original question edited"]),
+    );
   });
 
   it("asks again when an answer didn't reach the server, but not when it was stale", async () => {

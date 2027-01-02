@@ -197,7 +197,7 @@ Session commands such as `/model`, `/mode`, `/compact`, `/resume`, `/undo` and `
 - `/diff`: show the server's git diff against its main branch
 - `/exit`: shut down the server and leave
 
-Ctrl+C twice or Ctrl+D leaves without stopping the server. File search (`@`), shell mode (`!`) and pasted images aren't available while attached.
+Ctrl+C twice or Ctrl+D leaves without stopping the server. `@` file search lists files on the server, `!` runs a shell command there, pasted images go with the message, and Esc twice edits an earlier message. Messages you send while the agent works are queued on the server.
 
 ## TTY-less Support
 

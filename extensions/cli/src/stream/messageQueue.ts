@@ -6,6 +6,7 @@ import { logger } from "../util/logger.js";
 export interface QueuedMessage {
   message: string;
   imageMap?: Map<string, Buffer>;
+  images?: { placeholder: string; data: string }[];
   timestamp: number;
   history?: InputHistory;
 }
@@ -28,10 +29,12 @@ class MessageQueue extends EventEmitter {
     message: string,
     imageMap?: Map<string, Buffer>,
     history?: InputHistory,
+    images?: { placeholder: string; data: string }[],
   ): Promise<boolean> {
     const queuedMessage: QueuedMessage = {
       message,
       imageMap,
+      images,
       timestamp: Date.now(),
       history,
     };

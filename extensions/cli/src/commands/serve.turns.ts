@@ -1,6 +1,6 @@
 import { services } from "../services/index.js";
 import { addReports } from "../stream/backgroundReports.js";
-import { messageQueue } from "../stream/messageQueue.js";
+import { messageQueue, type QueuedMessage } from "../stream/messageQueue.js";
 import {
   onSubagentsChanged,
   runningSubagents,
@@ -19,6 +19,38 @@ import {
   type ServerState,
   streamChatResponseWithInterruption,
 } from "./serve.helpers.js";
+import {
+  historyItemForMessage,
+  isShellMessage,
+  runServeShell,
+} from "./serve.input.js";
+
+/** Apply reports and the queued line. Shell commands finish without a model turn. */
+async function applyQueuedInput(
+  state: ServerState,
+  queuedMessage: QueuedMessage | undefined,
+): Promise<boolean> {
+  addReports(services.chatHistory.getHistory());
+  if (queuedMessage && isShellMessage(queuedMessage.message)) {
+    try {
+      await runServeShell(queuedMessage.message, state);
+    } catch (error) {
+      services.chatHistory.addAssistantMessage(`Error: ${formatError(error)}`);
+    }
+    return true;
+  }
+  if (queuedMessage) {
+    const item = await historyItemForMessage(
+      queuedMessage.message,
+      queuedMessage.images,
+    );
+    services.chatHistory.setHistory([
+      ...services.chatHistory.getHistory(),
+      item,
+    ]);
+  }
+  return false;
+}
 
 /**
  * The turns of the server's main agent, one at a time: on the messages in the
@@ -50,9 +82,9 @@ export function serverTurns(state: ServerState) {
       // Add what the turn answers via ChatHistoryService (single source of
       // truth): the reports that came, then the user's message
       try {
-        addReports(services.chatHistory.getHistory());
-        if (queuedMessage) {
-          services.chatHistory.addUserMessage(queuedMessage.message);
+        if (await applyQueuedInput(state, queuedMessage)) {
+          state.isProcessing = false;
+          continue;
         }
       } catch {
         // Fallback to local array if service unavailable

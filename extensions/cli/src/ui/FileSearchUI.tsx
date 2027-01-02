@@ -13,6 +13,8 @@ interface FileSearchUIProps {
   selectedIndex: number;
   onSelect: (filePath: string) => void;
   onFilesUpdated?: (files: FileItem[]) => void;
+  searchFiles?: (filter: string) => Promise<FileItem[]>;
+  refreshFiles?: () => Promise<void>;
 }
 
 // Highlighting component for matched characters
@@ -55,7 +57,78 @@ const FileSearchContainer: React.FC<{ children: React.ReactNode }> = ({
 const KEYBOARD_SHORTCUTS =
   "↑/↓ to navigate, Enter to select, Tab to complete, Ctrl+r to refresh list";
 
-const FileSearchUI: React.FC<FileSearchUIProps> = ({
+const HostFileSearchUI: React.FC<
+  FileSearchUIProps & {
+    searchFiles: NonNullable<FileSearchUIProps["searchFiles"]>;
+  }
+> = ({ filter, selectedIndex, onFilesUpdated, searchFiles, refreshFiles }) => {
+  const [files, setFiles] = useState<FileItem[]>([]);
+  const [refreshCount, setRefreshCount] = useState(0);
+
+  useEffect(() => {
+    const fetchFilteredFiles = async () => {
+      try {
+        const filteredFiles = await searchFiles(filter);
+        setFiles(filteredFiles);
+        onFilesUpdated?.(filteredFiles);
+      } catch (error) {
+        console.error("Error filtering files:", error);
+        setFiles([]);
+      }
+    };
+    void fetchFilteredFiles();
+  }, [filter, onFilesUpdated, refreshCount, searchFiles]);
+
+  useInput((input, key) => {
+    if (key.ctrl && input === "r" && refreshFiles) {
+      void refreshFiles().then(() => setRefreshCount((count) => count + 1));
+    }
+  });
+
+  if (files.length === 0) {
+    return (
+      <FileSearchContainer>
+        <Text color="gray" dimColor>
+          {filter.length > 0 ? "No matching files found" : KEYBOARD_SHORTCUTS}
+        </Text>
+      </FileSearchContainer>
+    );
+  }
+
+  return <FileSearchList files={files} selectedIndex={selectedIndex} />;
+};
+
+const FileSearchList: React.FC<{
+  files: FileItem[];
+  selectedIndex: number;
+}> = ({ files, selectedIndex }) => (
+  <Box paddingX={1} marginX={1} marginBottom={1} flexDirection="column">
+    {files.map((file, index) => {
+      const isSelected = index === selectedIndex;
+      return (
+        <Box key={file.path}>
+          <Text color="white" bold={isSelected}>
+            {"  "}
+            <Text color="green" dimColor={!isSelected}>
+              @
+              <HighlightedText
+                text={file.displayName}
+                positions={file.positions}
+              />
+            </Text>
+          </Text>
+        </Box>
+      );
+    })}
+    <Box marginTop={1}>
+      <Text color="gray" dimColor>
+        {KEYBOARD_SHORTCUTS}
+      </Text>
+    </Box>
+  </Box>
+);
+
+const LocalFileSearchUI: React.FC<FileSearchUIProps> = ({
   filter,
   selectedIndex,
   onFilesUpdated,
@@ -156,34 +229,14 @@ const FileSearchUI: React.FC<FileSearchUIProps> = ({
     );
   }
 
-  return (
-    <Box paddingX={1} marginX={1} marginBottom={1} flexDirection="column">
-      {files.map((file, index) => {
-        const isSelected = index === selectedIndex;
-
-        return (
-          <Box key={file.path}>
-            <Text color="white" bold={isSelected}>
-              {"  "}
-              <Text color="green" dimColor={!isSelected}>
-                @
-                <HighlightedText
-                  text={file.displayName}
-                  positions={file.positions}
-                />
-              </Text>
-            </Text>
-          </Box>
-        );
-      })}
-
-      <Box marginTop={1}>
-        <Text color="gray" dimColor>
-          {KEYBOARD_SHORTCUTS}
-        </Text>
-      </Box>
-    </Box>
-  );
+  return <FileSearchList files={files} selectedIndex={selectedIndex} />;
 };
+
+const FileSearchUI: React.FC<FileSearchUIProps> = (props) =>
+  props.searchFiles ? (
+    <HostFileSearchUI {...props} searchFiles={props.searchFiles} />
+  ) : (
+    <LocalFileSearchUI {...props} />
+  );
 
 export { FileSearchUI };

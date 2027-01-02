@@ -138,7 +138,8 @@ Queues a user message for sequential processing without interrupting the current
 
 ```json
 {
-  "message": "string"
+  "message": "string",
+  "images": [{ "placeholder": "[Image #1]", "data": "<base64>" }]
 }
 ```
 
@@ -154,7 +155,35 @@ Queues a user message for sequential processing without interrupting the current
 **Notes:**
 
 - Empty or non-string `message` returns `400` with `error`.
-- This endpoint takes literal prompt text. `cn attach` routes recognized slash commands separately; neither command lines nor selector responses become model turns.
+- This endpoint takes prompt text. `cn attach` routes recognized slash commands separately; neither command lines nor selector responses become model turns.
+- `@path` mentions are resolved on the serve host, in its working directory. Paths outside that directory are left as text.
+- Optional `images` is `[{ "placeholder": "[Image #1]", "data": "<base64>" }]`. The same size limits as the local TUI apply.
+- A message that starts with `!` runs as a shell command on the serve host, not as a model turn. A read-only server refuses it.
+
+### `GET /files`
+
+Search files in the serve workspace. `q` is the text after `@`.
+
+```json
+{
+  "files": [{ "path": "src/app.ts", "displayName": "src/app.ts" }]
+}
+```
+
+`POST /files/refresh` rebuilds that index.
+
+### `POST /edit`
+
+Rewind to an earlier person message and send a replacement. `fromIndex` is an index into the displayed `session.history`.
+
+```json
+{
+  "fromIndex": 0,
+  "message": "Try the other approach"
+}
+```
+
+Returns `{ "queued": true, "position": 1 }`. During a turn this returns `409`.
 
 ### `POST /command`
 
@@ -325,6 +354,7 @@ Entries in `session.history` are `ChatHistoryItem` objects identified by `messag
 ### Server Implementation
 
 - **Main server**: [`src/commands/serve.ts`](../src/commands/serve.ts) — Express routes, startup and shutdown
+- **Host input**: [`src/commands/serve.input.ts`](../src/commands/serve.input.ts) — `@` mentions, images, shell mode and message edit
 - **Turn loop**: [`src/commands/serve.turns.ts`](../src/commands/serve.turns.ts) — queued messages and background reports
 - **Stream helpers**: [`src/commands/serve.helpers.ts`](../src/commands/serve.helpers.ts) — callbacks, compaction state and permission requests
 - **Permissions**: [`src/commands/serve.permission.ts`](../src/commands/serve.permission.ts) — `POST /permission` validation and rule saving
@@ -378,4 +408,4 @@ Entries in `session.history` are `ChatHistoryItem` objects identified by `messag
 
 - Server binds to `127.0.0.1` by default; `--host <address>` binds elsewhere and prints a warning when other machines may reach it
 - No authentication: anyone who can connect can read history and diffs, send tasks, approve tool calls and save allow rules in `~/.continue/permissions.yaml` (`CONTINUE_GLOBAL_DIR` overrides the directory) for future sessions
-- Clients can also change permission modes and configurations, manage MCP servers, resume workspace sessions and restore files. Keep the server on a trusted interface.
+- Clients can also change permission modes and configurations, manage MCP servers, resume workspace sessions, restore files, read workspace files named in `@` mentions, and run `!` shell commands on the host. Keep the server on a trusted interface.
