@@ -855,7 +855,7 @@ describe("the checkpoint trigger", () => {
   });
 
   describe("on a window that prepares in the background", () => {
-    // threshold 63,000, prepareAt 50,400, waitAt 70,500
+    // threshold 63,000, prepareAt 44,100, waitAt 70,500
     const wide = {
       ...model,
       defaultCompletionOptions: { contextLength: 80_000, maxTokens: 2_000 },
@@ -913,7 +913,7 @@ describe("the checkpoint trigger", () => {
     it("starts a summary of everything before a user's message that takes the request past the threshold", async () => {
       const before = history.slice(0, -1);
       measured(state, policy.prepareAt - 2_000);
-      const message = user(`Also check this:${words("detail", 14_000)}`);
+      const message = user(`Also check this:${words("detail", 21_000)}`);
       const tokens = requestTokens(state, {
         ...shape,
         chatHistory: [...before, message],

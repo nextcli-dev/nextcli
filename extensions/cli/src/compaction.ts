@@ -419,6 +419,9 @@ export function getAutoCompactMessage(model: ModelConfig): string {
   return `Approaching context limit (${(limit / 1000).toFixed(0)}K tokens). Auto-compacting chat history...`;
 }
 
+/** The status bar turns amber at this share of the threshold */
+const WARN_RATIO = 0.8;
+
 /**
  * The auto-compaction threshold, from the shared `compactionPolicy`. The UI
  * reads this; it does not throw. `shouldAutoCompact` still throws when the
@@ -430,7 +433,7 @@ export function autoCompactThreshold(model: ModelConfig): {
   compactionBuffer: number;
   compactionThreshold: number;
   /** Where the status bar turns amber */
-  prepareAt: number;
+  warnAt: number;
   steps: ThresholdStep[];
 } {
   const policy = compactionPolicy({
@@ -442,7 +445,7 @@ export function autoCompactThreshold(model: ModelConfig): {
     maxTokens: policy.outputReserve,
     compactionBuffer: policy.buffer,
     compactionThreshold: policy.threshold,
-    prepareAt: policy.prepareAt,
+    warnAt: Math.ceil(WARN_RATIO * policy.threshold),
     steps: policy.steps,
   };
 }

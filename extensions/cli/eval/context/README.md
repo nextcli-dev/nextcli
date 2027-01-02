@@ -113,7 +113,7 @@ A criterion with nothing to judge (no compaction, so no lost fact or summary cal
 
 A prepared commit's trace event carries `requestsWhilePreparing`: how many of the conversation's requests went out while its summary was made. A commit that waited with none (`preparedNoRound`) had no round to finish in: the request that needed the summary was the first after it started, because one step took the input from below `prepareAt`, or from where the preparation started, past `waitAt`. The readiness criterion leaves those out; a summary that had a round beside it and still wasn't done counts. Traces from before the field count every wait.
 
-A window that leaves a summary less than 20K tokens of head start (`MIN_HEAD_START` in `packages/context`: 64K with a 16K reserve, not 128K) prepares none beside the run's calls. Readiness and unused preparations are then `n/a` or 0%, and the wait for a summary counts in the median wall time only.
+A window that leaves a summary less than 25K tokens of head start (`MIN_HEAD_START` in `packages/context`: 64K with a 16K reserve, not 128K) prepares none beside the run's calls. Readiness and unused preparations are then `n/a` or 0%, and the wait for a summary counts in the median wall time only.
 
 ## Smoke test without a provider
 

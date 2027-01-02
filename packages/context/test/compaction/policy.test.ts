@@ -5,11 +5,15 @@ import { compactionPolicy } from "../../src/index.js";
 describe("compactionPolicy", () => {
   it.each([
     // window, reserve, buffer, threshold, prepareAt, minFold, waitAt
-    [16_000, 8_000, 4_000, 4_000, 3_200, 800, 6_000],
+    [16_000, 8_000, 4_000, 4_000, 2_800, 800, 6_000],
     // The eval's 64K window with the 16,384 reserve: the pilot's trace said 32,616
-    [64_000, 16_384, 15_000, 32_616, 26_093, 6_524, 40_116],
-    [128_000, 16_384, 15_000, 96_616, 77_293, 19_324, 104_116],
-    [200_000, 64_000, 15_000, 121_000, 96_800, 24_200, 128_500],
+    [64_000, 16_384, 15_000, 32_616, 22_832, 6_524, 40_116],
+    // 70% of the threshold
+    [128_000, 16_384, 15_000, 96_616, 67_632, 19_324, 104_116],
+    // Between the two: 40,000 before waitAt
+    [200_000, 64_000, 15_000, 121_000, 88_500, 24_200, 128_500],
+    // 80%, which leaves more than that
+    [200_000, 16_384, 15_000, 168_616, 134_893, 33_724, 176_116],
     [1_000_000, 32_000, 15_000, 953_000, 762_400, 190_600, 960_500],
   ])(
     "window %i with reserve %i: buffer %i, threshold %i, prepare at %i, fold at least %i, wait from %i",
@@ -35,12 +39,12 @@ describe("compactionPolicy", () => {
 
   it.each([
     // window, reserve, tokens from prepareAt to waitAt, background
-    [48_000, 16_384, 10_823, false],
-    [64_000, 16_384, 14_023, false],
-    [80_000, 16_384, 17_223, false],
-    [100_000, 16_384, 21_223, true],
-    [128_000, 16_384, 26_823, true],
-    [200_000, 64_000, 31_700, true],
+    [48_000, 16_384, 12_484, false],
+    [64_000, 16_384, 17_284, false],
+    [80_000, 16_384, 22_084, false],
+    [100_000, 16_384, 28_084, true],
+    [128_000, 16_384, 36_484, true],
+    [200_000, 64_000, 40_000, true],
   ])(
     "window %i with reserve %i leaves a summary a head start of %i: in the background %s",
     (window, outputReserve, headStart, background) => {

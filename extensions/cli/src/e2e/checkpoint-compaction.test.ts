@@ -90,7 +90,7 @@ describe("E2E: checkpoint compaction", () => {
 
   /**
    * The smallest window that prepares summaries beside the run's calls:
-   * threshold 64,000, prepareAt 51,200, waitAt 71,500. With logs to match.
+   * threshold 64,000, prepareAt 44,800, waitAt 71,500. With logs to match.
    */
   async function backgroundWindow() {
     await smallWindow(80_000, 1_000);
@@ -265,7 +265,7 @@ describe("E2E: checkpoint compaction", () => {
               return;
             }
             const reads = messages.filter((m) => m.role === "tool").length;
-            // Past prepareAt (51,200) after b.log, under the threshold after
+            // Past prepareAt (44,800) after b.log, under the threshold after
             // the small d.log: the run answers before the summary is done
             const promptTokens = [3_000, 27_000, 53_000, 53_100][reads];
             if (reads === 3) {

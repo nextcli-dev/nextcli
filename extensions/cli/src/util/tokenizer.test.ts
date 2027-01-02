@@ -395,6 +395,15 @@ describe("tokenizer", () => {
       autoCompactThreshold(createModel(contextLength, maxTokens))
         .compactionThreshold;
 
+    it("turns the status bar amber at 80% of the threshold, wherever a summary starts", () => {
+      // At 128K a checkpoint's summary starts at 70%
+      const { compactionThreshold, warnAt } = autoCompactThreshold(
+        createModel(128_000, 16_384),
+      );
+      expect(compactionThreshold).toBe(96_616);
+      expect(warnAt).toBe(77_293);
+    });
+
     it("should compact when input tokens exceed threshold with maxTokens", () => {
       const model = createModel(1000, 200); // 1000 context, 200 max output
       // ratioBuffer = ceil(0.2 * 800) = 160, safeBuffer = max(200, 160) = 200

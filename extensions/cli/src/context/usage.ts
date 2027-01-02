@@ -22,7 +22,7 @@ export function contextUsage(
 ): ContextUsage {
   const used =
     prefixTokens(systemMessage, tools) + countChatHistoryTokens(history, model);
-  const { contextLimit, compactionThreshold, prepareAt } =
+  const { contextLimit, compactionThreshold, warnAt } =
     autoCompactThreshold(model);
   return {
     used,
@@ -31,6 +31,6 @@ export function contextUsage(
       contextLimit > 0
         ? Math.min(100, Math.round((used / contextLimit) * 100))
         : 0,
-    nearThreshold: compactionThreshold > 0 && used >= prepareAt,
+    nearThreshold: compactionThreshold > 0 && used >= warnAt,
   };
 }

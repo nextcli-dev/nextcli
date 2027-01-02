@@ -4,19 +4,27 @@ import type { ThresholdStep } from "../types.js";
 export const COMPACTION_BUFFER_CAP = 15_000;
 /** Compaction fires at this share of the room left after the output reserve */
 export const COMPACTION_BUFFER_RATIO = 0.8;
-/** A summary is prepared from this share of the threshold on */
-export const PREPARE_RATIO = 0.8;
+/** A summary is prepared from between these shares of the threshold on */
+const EARLIEST_PREPARE_RATIO = 0.7;
+const LATEST_PREPARE_RATIO = 0.8;
+/**
+ * Between them, as late as leaves this many tokens before the request that
+ * needs the summary (`waitAt`): later folds more and wastes fewer summaries.
+ * A summary takes 13-33 s (Qwen, median 18 s) while a run that reads files
+ * adds 7-9K tokens every 4-5 s. From 27K before `waitAt`, as 80% leaves at
+ * 128K, it was 4 and 6 s late.
+ */
+const HEAD_START = 40_000;
 /** A compaction must be able to free this share of the threshold */
 export const MIN_FOLD_RATIO = 0.2;
 /**
  * A summary is prepared beside the conversation only when at least this many
- * tokens lie between its start (`prepareAt`) and the request that needs it
- * (`waitAt`). A summary takes 13-33 s (Qwen, median 18 s) while a run that
- * reads files adds 7-9K tokens every 5 s. At 64K with a 16K reserve that is
- * 14K tokens, one or two reads: runs still waited 13 s of those 18, and the
- * summaries folded too little or were never used. At 128K it is 27K.
+ * tokens lie between `prepareAt` and `waitAt`. A 64K window with a 16K reserve
+ * has 17K, about two reads. With 14K there, runs waited for most of each
+ * summary, and the summaries folded too little or were never used. At 128K it
+ * is 36K.
  */
-export const MIN_HEAD_START = 20_000;
+const MIN_HEAD_START = 25_000;
 
 export interface CompactionPolicy {
   window: number;
@@ -66,10 +74,11 @@ export function compactionPolicy(input: {
     Math.floor((window - outputReserve) / 2),
   );
   const threshold = window - outputReserve - buffer;
-  // The first whole token at or above 80%, so `used >= prepareAt` (the CLI's
-  // amber line) means the same as `used >= 0.8 * threshold`
-  const prepareAt = Math.ceil(PREPARE_RATIO * threshold);
   const waitAt = threshold + Math.floor(buffer / 2);
+  const prepareAt = Math.max(
+    Math.ceil(EARLIEST_PREPARE_RATIO * threshold),
+    Math.min(Math.ceil(LATEST_PREPARE_RATIO * threshold), waitAt - HEAD_START),
+  );
   return {
     window,
     outputReserve,

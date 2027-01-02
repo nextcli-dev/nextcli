@@ -17,7 +17,7 @@ import {
   type EngineState,
 } from "../../src/index.js";
 
-// threshold 32,616, prepareAt 26,093, minFold 6,524, waitAt 40,116. Too small
+// threshold 32,616, prepareAt 22,832, minFold 6,524, waitAt 40,116. Too small
 // a window to prepare beside a run's calls: as if it weren't, so the numbers
 // stay easy to read; "on a small window" below has it as it is
 const small = compactionPolicy({ window: 64_000, outputReserve: 16_384 });
@@ -40,14 +40,14 @@ describe("decide", () => {
   const fresh = initialEngineState();
 
   it("does nothing below prepareAt", () => {
-    expect(decide(fresh, input(26_092))).toEqual({
+    expect(decide(fresh, input(22_831))).toEqual({
       kind: DecisionKind.None,
       reason: DecisionReason.Below,
     });
   });
 
   it("prepares from prepareAt, once, and only when the budget allows it", () => {
-    expect(decide(fresh, input(26_093)).kind).toBe(DecisionKind.Prepare);
+    expect(decide(fresh, input(22_832)).kind).toBe(DecisionKind.Prepare);
     expect(decide(fresh, input(30_000, Preparation.Running))).toEqual({
       kind: DecisionKind.None,
       reason: DecisionReason.Prepared,
@@ -109,7 +109,7 @@ describe("decide", () => {
         reason: DecisionReason.NoHeadStart,
       };
       expect(small.background).toBe(false);
-      expect(at(26_093)).toEqual(waits);
+      expect(at(22_832)).toEqual(waits);
       expect(at(32_616)).toEqual(waits);
       // Nor does a run without budget for a background call compact earlier
       expect(at(32_616, Preparation.None, { canPrepare: false })).toEqual(
@@ -121,7 +121,7 @@ describe("decide", () => {
 
     it("prepares one between messages, and commits it as any window does", () => {
       const idle = { idle: true };
-      expect(at(26_093, Preparation.None, idle).kind).toBe(
+      expect(at(22_832, Preparation.None, idle).kind).toBe(
         DecisionKind.Prepare,
       );
       expect(at(32_616, Preparation.None, idle).kind).toBe(

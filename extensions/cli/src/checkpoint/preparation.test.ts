@@ -177,7 +177,7 @@ const readStep = (output: string, status = "done"): ChatHistoryItem => {
   } as unknown as ChatHistoryItem;
 };
 
-// threshold 63,000 and prepareAt 50,400; tail 12,600: just large enough a
+// threshold 63,000 and prepareAt 44,100; tail 12,600: just large enough a
 // window to prepare summaries beside the run's calls
 const model = {
   name: "wide",
@@ -567,7 +567,7 @@ describe("checkpoint preparation", () => {
     keepPreparationsAcrossTurns();
     clearSessionCheckpointState();
     state = sessionCheckpointState();
-    // threshold 14,400, prepareAt 11,520, waitAt 16,200
+    // threshold 14,400, prepareAt 10,080, waitAt 16,200
     const small = {
       ...model,
       defaultCompletionOptions: { contextLength: 20_000, maxTokens: 2_000 },

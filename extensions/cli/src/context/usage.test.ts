@@ -10,7 +10,7 @@ vi.mock("../compaction.js", () => ({
   autoCompactThreshold: () => ({
     contextLimit: 10_000,
     compactionThreshold: 8_000,
-    prepareAt: 6_400,
+    warnAt: 6_400,
   }),
 }));
 

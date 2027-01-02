@@ -37,7 +37,7 @@ const item = (
 const words = (word: string, n: number) => ` ${word}`.repeat(n);
 
 // A window of 80,000 with 2,000 kept for the answer: threshold 63,000,
-// prepareAt 50,400, waitAt 70,500; a fold must free 12,600. Just large enough
+// prepareAt 44,100, waitAt 70,500; a fold must free 12,600. Just large enough
 // to prepare summaries beside the turn's requests
 const snapshot = (used: number, window: number): ContextSnapshot => ({
   window,
