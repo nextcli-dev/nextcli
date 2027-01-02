@@ -19,7 +19,15 @@ export function CommandScreen({
   onSelect: (command: string, value: string) => void;
 }) {
   const { rows } = useTerminalSize();
-  const [index, setIndex] = useState(0);
+  // The line a report starts at, or the highlighted choice of a menu
+  const [index, setIndex] = useState(() =>
+    "menu" in screen
+      ? Math.max(
+          0,
+          screen.menu.choices.findIndex((choice) => choice.selected),
+        )
+      : 0,
+  );
   const lines = "report" in screen ? screen.report.split("\n") : [];
   const page = Math.max(1, rows - 8);
   useInput(

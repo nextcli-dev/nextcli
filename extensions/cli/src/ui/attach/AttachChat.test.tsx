@@ -36,6 +36,7 @@ interface MockServe {
   failState: boolean;
   /** Leaves GET /state without an answer */
   hangState: boolean;
+  currentModel: string;
   /** GET /state requests without an answer, and how many the client dropped */
   hungStates: number;
   droppedStates: number;
@@ -95,6 +96,7 @@ async function startMockServe(
     failState: false,
     hangState: false,
     hungStates: 0,
+    currentModel: "first",
     droppedStates: 0,
     messages: [],
     commands: [],
@@ -177,9 +179,12 @@ async function startMockServe(
           send(200, {
             title: "Choose server model",
             choices: [
-              { value: "first", label: "First", selected: true },
+              { value: "first", label: "First" },
               { value: "second", label: "Second" },
-            ],
+            ].map((choice) => ({
+              ...choice,
+              selected: choice.value === mock.currentModel,
+            })),
           });
         } else if (body.command === "context") {
           send(200, { report: "Server context report" });
@@ -641,6 +646,22 @@ describe("AttachChat", () => {
     await press(TAB);
     await press("now");
     await shows("● /diff now");
+  });
+
+  it("opens a menu on the server's current choice", async () => {
+    mock.currentModel = "second";
+    app = render(
+      <AttachChat
+        client={createServeClient(mock.url)}
+        pollIntervalMs={20}
+        initialPrompt="/model"
+      />,
+    );
+    await shows("Choose server model");
+
+    await press(ENTER);
+
+    await shows("Selected second");
   });
 
   it("uses server choices, reports and Shift+Tab without adding chat turns", async () => {
