@@ -157,9 +157,9 @@ Queues a user message for sequential processing without interrupting the current
 
 - Empty or non-string `message` returns `400` with `error`.
 - This endpoint takes prompt text. `cn attach` routes recognized slash commands separately; neither command lines nor selector responses become model turns.
-- `@path` mentions are resolved on the serve host, in its working directory. Paths outside that directory are left as text. Quote a path that contains spaces: `@"my notes.txt"`.
+- `@path` mentions are resolved on the serve host, in its working directory. Paths outside that directory are left as text. Quote a path that contains spaces: `@"my notes.txt"` or `@'my notes.txt'`.
 - Optional `images` is `[{ "placeholder": "[Image #1]", "data": "<base64>" }]`. The same size limits as the local TUI apply.
-- Optional `shell: true` runs a `!` command on the serve host, not as a model turn. Without that field, `!…` is prompt text. A read-only or plan-mode server refuses it, and so does `--exclude Bash`.
+- Optional `shell: true` runs a `!` command on the serve host, not as a model turn. Without that field, `!…` is prompt text. A read-only or plan-mode server refuses it, and so does an exclude rule that covers the command, such as `--exclude Bash` or `--exclude "Bash(git push*)"`.
 
 ### `GET /files`
 

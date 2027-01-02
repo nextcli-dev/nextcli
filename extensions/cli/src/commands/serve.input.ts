@@ -198,11 +198,16 @@ export function shellRefusal(
   if (state.readonly || permissions.readonly) {
     return "Shell mode is off on a read-only server.";
   }
-  if (
-    checkToolPermission({ name: "Bash", arguments: {} }, permissions)
-      .permission === "exclude"
-  ) {
-    return "Shell mode is off: Bash is excluded.";
+  // With the command, so `Bash(git push*)` applies too. Only an exclude rule
+  // refuses: a person typed this, so a command that only the agent may not
+  // run, such as sudo, runs as in the local TUI.
+  const command = message.trimStart().slice(1).trim();
+  const { permission, matchedPolicy } = checkToolPermission(
+    { name: "Bash", arguments: { command } },
+    permissions,
+  );
+  if (permission === "exclude" && matchedPolicy?.permission === "exclude") {
+    return "An exclude rule for Bash refuses this command.";
   }
   return undefined;
 }

@@ -475,9 +475,11 @@ const UserInput: React.FC<UserInputProps> = ({
       const beforeAt = inputText.slice(0, firstAtIndex);
       const afterCursor = inputText.slice(cursorPosition);
 
-      // Replace the partial file reference with the full file path
+      // Replace the partial file reference with the full file path. Serve
+      // reads a path with spaces in either quotes, without escapes.
+      const quote = filePath.includes('"') ? "'" : '"';
       const mention = /\s/.test(filePath)
-        ? `"${filePath.replaceAll('"', '\\"')}"`
+        ? `${quote}${filePath}${quote}`
         : filePath;
       const newText = beforeAt + "@" + mention + " " + afterCursor;
       const newCursorPos = firstAtIndex + 1 + mention.length + 1;

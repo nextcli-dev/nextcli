@@ -492,7 +492,7 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
     console.log(chalk.dim("  POST /undo, /redo - Restore a turn"));
     console.log(
       chalk.dim(
-        "  POST /message    - Send a message (body: { message, images? })",
+        "  POST /message    - Send a message (body: { message, images?, shell? })",
       ),
     );
     console.log(

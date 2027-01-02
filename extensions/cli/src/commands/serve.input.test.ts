@@ -8,7 +8,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 
 import { services } from "../services/index.js";
 import { createSession } from "../session.js";
@@ -22,6 +22,7 @@ import {
   imageMapFromBody,
   isShellMessage,
   parseServeMessage,
+  shellRefusal,
 } from "./serve.input.js";
 
 describe("serve input", () => {
@@ -49,6 +50,9 @@ describe("serve input", () => {
       { path: join(cwd, "src", "a.ts"), content: "export {}\n" },
     ]);
     expect(await attachedFilesFromMessage('See @"my notes.txt"', cwd)).toEqual([
+      { path: join(cwd, "my notes.txt"), content: "spaced" },
+    ]);
+    expect(await attachedFilesFromMessage("See @'my notes.txt'", cwd)).toEqual([
       { path: join(cwd, "my notes.txt"), content: "spaced" },
     ]);
     expect(await attachedFilesFromMessage("See @notes.txt.", cwd)).toEqual([
@@ -176,5 +180,42 @@ describe("serve input", () => {
     expect(
       services.chatHistory.getHistory().map((item) => item.message.content),
     ).toEqual(["keep me", "ok"]);
+  });
+
+  it("refuses only the ! commands an exclude rule covers", async () => {
+    const state = { readonly: false } as never;
+    const history = [
+      {
+        message: { role: "user" as const, content: "keep me" },
+        contextItems: [],
+      },
+    ];
+    const edit = (message: string) =>
+      editServeMessage({ fromIndex: 0, message, shell: true }, state);
+    onTestFinished(() => {
+      services.toolPermissions.initializeSync();
+    });
+    services.toolPermissions.initializeSync({
+      exclude: ["Bash(git push*)"],
+      mode: "normal",
+    });
+    await services.chatHistory.initialize(createSession(history), false);
+
+    await expect(edit("!git push origin main")).rejects.toThrow(/exclude rule/);
+    await expect(edit("!git status && git push")).rejects.toThrow(
+      /exclude rule/,
+    );
+    expect(services.chatHistory.getHistory()).toHaveLength(1);
+
+    await expect(edit("!git status")).resolves.toMatchObject({ queued: true });
+    expect(messageQueue.getNextMessage()).toMatchObject({
+      message: "!git status",
+      shell: true,
+    });
+    // As in the local TUI: the agent can't run it, but the person typing can
+    expect(shellRefusal(state, "!sudo ls", true)).toBeUndefined();
+
+    services.toolPermissions.initializeSync({ exclude: ["Bash"] });
+    expect(shellRefusal(state, "!git status", true)).toMatch(/exclude rule/);
   });
 });

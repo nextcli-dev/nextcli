@@ -223,10 +223,9 @@ async function startMockServe(
           "q",
         );
         send(200, {
-          files:
-            query && "my notes.txt".includes(query)
-              ? [{ path: "my notes.txt", displayName: "my notes.txt" }]
-              : [{ path: "src/app.ts", displayName: "src/app.ts" }],
+          files: ["my notes.txt", 'the "old" notes.txt', "src/app.ts"]
+            .filter((path) => !query || path.includes(query))
+            .map((path) => ({ path, displayName: path })),
         });
         return;
       }
@@ -919,6 +918,15 @@ describe("AttachChat", () => {
         "@src/app.ts",
         '@"my notes.txt"',
       ]),
+    );
+
+    // The server reads no escapes, so a path with " goes in the other quotes
+    await press("@the");
+    await shows('the "old" notes.txt');
+    await press(ENTER);
+    await press(ENTER);
+    await until(() =>
+      expect(mock.messages.at(-1)).toBe(`@'the "old" notes.txt'`),
     );
   });
 
