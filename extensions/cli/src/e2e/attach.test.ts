@@ -107,6 +107,14 @@ describe("E2E: cn attach", () => {
       expect(
         fs.existsSync(path.join(context.testDir, ".continue", "snapshots")),
       ).toBe(false);
+      if (flag === "--readonly") {
+        await expect(
+          client.sendMessage("!echo nope", undefined, undefined, true),
+        ).rejects.toMatchObject({ status: 400 });
+        expect(
+          JSON.stringify((await client.getState()).session.history),
+        ).not.toContain("nope");
+      }
     },
   );
 
@@ -478,7 +486,8 @@ describe("E2E: cn attach", () => {
       contextItems: [expect.objectContaining({ content: "from serve" })],
     });
 
-    await client.sendMessage("!echo host-shell");
+    const requestsAfterMention = mockServer.requests.length;
+    await client.sendMessage("!echo host-shell", undefined, undefined, true);
     const shelled = await server.waitForState(
       "shell output",
       (s) =>
@@ -492,6 +501,7 @@ describe("E2E: cn attach", () => {
         ),
     );
     expect(shelled.session.history.at(-1)?.message.role).toBe("assistant");
+    expect(mockServer.requests).toHaveLength(requestsAfterMention);
 
     await client.editMessage(0, "Read the notes again");
     const edited = await server.waitForState(
@@ -503,5 +513,46 @@ describe("E2E: cn attach", () => {
     expect(edited.session.history[0].message.content).toBe(
       "Read the notes again",
     );
+
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "base64",
+    ).toString("base64");
+    await client.sendMessage("see [Image #1]", [
+      { placeholder: "[Image #1]", data: png },
+    ]);
+    const pictured = await server.waitForState(
+      "image message",
+      (s) =>
+        !s.isProcessing &&
+        s.session.history.some(
+          (item) =>
+            Array.isArray(item.message.content) &&
+            item.message.content.some(
+              (part: { type?: string }) => part.type === "imageUrl",
+            ),
+        ),
+    );
+    expect(pictured.session.history.some((item) => "editorState" in item)).toBe(
+      false,
+    );
+  });
+
+  it("refuses ! in plan mode and when Bash is excluded", async () => {
+    mockServer = await setupMockLLMTest(context, { response: "DONE" });
+    execFileSync("git", ["init", "-q"], { cwd: context.testDir });
+    server = await startServe(context);
+    const client = createServeClient(server.base);
+    await client.command("mode", "plan");
+    await expect(
+      client.sendMessage("!echo nope", undefined, undefined, true),
+    ).rejects.toMatchObject({ status: 400 });
+
+    await server.stop();
+    server = await startServe(context, ["--exclude", "Bash"]);
+    const excluded = createServeClient(server.base);
+    await expect(
+      excluded.sendMessage("!echo nope", undefined, undefined, true),
+    ).rejects.toMatchObject({ status: 400 });
   });
 });

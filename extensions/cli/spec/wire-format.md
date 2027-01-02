@@ -139,7 +139,8 @@ Queues a user message for sequential processing without interrupting the current
 ```json
 {
   "message": "string",
-  "images": [{ "placeholder": "[Image #1]", "data": "<base64>" }]
+  "images": [{ "placeholder": "[Image #1]", "data": "<base64>" }],
+  "shell": true
 }
 ```
 
@@ -156,9 +157,9 @@ Queues a user message for sequential processing without interrupting the current
 
 - Empty or non-string `message` returns `400` with `error`.
 - This endpoint takes prompt text. `cn attach` routes recognized slash commands separately; neither command lines nor selector responses become model turns.
-- `@path` mentions are resolved on the serve host, in its working directory. Paths outside that directory are left as text.
+- `@path` mentions are resolved on the serve host, in its working directory. Paths outside that directory are left as text. Quote a path that contains spaces: `@"my notes.txt"`.
 - Optional `images` is `[{ "placeholder": "[Image #1]", "data": "<base64>" }]`. The same size limits as the local TUI apply.
-- A message that starts with `!` runs as a shell command on the serve host, not as a model turn. A read-only server refuses it.
+- Optional `shell: true` runs a `!` command on the serve host, not as a model turn. Without that field, `!…` is prompt text. A read-only or plan-mode server refuses it, and so does `--exclude Bash`.
 
 ### `GET /files`
 
@@ -166,9 +167,12 @@ Search files in the serve workspace. `q` is the text after `@`.
 
 ```json
 {
-  "files": [{ "path": "src/app.ts", "displayName": "src/app.ts" }]
+  "files": [{ "path": "src/app.ts", "displayName": "src/app.ts" }],
+  "error": "directory-too-large"
 }
 ```
+
+`error` is present when the file index failed or the workspace was too large to index in time.
 
 `POST /files/refresh` rebuilds that index.
 
@@ -179,11 +183,12 @@ Rewind to an earlier person message and send a replacement. `fromIndex` is an in
 ```json
 {
   "fromIndex": 0,
-  "message": "Try the other approach"
+  "message": "Try the other approach",
+  "shell": true
 }
 ```
 
-Returns `{ "queued": true, "position": 1 }`. During a turn this returns `409`.
+Returns `{ "queued": true, "position": 1 }`. During a turn this returns `409`. A replacement that starts with `/` is refused. `shell: true` uses the same rules as `POST /message`, and a refusal leaves history unchanged.
 
 ### `POST /command`
 

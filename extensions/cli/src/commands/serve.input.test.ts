@@ -1,6 +1,12 @@
-import { mkdtempSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  mkdirSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -12,13 +18,13 @@ import {
   attachedFilesFromMessage,
   editServeMessage,
   historyIndexFromDisplay,
+  historyItemForMessage,
   imageMapFromBody,
   isShellMessage,
   parseServeMessage,
 } from "./serve.input.js";
 
 describe("serve input", () => {
-  const dirs: string[] = [];
   afterEach(() => {
     messageQueue.clear();
   });
@@ -27,10 +33,14 @@ describe("serve input", () => {
     const cwd = realpathSync.native(
       mkdtempSync(join(tmpdir(), "cn-serve-at-")),
     );
-    dirs.push(cwd);
     writeFileSync(join(cwd, "notes.txt"), "from the host");
+    writeFileSync(join(cwd, "my notes.txt"), "spaced");
+    writeFileSync(join(cwd, "..hidden"), "dot name");
     mkdirSync(join(cwd, "src"));
     writeFileSync(join(cwd, "src", "a.ts"), "export {}\n");
+    const outside = join(dirname(cwd), `secret-${process.pid}.txt`);
+    writeFileSync(outside, "do not read");
+    symlinkSync(outside, join(cwd, "leak.txt"));
 
     expect(
       await attachedFilesFromMessage("See @notes.txt and @src/a.ts", cwd),
@@ -38,18 +48,33 @@ describe("serve input", () => {
       { path: join(cwd, "notes.txt"), content: "from the host" },
       { path: join(cwd, "src", "a.ts"), content: "export {}\n" },
     ]);
+    expect(await attachedFilesFromMessage('See @"my notes.txt"', cwd)).toEqual([
+      { path: join(cwd, "my notes.txt"), content: "spaced" },
+    ]);
+    expect(await attachedFilesFromMessage("See @notes.txt.", cwd)).toEqual([
+      { path: join(cwd, "notes.txt"), content: "from the host" },
+    ]);
+    expect(await attachedFilesFromMessage("See @..hidden", cwd)).toEqual([
+      { path: join(cwd, "..hidden"), content: "dot name" },
+    ]);
     expect(await attachedFilesFromMessage("mail user@host", cwd)).toEqual([]);
-    expect(await attachedFilesFromMessage("See @../secret.txt", cwd)).toEqual(
-      [],
-    );
+    expect(
+      await attachedFilesFromMessage(`See @../${basename(outside)}`, cwd),
+    ).toEqual([]);
+    expect(await attachedFilesFromMessage("See @leak.txt", cwd)).toEqual([]);
     expect(await attachedFilesFromMessage("See @missing.txt", cwd)).toEqual([]);
   });
 
   it("accepts a plain message and rejects bad images", () => {
     expect(parseServeMessage({ message: "hello" })).toEqual({
       message: "hello",
-      images: undefined,
+      imageMap: undefined,
+      shell: false,
     });
+    expect(parseServeMessage({ message: "!ls" }).shell).toBe(false);
+    expect(() => parseServeMessage({ message: "hello", shell: true })).toThrow(
+      /! command/,
+    );
     expect(() => parseServeMessage({ message: "" })).toThrow(/required/);
     expect(() =>
       imageMapFromBody([{ placeholder: "[Image #1]", data: "" }]),
@@ -60,6 +85,21 @@ describe("serve input", () => {
         "[Image #1]",
       ),
     ).toEqual(Buffer.from("png"));
+  });
+
+  it("stores image content on the user history item", async () => {
+    const item = await historyItemForMessage(
+      "see [Image #1]",
+      imageMapFromBody([
+        {
+          placeholder: "[Image #1]",
+          data: Buffer.from("png").toString("base64"),
+        },
+      ]),
+    );
+    expect(item.message.content).toEqual(
+      expect.arrayContaining([expect.objectContaining({ type: "imageUrl" })]),
+    );
   });
 
   it("treats !cmd as shell mode and maps a displayed index past system messages", async () => {
@@ -90,11 +130,35 @@ describe("serve input", () => {
 
     await services.chatHistory.initialize(createSession(history), false);
     await expect(
-      editServeMessage({ fromIndex: 2, message: "edited" }),
+      editServeMessage({ fromIndex: 2, message: "edited" }, {
+        readonly: false,
+      } as never),
     ).resolves.toEqual({ queued: true, position: 1 });
     expect(
       services.chatHistory.getHistory().map((item) => item.message.content),
     ).toEqual(["sys", "first", "ok"]);
     expect(messageQueue.getNextMessage()?.message).toBe("edited");
+  });
+
+  it("refuses a read-only ! edit before rewinding history", async () => {
+    const history = [
+      {
+        message: { role: "user" as const, content: "keep me" },
+        contextItems: [],
+      },
+      {
+        message: { role: "assistant" as const, content: "ok" },
+        contextItems: [],
+      },
+    ];
+    await services.chatHistory.initialize(createSession(history), false);
+    await expect(
+      editServeMessage({ fromIndex: 0, message: "!ls", shell: true }, {
+        readonly: true,
+      } as never),
+    ).rejects.toThrow(/read-only/);
+    expect(
+      services.chatHistory.getHistory().map((item) => item.message.content),
+    ).toEqual(["keep me", "ok"]);
   });
 });

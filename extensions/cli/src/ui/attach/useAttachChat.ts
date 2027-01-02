@@ -307,7 +307,12 @@ export function useAttachChat({
               data: data.toString("base64"),
             }))
           : undefined;
-        await client.sendMessage(trimmed, images);
+        await client.sendMessage(
+          trimmed,
+          images,
+          undefined,
+          trimmed.startsWith("!") && !!trimmed.slice(1).trim(),
+        );
         await pollNow();
       } catch (error) {
         if (mountedRef.current) {
@@ -382,16 +387,59 @@ export function useAttachChat({
 
   const handleEditMessage = useCallback(
     async (fromIndex: number, message: string) => {
+      const trimmed = message.trim();
+      if (!trimmed) return false;
+      if (trimmed === "/jobs") {
+        onShowJobs();
+        return true;
+      }
+      if (trimmed === "/diff") {
+        try {
+          const { diff } = await client.getDiff();
+          if (mountedRef.current) onShowDiff(diff);
+          return true;
+        } catch (error) {
+          if (mountedRef.current) onShowStatusMessage(formatError(error));
+          return false;
+        }
+      }
+      if (trimmed === "/exit") {
+        await handleUserMessage(trimmed);
+        return true;
+      }
+      const command = /^\/(\S+)/.exec(trimmed)?.[1];
+      if (command && Object.hasOwn(attachCommands, command)) {
+        await handleCommand(
+          command,
+          trimmed.slice(command.length + 1).trim() || undefined,
+        );
+        return true;
+      }
       try {
-        await client.editMessage(fromIndex, message);
+        await client.editMessage(
+          fromIndex,
+          trimmed,
+          undefined,
+          trimmed.startsWith("!") && !!trimmed.slice(1).trim(),
+        );
         await pollNow();
+        return true;
       } catch (error) {
         if (mountedRef.current) {
           onShowStatusMessage(`Failed to edit message: ${formatError(error)}`);
         }
+        return false;
       }
     },
-    [client, onShowStatusMessage, pollNow],
+    [
+      client,
+      handleCommand,
+      handleUserMessage,
+      onShowDiff,
+      onShowJobs,
+      onShowStatusMessage,
+      pollNow,
+    ],
   );
 
   const handleInterrupt = useCallback(async () => {

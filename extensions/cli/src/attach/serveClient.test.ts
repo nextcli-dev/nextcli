@@ -147,6 +147,9 @@ describe("createServeClient", () => {
       queued: true,
       position: 1,
     });
+    expect(await client.sendMessage("!ls", undefined, undefined, true)).toEqual(
+      { queued: true, position: 1 },
+    );
 
     nextResponse = {
       status: 200,
@@ -200,6 +203,11 @@ describe("createServeClient", () => {
         method: "POST",
         url: "/prefix/edit",
         body: { fromIndex: 0, message: "edited" },
+      },
+      {
+        method: "POST",
+        url: "/prefix/message",
+        body: { message: "!ls", shell: true },
       },
       {
         method: "POST",

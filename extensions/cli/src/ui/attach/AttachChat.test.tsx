@@ -42,6 +42,7 @@ interface MockServe {
   /** Refuses the answers, and keeps the requests pending */
   permissionError?: ErrorResponse;
   exitError?: ErrorResponse;
+  editError?: ErrorResponse;
   /** By subagent id */
   stopErrors: Record<string, ErrorResponse>;
   failState: boolean;
@@ -228,12 +229,16 @@ async function startMockServe(
         return;
       }
       if (req.method === "POST" && req.url === "/edit") {
+        if (mock.editError) {
+          send(mock.editError.status, { error: mock.editError.error });
+          return;
+        }
         mock.messages.push(`edit:${body.fromIndex}:${body.message}`);
         send(200, { queued: true, position: 1 });
         return;
       }
       if (req.method === "POST" && req.url === "/message") {
-        mock.messages.push(body.message);
+        mock.messages.push(body.shell ? `shell:${body.message}` : body.message);
         mock.state = {
           ...mock.state,
           session: {
@@ -888,13 +893,15 @@ describe("AttachChat", () => {
     await press("!ls");
     await shows("$ !ls");
     await press(ENTER);
-    await until(() => expect(mock.messages).toEqual(["!ls"]));
+    await until(() => expect(mock.messages).toEqual(["shell:!ls"]));
 
     await press("@src");
     await shows("src/app.ts");
     await press(ENTER);
     await press(ENTER);
-    await until(() => expect(mock.messages).toEqual(["!ls", "@src/app.ts"]));
+    await until(() =>
+      expect(mock.messages).toEqual(["shell:!ls", "@src/app.ts"]),
+    );
   });
 
   it("edits an earlier message on the server", async () => {
@@ -927,6 +934,44 @@ describe("AttachChat", () => {
     await until(() =>
       expect(mock.messages).toEqual(["edit:0:Original question edited"]),
     );
+  });
+
+  it("keeps the editor open when the server rejects an edit", async () => {
+    mock.state = makeSnapshot({
+      session: {
+        ...makeSnapshot().session,
+        history: [
+          {
+            message: { role: "user", content: "Original question" },
+            contextItems: [],
+          },
+        ],
+      },
+    });
+    mock.editError = {
+      status: 409,
+      error: "Wait for the current turn to finish.",
+    };
+    app = render(
+      <AttachChat client={createServeClient(mock.url)} pollIntervalMs={20} />,
+    );
+    await shows("Original question");
+    await settled();
+    const firstEscape = once(escapeEvents, "user-escape");
+    app!.stdin.write(ESCAPE);
+    await firstEscape;
+    const secondEscape = once(escapeEvents, "user-escape");
+    app!.stdin.write(ESCAPE);
+    await secondEscape;
+    await shows("Edit Message (Rewind Conversation)");
+    await press(ENTER);
+    await press(" edited");
+    await press(ENTER);
+    await shows(
+      "Failed to edit message: Wait for the current turn to finish.",
+      "Original question edited",
+    );
+    expect(mock.messages).toEqual([]);
   });
 
   it("asks again when an answer didn't reach the server, but not when it was stale", async () => {

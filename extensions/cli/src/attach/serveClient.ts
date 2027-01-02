@@ -75,18 +75,21 @@ export interface ServeClient {
     message: string,
     images?: { placeholder: string; data: string }[],
     signal?: AbortSignal,
+    shell?: boolean,
   ): Promise<MessageResponse>;
   searchFiles(
     query: string,
     signal?: AbortSignal,
   ): Promise<{
     files: Array<{ path: string; displayName: string; positions?: number[] }>;
+    error?: string | null;
   }>;
   refreshFiles(signal?: AbortSignal): Promise<{ success: boolean }>;
   editMessage(
     fromIndex: number,
     message: string,
     signal?: AbortSignal,
+    shell?: boolean,
   ): Promise<MessageResponse>;
   answerPermission(
     decision: PermissionDecision,
@@ -183,8 +186,8 @@ export function createServeClient(
 ): ServeClient {
   const baseUrl = normalizeServeUrl(url);
 
-  const withTimeout = (signal?: AbortSignal) => {
-    const timeout = AbortSignal.timeout(timeoutMs);
+  const withTimeout = (signal?: AbortSignal, ms = timeoutMs) => {
+    const timeout = AbortSignal.timeout(ms);
     return signal ? AbortSignal.any([signal, timeout]) : timeout;
   };
 
@@ -241,34 +244,33 @@ export function createServeClient(
         { requestId, answers },
         withTimeout(),
       ),
-    sendMessage: (message, images, signal) =>
+    sendMessage: (message, images, signal, shell) =>
       post<MessageResponse>(
         "/message",
-        images?.length ? { message, images } : { message },
-        images?.length
-          ? signal
-            ? AbortSignal.any([signal, AbortSignal.timeout(60_000)])
-            : AbortSignal.timeout(60_000)
-          : signal,
+        {
+          message,
+          ...(images?.length ? { images } : {}),
+          ...(shell ? { shell: true } : {}),
+        },
+        images?.length ? withTimeout(signal, 60_000) : signal,
       ),
-    searchFiles: async (query, signal) => {
-      const result = await get<{
+    searchFiles: (query, signal) =>
+      get<{
         files: Array<{
           path: string;
           displayName: string;
           positions?: number[];
         }>;
-      }>(`/files?q=${encodeURIComponent(query)}`, withTimeout(signal));
-      return result;
-    },
+        error?: string | null;
+      }>(`/files?q=${encodeURIComponent(query)}`, withTimeout(signal)),
     refreshFiles: (signal) =>
-      post<{ success: boolean }>(
-        "/files/refresh",
-        undefined,
-        withTimeout(signal),
+      post<{ success: boolean }>("/files/refresh", undefined, signal),
+    editMessage: (fromIndex, message, signal, shell) =>
+      post<MessageResponse>(
+        "/edit",
+        { fromIndex, message, ...(shell ? { shell: true } : {}) },
+        signal,
       ),
-    editMessage: (fromIndex, message, signal) =>
-      post<MessageResponse>("/edit", { fromIndex, message }, signal),
     answerPermission: (decision, signal) => {
       const payload: PermissionDecision = {
         requestId: decision.requestId,

@@ -63,27 +63,53 @@ const HostFileSearchUI: React.FC<
   }
 > = ({ filter, selectedIndex, onFilesUpdated, searchFiles, refreshFiles }) => {
   const [files, setFiles] = useState<FileItem[]>([]);
+  const [error, setError] = useState<string | null>(null);
   const [refreshCount, setRefreshCount] = useState(0);
 
   useEffect(() => {
+    let cancelled = false;
     const fetchFilteredFiles = async () => {
       try {
         const filteredFiles = await searchFiles(filter);
+        if (cancelled) return;
+        setError(null);
         setFiles(filteredFiles);
         onFilesUpdated?.(filteredFiles);
-      } catch (error) {
-        console.error("Error filtering files:", error);
+      } catch (caught) {
+        if (cancelled) return;
+        const message =
+          caught instanceof Error ? caught.message : String(caught);
+        console.error("Error filtering files:", caught);
+        setError(message);
         setFiles([]);
+        onFilesUpdated?.([]);
       }
     };
     void fetchFilteredFiles();
+    return () => {
+      cancelled = true;
+    };
   }, [filter, onFilesUpdated, refreshCount, searchFiles]);
 
   useInput((input, key) => {
     if (key.ctrl && input === "r" && refreshFiles) {
-      void refreshFiles().then(() => setRefreshCount((count) => count + 1));
+      void refreshFiles()
+        .then(() => setRefreshCount((count) => count + 1))
+        .catch((caught) => console.error("Error refreshing files:", caught));
     }
   });
+
+  if (error) {
+    return (
+      <FileSearchContainer>
+        <Text color="red">
+          {error === "directory-too-large"
+            ? "Ctrl+r to refresh list (this may take several seconds)"
+            : `Error indexing files: ${error}`}
+        </Text>
+      </FileSearchContainer>
+    );
+  }
 
   if (files.length === 0) {
     return (

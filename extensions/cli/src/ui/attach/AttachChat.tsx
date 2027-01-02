@@ -131,8 +131,9 @@ const AttachActiveScreen: React.FC<AttachActiveScreenProps> = ({
       <EditMessageSelector
         chatHistory={history}
         onEdit={(messageIndex, newContent) => {
-          void chat.handleEditMessage(messageIndex, newContent);
-          onCloseScreen();
+          void chat.handleEditMessage(messageIndex, newContent).then((ok) => {
+            if (ok) onCloseScreen();
+          });
         }}
         onExit={onCloseScreen}
         canRestore={(index) =>
@@ -244,7 +245,8 @@ export const AttachChat: React.FC<AttachChatProps> = ({
 
   const searchFiles = useCallback(
     async (filter: string) => {
-      const { files } = await client.searchFiles(filter);
+      const { files, error } = await client.searchFiles(filter);
+      if (error) throw new Error(error);
       return files.map((file) => ({
         ...file,
         positions: file.positions ? new Set(file.positions) : undefined,
@@ -280,17 +282,34 @@ export const AttachChat: React.FC<AttachChatProps> = ({
   const chatHistory = snapshot?.session.history ?? [];
   const sessionId = snapshot?.session.sessionId;
   const [refreshTrigger, setRefreshTrigger] = useState(0);
-  const previous = useRef({ sessionId, length: chatHistory.length });
+  const historyKey = chatHistory
+    .map((item) =>
+      typeof item.message.content === "string"
+        ? `${item.message.role}:${item.message.content}`
+        : `${item.message.role}:parts`,
+    )
+    .join("\n");
+  const previous = useRef({
+    sessionId,
+    length: chatHistory.length,
+    historyKey,
+  });
   useEffect(() => {
     const last = previous.current;
     if (
       last.sessionId &&
-      (last.sessionId !== sessionId || last.length > chatHistory.length)
+      (last.sessionId !== sessionId ||
+        last.length > chatHistory.length ||
+        (last.length === chatHistory.length && last.historyKey !== historyKey))
     ) {
       setRefreshTrigger((value) => value + 1);
     }
-    previous.current = { sessionId, length: chatHistory.length };
-  }, [sessionId, chatHistory.length]);
+    previous.current = {
+      sessionId,
+      length: chatHistory.length,
+      historyKey,
+    };
+  }, [sessionId, chatHistory.length, historyKey]);
   const isProcessing = snapshot?.isProcessing ?? false;
   const isCompacting = snapshot?.isCompacting ?? false;
   const messageQueueLength = snapshot?.messageQueueLength ?? 0;

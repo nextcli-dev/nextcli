@@ -134,7 +134,7 @@ interface UserInputProps {
   placeholder?: string;
   hideNormalUI?: boolean;
   isRemoteMode?: boolean;
-  /** Disable local-only input features (file index, shell mode, clipboard images, mode cycling) */
+  /** Disable local-only inputs (local file index and reads, mode cycling). Host shell and clipboard use hostInput. */
   localFeatures?: boolean;
   /** Search files on the serve host instead of this machine. */
   searchFiles?: (
@@ -143,7 +143,7 @@ interface UserInputProps {
     Array<{ path: string; displayName: string; positions?: Set<number> }>
   >;
   refreshFiles?: () => Promise<void>;
-  /** Shell mode, clipboard images and edit, without reading files on this machine. */
+  /** Enable host shell mode and clipboard paste; pair with localFeatures={false} and searchFiles to avoid local file access. */
   hostInput?: boolean;
   /** Custom slash command list for autocomplete (overrides assistant commands) */
   slashCommands?: SlashCommand[];
@@ -356,7 +356,7 @@ const UserInput: React.FC<UserInputProps> = ({
 
   // Update file search UI state based on input
   const updateFileSearchState = (text: string, cursor: number) => {
-    // Don't show file search in remote mode or when local features are disabled
+    // Don't show file search in remote mode or when neither local nor host search is available
     if (isRemoteMode || (!localFeatures && !searchFiles)) {
       setShowFileSearch(false);
       return;
@@ -476,8 +476,11 @@ const UserInput: React.FC<UserInputProps> = ({
       const afterCursor = inputText.slice(cursorPosition);
 
       // Replace the partial file reference with the full file path
-      const newText = beforeAt + "@" + filePath + " " + afterCursor;
-      const newCursorPos = firstAtIndex + 1 + filePath.length + 1;
+      const mention = /\s/.test(filePath)
+        ? `@"${filePath.replaceAll('"', '\\"')}"`
+        : filePath;
+      const newText = beforeAt + "@" + mention + " " + afterCursor;
+      const newCursorPos = firstAtIndex + 1 + mention.length + 1;
 
       textBuffer.setText(newText);
       textBuffer.setCursor(newCursorPos);

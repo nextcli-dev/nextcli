@@ -19,19 +19,19 @@ import {
   type ServerState,
   streamChatResponseWithInterruption,
 } from "./serve.helpers.js";
-import {
-  historyItemForMessage,
-  isShellMessage,
-  runServeShell,
-} from "./serve.input.js";
+import { historyItemForMessage, runServeShell } from "./serve.input.js";
+
+function endTurn(state: ServerState): void {
+  state.currentAbortController = null;
+  state.isProcessing = false;
+}
 
 /** Apply reports and the queued line. Shell commands finish without a model turn. */
 async function applyQueuedInput(
   state: ServerState,
   queuedMessage: QueuedMessage | undefined,
 ): Promise<boolean> {
-  addReports(services.chatHistory.getHistory());
-  if (queuedMessage && isShellMessage(queuedMessage.message)) {
+  if (queuedMessage?.shell) {
     try {
       await runServeShell(queuedMessage.message, state);
     } catch (error) {
@@ -39,10 +39,11 @@ async function applyQueuedInput(
     }
     return true;
   }
+  addReports(services.chatHistory.getHistory());
   if (queuedMessage) {
     const item = await historyItemForMessage(
       queuedMessage.message,
-      queuedMessage.images,
+      queuedMessage.imageMap,
     );
     services.chatHistory.setHistory([
       ...services.chatHistory.getHistory(),
@@ -79,11 +80,16 @@ export function serverTurns(state: ServerState) {
       state.lastActivity = Date.now();
       processedMessage = true;
 
+      // /pause can arrive even before files, images or the first capture finish.
+      const controller = new AbortController();
+      state.currentAbortController = controller;
+
       // Add what the turn answers via ChatHistoryService (single source of
-      // truth): the reports that came, then the user's message
+      // truth): the reports that came, then the queued input (shell commands
+      // run without a model turn).
       try {
         if (await applyQueuedInput(state, queuedMessage)) {
-          state.isProcessing = false;
+          endTurn(state);
           continue;
         }
       } catch {
@@ -96,9 +102,11 @@ export function serverTurns(state: ServerState) {
         }
       }
 
-      // /pause can arrive even before the first capture has finished.
-      const controller = new AbortController();
-      state.currentAbortController = controller;
+      if (controller.signal.aborted) {
+        endTurn(state);
+        continue;
+      }
+
       const snapshotTurn = await beginTurnSnapshot().catch((error) => {
         logger.warn("Turn snapshot failed", { error });
         return undefined;
@@ -169,8 +177,7 @@ export function serverTurns(state: ServerState) {
             logger.warn("Turn end snapshot failed", { error }),
           );
         }
-        state.currentAbortController = null;
-        state.isProcessing = false;
+        endTurn(state);
       }
     }
     running = false;

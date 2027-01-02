@@ -290,7 +290,7 @@ export async function serve(prompt?: string, options: ServeOptions = {}) {
     snapshot.session.usage = getSessionUsage();
     // The client gets opaque restore choices, not the shadow git checkpoints.
     snapshot.session.history = snapshot.session.history.map(
-      ({ checkpoint: _checkpoint, ...item }) => item,
+      ({ checkpoint: _checkpoint, editorState: _editorState, ...item }) => item,
     );
     res.json({
       ...snapshot,
